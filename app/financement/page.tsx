@@ -1,5 +1,11 @@
 'use client'
 
+// Tableau de bord Financement CEE.
+// 30/11/2026 (Arnaud) : tri sur chaque colonne de la liste, colonne « Écarts à
+// valider » (écarts de cohérence non acceptés, RPC cee_ecarts_ouverts) et bouton
+// « Rapprocher SAGE » qui synchronise tous les dossiers en cours
+// (RPC cee_sync_sage_tous : devis, commande, BL, facture, échéance).
+
 import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabaseClient'
@@ -49,6 +55,22 @@ type DossierRow = {
   cloture: boolean
 }
 
+type EcartsDossier = { nb: number; libelles: string[] }
+
+type SyncTous = {
+  total: number
+  rapproches: number
+  a_choisir: number
+  non_trouves: number
+  sans_pro: number
+  erreurs: number
+  details: Array<{ reference: string; beneficiaire: string; resultat: string; message: string }>
+}
+
+type ColonneTri = 'reference' | 'pro' | 'chantier' | 'etape' | 'etat' | 'aide' | 'age' | 'ecarts' | 'points'
+
+const ORDRE_ETAT: Record<string, number> = { bloque: 0, a_corriger: 1, pret: 2 }
+
 const ETAT_STYLES: Record<string, { label: string; bg: string; fg: string }> = {
   pret: { label: 'Prêt', bg: '#EAF3E8', fg: '#2E6B3E' },
   a_corriger: { label: 'À corriger', bg: '#FDF1DE', fg: '#93600F' },
@@ -85,6 +107,13 @@ export default function FinancementDashboardPage() {
   const [filtreEtat, setFiltreEtat] = useState<string>('')
   const [recherche, setRecherche] = useState('')
   const [afficherClotures, setAfficherClotures] = useState(false)
+  const [tri, setTri] = useState<{ col: ColonneTri; sens: 1 | -1 } | null>(null)
+  const [ecarts, setEcarts] = useState<Map<string, EcartsDossier>>(new Map())
+  const [ecartsChargement, setEcartsChargement] = useState(true)
+  const [syncBusy, setSyncBusy] = useState(false)
+  const [syncResultat, setSyncResultat] = useState<SyncTous | null>(null)
+  const [syncErreur, setSyncErreur] = useState('')
+  const [rechargement, setRechargement] = useState(0)
 
   // Garde d'accès : cette page n'est jamais dans le menu visible d'un
   // utilisateur sans can_financement, mais un lien direct doit aussi être
@@ -128,7 +157,43 @@ export default function FinancementDashboardPage() {
     return () => {
       annule = true
     }
-  }, [])
+  }, [rechargement])
+
+  // Écarts de cohérence non acceptés : calcul plus long, chargé à part
+  useEffect(() => {
+    let annule = false
+    async function chargerEcarts() {
+      setEcartsChargement(true)
+      const { data } = await supabase.rpc('cee_ecarts_ouverts')
+      if (annule) return
+      const m = new Map<string, EcartsDossier>()
+      for (const r of (data || []) as Array<{ dossier_id: string; nb_ecarts: number; libelles: string[] }>) m.set(r.dossier_id, { nb: r.nb_ecarts, libelles: r.libelles || [] })
+      setEcarts(m)
+      setEcartsChargement(false)
+    }
+    void chargerEcarts()
+    return () => {
+      annule = true
+    }
+  }, [rechargement])
+
+  async function rapprocherSageTous() {
+    setSyncBusy(true)
+    setSyncErreur('')
+    setSyncResultat(null)
+    const { data, error } = await supabase.rpc('cee_sync_sage_tous')
+    setSyncBusy(false)
+    if (error) {
+      setSyncErreur(error.message)
+      return
+    }
+    setSyncResultat(data as SyncTous)
+    setRechargement((n) => n + 1)
+  }
+
+  function trier(col: ColonneTri) {
+    setTri((t) => (t && t.col === col ? (t.sens === 1 ? { col, sens: -1 } : null) : { col, sens: 1 }))
+  }
 
   const kpis = useMemo(() => {
     const actifs = dossiers.filter((d) => !d.cloture)
@@ -153,6 +218,38 @@ export default function FinancementDashboardPage() {
     })
   }, [dossiers, filtreEtape, filtreEtat, recherche, afficherClotures])
 
+  const dossiersTries = useMemo(() => {
+    if (!tri) return dossiersFiltres
+    const cle = (d: DossierRow): string | number => {
+      switch (tri.col) {
+        case 'reference':
+          return d.reference
+        case 'pro':
+          return (d.pro_raison_sociale || '').toLowerCase()
+        case 'chantier':
+          return `${d.chantier_nom || ''} ${d.chantier_ville || ''}`.toLowerCase()
+        case 'etape':
+          return d.statut_ordre
+        case 'etat':
+          return ORDRE_ETAT[d.etat] ?? 9
+        case 'aide':
+          return Number(d.montant_aide_estime || 0)
+        case 'age':
+          return d.age_etape_jours
+        case 'ecarts':
+          return ecarts.get(d.id)?.nb ?? 0
+        case 'points':
+          return d.points_bloquants.length + d.pieces_manquantes.length
+      }
+    }
+    return [...dossiersFiltres].sort((a, b) => {
+      const ka = cle(a)
+      const kb = cle(b)
+      const c = typeof ka === 'number' && typeof kb === 'number' ? ka - kb : String(ka).localeCompare(String(kb), 'fr', { numeric: true })
+      return c * tri.sens || a.reference.localeCompare(b.reference)
+    })
+  }, [dossiersFiltres, tri, ecarts])
+
   if (accessLoading || !rights.can_financement) {
     return <div className="min-h-screen bg-[#F4F3F0]" />
   }
@@ -168,14 +265,51 @@ export default function FinancementDashboardPage() {
           <h1 className="text-[26px] font-bold leading-tight text-[color:var(--cg-hdr-ink)] md:text-[30px]">
             Le pilotage des aides financières CEGECLIM
           </h1>
-          <p className="max-w-3xl text-sm leading-relaxed text-[color:var(--cg-hdr-ink-3)]">
-            Du dépôt de la demande par le professionnel jusqu’au versement de la prime : pièces à collecter,
-            rattachement au devis / commande / BL, dépôt auprès du financeur, preuves de chantier et validation.
-          </p>
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <p className="max-w-3xl text-sm leading-relaxed text-[color:var(--cg-hdr-ink-3)]">
+              Du dépôt de la demande par le professionnel jusqu’au versement de la prime : pièces à collecter,
+              rattachement au devis / commande / BL, dépôt auprès du financeur, preuves de chantier et validation.
+            </p>
+            <button
+              type="button"
+              disabled={syncBusy}
+              onClick={() => void rapprocherSageTous()}
+              title="Synchronise avec SAGE tous les dossiers non clôturés : devis, commande, BL, facture et échéance"
+              className="h-10 rounded-xl bg-[#9EAD43] px-4 text-sm font-semibold text-[#111820] hover:brightness-110 disabled:opacity-50"
+            >
+              {syncBusy ? 'Rapprochement SAGE en cours…' : 'Rapprocher SAGE (dossiers en cours)'}
+            </button>
+          </div>
         </div>
       </header>
 
       <main className="mx-auto w-full max-w-[1760px] px-4 py-6 md:px-8">
+        {syncErreur && <div className="mb-4 rounded-xl border border-[#E7B7A6] bg-[#FBE9E9] px-4 py-3 text-sm text-[#A32C2C]">Rapprochement SAGE impossible : {syncErreur}</div>}
+        {syncResultat && (
+          <div className="mb-4 rounded-xl border border-[#BEDCC2] bg-[#EAF3E8] px-4 py-3 text-sm text-[#2E6B3E]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>
+                Rapprochement SAGE : {syncResultat.rapproches} / {syncResultat.total} dossier(s) mis à jour
+                {syncResultat.a_choisir ? ` · ${syncResultat.a_choisir} à choisir sur la fiche` : ''}
+                {syncResultat.non_trouves ? ` · ${syncResultat.non_trouves} sans parcours SAGE trouvé` : ''}
+                {syncResultat.sans_pro ? ` · ${syncResultat.sans_pro} sans n° pro` : ''}
+                {syncResultat.erreurs ? ` · ${syncResultat.erreurs} en erreur` : ''}
+              </span>
+              <button type="button" onClick={() => setSyncResultat(null)} className="text-xs underline">
+                Fermer
+              </button>
+            </div>
+            {syncResultat.details.length > 0 && (
+              <ul className="mt-2 space-y-0.5 text-xs text-slate-700">
+                {syncResultat.details.map((x) => (
+                  <li key={x.reference}>
+                    <b>{x.reference}</b> {x.beneficiaire} — {x.message}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
         {errorMsg && (
           <div className="mb-4 rounded-xl border border-[#E7B7A6] bg-[#FBE9E9] px-4 py-3 text-sm text-[#A32C2C]">
             {errorMsg}
@@ -274,34 +408,47 @@ export default function FinancementDashboardPage() {
 
         {/* Table */}
         <div className="mt-4 overflow-x-auto rounded-2xl border border-[#E2DFD8] bg-white">
-          <table className="w-full min-w-[1100px] text-sm">
+          <table className="w-full min-w-[1250px] text-sm">
             <thead>
               <tr className="border-b border-[#E7E4DD] bg-[#FAF9F7] text-left text-xs uppercase tracking-wide text-slate-500">
-                <th className="px-4 py-3">Référence</th>
-                <th className="px-4 py-3">Professionnel</th>
-                <th className="px-4 py-3">Chantier</th>
-                <th className="px-4 py-3">Étape</th>
-                <th className="px-4 py-3">État</th>
-                <th className="px-4 py-3">Aide estimée</th>
-                <th className="px-4 py-3">Âge étape</th>
-                <th className="px-4 py-3">Points à traiter</th>
+                {(
+                  [
+                    ['reference', 'Référence'],
+                    ['pro', 'Professionnel'],
+                    ['chantier', 'Chantier'],
+                    ['etape', 'Étape'],
+                    ['etat', 'État'],
+                    ['aide', 'Aide estimée'],
+                    ['age', 'Âge étape'],
+                    ['ecarts', 'Écarts à valider'],
+                    ['points', 'Points à traiter'],
+                  ] as Array<[ColonneTri, string]>
+                ).map(([col, label]) => (
+                  <th key={col} className="px-4 py-3">
+                    <button type="button" onClick={() => trier(col)} className="inline-flex items-center gap-1 uppercase tracking-wide hover:text-slate-900">
+                      {label}
+                      <span className={tri?.col === col ? 'text-[#B4761A]' : 'text-slate-300'}>{tri?.col === col ? (tri.sens === 1 ? '▲' : '▼') : '↕'}</span>
+                    </button>
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                  <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
                     Chargement…
                   </td>
                 </tr>
-              ) : dossiersFiltres.length === 0 ? (
+              ) : dossiersTries.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                  <td colSpan={9} className="px-4 py-8 text-center text-slate-400">
                     Aucun dossier ne correspond à ces filtres.
                   </td>
                 </tr>
               ) : (
-                dossiersFiltres.map((d) => {
+                dossiersTries.map((d) => {
+                  const ec = ecarts.get(d.id)
                   const alertes = [...d.points_bloquants, ...d.pieces_manquantes.map((p) => `Pièce manquante : ${p}`)]
                   return (
                     <tr
@@ -324,6 +471,20 @@ export default function FinancementDashboardPage() {
                         <span className={d.hors_delai ? 'font-semibold text-[#A32C2C]' : 'text-slate-600'}>
                           {d.age_etape_jours} j{d.hors_delai ? ' ⚠' : ''}
                         </span>
+                      </td>
+                      <td className="px-4 py-3">
+                        {d.cloture ? (
+                          <span className="text-xs text-slate-400">—</span>
+                        ) : ecartsChargement && !ec ? (
+                          <span className="text-xs text-slate-300">…</span>
+                        ) : !ec || ec.nb === 0 ? (
+                          <span className="text-xs text-[#2E6B3E]">Aucun</span>
+                        ) : (
+                          <span className="inline-flex items-center rounded-full bg-[#FBE9E9] px-2.5 py-1 text-xs font-semibold text-[#A32C2C]" title={ec.libelles.join(' · ')}>
+                            {ec.nb} écart{ec.nb > 1 ? 's' : ''}
+                          </span>
+                        )}
+                        {ec && ec.nb > 0 && <div className="mt-1 max-w-[260px] truncate text-[11px] text-slate-500" title={ec.libelles.join(' · ')}>{ec.libelles.join(' · ')}</div>}
                       </td>
                       <td className="px-4 py-3">
                         {alertes.length === 0 ? (
