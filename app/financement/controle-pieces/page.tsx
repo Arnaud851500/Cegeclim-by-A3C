@@ -54,6 +54,12 @@ import { afficherValeur, valeurEnTexte, valeursEgales, VERDICT_STYLE, type Champ
 // dossier non clôturé ne porte cette clé, le dossier est créé automatiquement
 // (RPC cee_dossier_depuis_piece) et rempli avec toutes les caractéristiques
 // lues sur la pièce.
+//
+// 30/11/2026 (soir) : le contrôle est enregistré automatiquement dans le
+// dossier dès la fin de la relecture IA (un dossier doit être rattaché ou
+// créable) — sans ce clic, rien ne remontait dans la cohérence du dossier.
+// Après chaque enregistrement, les écarts bloquants du dossier (dont l'adresse
+// de l'avis d'imposition vs ND / devis / facture) sont affichés ici.
 
 type TypePieceId = 'cadre_contribution' | 'avis_imposition' | 'note_dimensionnement' | 'devis' | 'facture'
 
@@ -114,6 +120,16 @@ const MOTS_CLES_PIECE: Record<TypePieceId, string[][]> = {
   note_dimensionnement: [['dimensionnement']],
   devis: [['devis']],
   facture: [['facture']],
+}
+
+const SOURCE_LABEL_COURT: Record<string, string> = {
+  saisie: 'Saisie',
+  avis_imposition: 'Avis',
+  note_dimensionnement: 'ND',
+  devis: 'Devis',
+  facture: 'Facture',
+  cadre_contribution: 'CC',
+  sage: 'SAGE',
 }
 
 const ETAT_LABEL: Record<string, string> = { pret: 'Prêt', a_corriger: 'À corriger', bloque: 'Bloqué' }
@@ -525,6 +541,10 @@ export default function ControlePiecesCeePage() {
   const benefAutoRef = useRef(false)
   const toastTimerRef = useRef<number | null>(null)
   const abortRef = useRef<AbortController | null>(null)
+  // Type de pièce à enregistrer automatiquement après la relecture IA
+  const [autoSave, setAutoSave] = useState<TypePieceId | null>(null)
+  // Écarts non acceptés du dossier, relus après l'enregistrement d'un contrôle
+  const [ecartsDossier, setEcartsDossier] = useState<{ dossierId: string; liste: Array<{ libelle: string; sources: Array<{ source: string; valeur: string | null; ko?: boolean }> }> } | null>(null)
 
   useEffect(() => {
     benefRef.current = benef
@@ -962,6 +982,7 @@ export default function ControlePiecesCeePage() {
           : "L'IA n'a renvoyé aucun point exploitable. Réessayez ou remplissez à la main."
       )
       setRunNoteTone(n ? 'info' : 'warn')
+      if (n) setAutoSave(t)
     } catch (e: any) {
       const cancelled = e?.name === 'AbortError'
       setRunNote(cancelled ? 'Relecture arrêtée.' : e?.message || 'La relecture a échoué (problème de connexion). Réessayez.')
@@ -1047,9 +1068,17 @@ export default function ControlePiecesCeePage() {
     }
   }
 
+  // Enregistrement automatique après la relecture IA (états à jour au rendu suivant)
+  useEffect(() => {
+    if (!autoSave || autoSave !== current) return
+    setAutoSave(null)
+    void enregistrerControle(true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoSave, current])
+
   // --- Capitalisation du contrôle dans le dossier -------------------------
 
-  async function enregistrerControle() {
+  async function enregistrerControle(automatique = false) {
     const t = current
     const link = links[t]
     let dossierId = link.dossierId
@@ -1235,11 +1264,18 @@ export default function ControlePiecesCeePage() {
             ? `${numero} enregistré sur ${ref} : ${pointsNc.length} point${pointsNc.length > 1 ? 's' : ''} bloquant${pointsNc.length > 1 ? 's' : ''}, dossier passé « À corriger ».`
             : `${numero} enregistré sur ${ref} (incomplet : ${counts.todo} point${counts.todo > 1 ? 's' : ''} sans statut).`) + noteValeurs,
       }))
-      toast('Contrôle enregistré')
+      toast(automatique ? 'Contrôle enregistré automatiquement dans le dossier' : 'Contrôle enregistré')
       void chargerDossiers()
+      void chargerEcartsDossier(dossierId)
     } catch (e: any) {
       updateSave(t, (sv) => ({ ...sv, busy: false, tone: 'err', note: `Enregistrement impossible — ${e?.message || 'erreur inconnue'}` }))
     }
+  }
+
+  async function chargerEcartsDossier(dossierId: string) {
+    const { data } = await supabase.rpc('cee_get_coherence', { p_dossier: dossierId })
+    const ecarts = ((data as { ecarts?: Array<{ libelle: string; accepte: boolean; sources: Array<{ source: string; valeur: string | null; ko?: boolean }> }> } | null)?.ecarts || []).filter((e) => !e.accepte)
+    setEcartsDossier({ dossierId, liste: ecarts.map((e) => ({ libelle: e.libelle, sources: e.sources || [] })) })
   }
 
   // --- Éditeur de checklist -------------------------------------------
@@ -1628,7 +1664,7 @@ export default function ControlePiecesCeePage() {
                 <button
                   type="button"
                   disabled={!canSave}
-                  onClick={enregistrerControle}
+                  onClick={() => void enregistrerControle()}
                   className="h-11 rounded-xl border-2 border-[#111820] bg-white text-sm font-semibold text-[#111820] transition disabled:cursor-not-allowed disabled:opacity-40 hover:enabled:bg-[#111820] hover:enabled:text-white"
                 >
                   {save.busy ? 'Enregistrement…' : creationAuto ? 'Enregistrer le contrôle (dossier créé si besoin)' : 'Enregistrer le contrôle dans le dossier'}
@@ -1644,6 +1680,27 @@ export default function ControlePiecesCeePage() {
                         </button>
                       </>
                     )}
+                  </div>
+                )}
+                {ecartsDossier && ecartsDossier.dossierId === (save.savedDossierId || link.dossierId) && ecartsDossier.liste.length > 0 && (
+                  <div className="rounded-xl border border-[#E7B7A6] bg-[#FBE9E9] p-3 text-xs text-[#A32C2C]">
+                    <div className="font-semibold">
+                      {ecartsDossier.liste.length} écart{ecartsDossier.liste.length > 1 ? 's' : ''} bloquant{ecartsDossier.liste.length > 1 ? 's' : ''} sur le dossier
+                    </div>
+                    <ul className="mt-1 space-y-1">
+                      {ecartsDossier.liste.map((e, i) => (
+                        <li key={i}>
+                          <div className="font-medium">{e.libelle}</div>
+                          <div className="text-[11px] text-slate-700">
+                            {e.sources.map((x) => (
+                              <span key={x.source} className={`mr-2 ${x.ko ? 'font-semibold text-[#A32C2C]' : ''}`}>
+                                {SOURCE_LABEL_COURT[x.source] || x.source} : {x.valeur || '—'}
+                              </span>
+                            ))}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
                 )}
                 {!save.note && (
