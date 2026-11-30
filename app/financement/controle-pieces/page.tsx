@@ -48,6 +48,12 @@ import { afficherValeur, valeurEnTexte, valeursEgales, VERDICT_STYLE, type Champ
 //   nouveau contrôle d'une pièce corrigée remplace le précédent, l'historique
 //   des contrôles précédents du dossier est affiché ;
 // * ouverture directe depuis la fiche : ?dossier=<id>&type=<type de pièce>.
+//
+// 30/11/2026 : clé de rattachement « client final + pro » (nom du pro lu sur la
+// pièce) ; au contrôle d'un devis ou d'une note de dimensionnement, si aucun
+// dossier non clôturé ne porte cette clé, le dossier est créé automatiquement
+// (RPC cee_dossier_depuis_piece) et rempli avec toutes les caractéristiques
+// lues sur la pièce.
 
 type TypePieceId = 'cadre_contribution' | 'avis_imposition' | 'note_dimensionnement' | 'devis' | 'facture'
 
@@ -64,6 +70,10 @@ const TYPES: TypeMeta[] = [
 // Types de pièce qui ne peuvent être contrôlés que sur un dossier existant
 // (pas de création de dossier proposée depuis le contrôle).
 const DOSSIER_EXISTANT_OBLIGATOIRE: ReadonlySet<TypePieceId> = new Set<TypePieceId>(['facture', 'cadre_contribution'])
+
+// Types de pièce qui créent le dossier automatiquement quand la clé
+// « client final + pro » n'existe dans aucun dossier non clôturé.
+const CREATION_AUTOMATIQUE: ReadonlySet<TypePieceId> = new Set<TypePieceId>(['devis', 'note_dimensionnement'])
 
 const STATUS_LABEL: Record<'c' | 'nc' | 'na', string> = { c: 'Conforme', nc: 'Non conforme', na: 'N/A' }
 
@@ -425,6 +435,14 @@ function nomsCorrespondent(a: string | null | undefined, b: string | null | unde
   return communs.length >= 2 || (communs.length === 1 && (ta.length === 1 || tb.size === 1))
 }
 
+// Pros proches : un mot significatif commun (formes juridiques ignorées)
+const MOTS_PRO_IGNORES = new Set(['sarl', 'sas', 'sasu', 'eurl', 'ets', 'etablissements', 'entreprise', 'societe', 'ste', 'groupe'])
+function prosCorrespondent(a: string | null | undefined, b: string | null | undefined): boolean {
+  const ta = norm(a).split(' ').filter((x) => x.length > 2 && !MOTS_PRO_IGNORES.has(x))
+  const tb = new Set(norm(b).split(' ').filter((x) => x.length > 2 && !MOTS_PRO_IGNORES.has(x)))
+  return ta.some((x) => tb.has(x))
+}
+
 // Attente du chargement de pdf.js (le script est injecté après l'hydratation :
 // un PDF déposé dans la seconde qui suit l'affichage échouait auparavant).
 async function waitPdfJs(): Promise<any> {
@@ -715,6 +733,9 @@ export default function ControlePiecesCeePage() {
     return s.numero !== null ? `${s.numero} · ${s.libelle}` : s.libelle
   }
 
+  // Nom du pro lu sur la pièce active (clé client final + pro)
+  const proLuCourant = sessions[current]?.champs?.pro_raison_sociale || ''
+
   // Appairage automatique : dès qu'un nom de bénéficiaire est connu (lu ou
   // saisi) et qu'aucun dossier n'a été choisi à la main, on cherche un
   // dossier ouvert dont le bénéficiaire ou le chantier correspond.
@@ -727,7 +748,10 @@ export default function ControlePiecesCeePage() {
       if (l.dossierId || l.candidats.length) updateLink(t, () => emptyLink())
       return
     }
-    const matches = dossiers.filter((d) => nomsCorrespondent(d.beneficiaire_nom, name) || nomsCorrespondent(d.chantier_nom, name))
+    // Clé client final + pro : le pro lu sur la pièce restreint les correspondances
+    const proLu = proLuCourant.trim()
+    const surNom = dossiers.filter((d) => nomsCorrespondent(d.beneficiaire_nom, name) || nomsCorrespondent(d.chantier_nom, name))
+    const matches = proLu ? surNom.filter((d) => prosCorrespondent(d.pro_raison_sociale, proLu)) : surNom
     const etape = etapeFor(t)
     const surEtape = matches.filter((d) => d.statut === etape)
     const retenu = matches.length === 1 ? matches[0] : surEtape.length === 1 ? surEtape[0] : null
@@ -736,7 +760,7 @@ export default function ControlePiecesCeePage() {
     if (same) return
     updateLink(t, () => ({ dossierId: retenu?.id || null, mode: retenu ? 'auto' : null, candidats: nextIds }))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [benef, dossiers, pieceTypes, current])
+  }, [benef, dossiers, pieceTypes, current, proLuCourant])
 
   // --- Fichiers -----------------------------------------------------------
 
@@ -1028,15 +1052,15 @@ export default function ControlePiecesCeePage() {
   async function enregistrerControle() {
     const t = current
     const link = links[t]
-    const dossierId = link.dossierId
+    let dossierId = link.dossierId
     if (saves[t].busy) return
-    if (!dossierId) {
+    if (!dossierId && !CREATION_AUTOMATIQUE.has(t)) {
       if (DOSSIER_EXISTANT_OBLIGATOIRE.has(t)) {
         updateSave(t, (sv) => ({ ...sv, note: `${typeOf(t).the} doit être rattachée à un dossier existant : choisissez-le dans la liste.`, tone: 'err' }))
       }
       return
     }
-    if (!dossiers.some((d) => d.id === dossierId)) {
+    if (dossierId && !dossiers.some((d) => d.id === dossierId)) {
       updateSave(t, (sv) => ({ ...sv, note: 'Le dossier sélectionné n’existe plus ou est clôturé : choisissez un dossier ouvert.', tone: 'err' }))
       return
     }
@@ -1051,6 +1075,24 @@ export default function ControlePiecesCeePage() {
     }
     updateSave(t, () => ({ busy: true, note: 'Enregistrement du contrôle…', tone: 'info', savedDossierId: null }))
 
+    // Devis / note de dimensionnement sans dossier : recherche sur la clé
+    // client final + pro parmi les dossiers non clôturés, sinon création.
+    let dossierCree: { id: string; reference: string; statut_cee: string | null } | null = null
+    if (!dossierId) {
+      const lues: Record<string, string> = {}
+      for (const [k, v] of Object.entries(s.champs)) if (v.trim()) lues[k] = v.trim()
+      const { data: dp, error: dpErr } = await supabase.rpc('cee_dossier_depuis_piece', { p_type: t, p_beneficiaire: benef.trim() || null, p_valeurs: lues })
+      const res = (dp || {}) as { ok?: boolean; cree?: boolean; id?: string; reference?: string; statut_cee?: string; message?: string; candidats?: Array<{ id: string }> }
+      if (dpErr || !res.ok || !res.id) {
+        if (res.candidats?.length) updateLink(t, (l) => ({ ...l, candidats: res.candidats!.map((c) => c.id) }))
+        updateSave(t, () => ({ busy: false, tone: 'err', savedDossierId: null, note: dpErr?.message || res.message || 'Dossier introuvable : choisissez-le dans la liste.' }))
+        return
+      }
+      dossierId = res.id
+      if (res.cree) dossierCree = { id: res.id, reference: res.reference || '', statut_cee: res.statut_cee || 's00' }
+      updateLink(t, () => ({ dossierId: res.id!, mode: 'auto', candidats: [res.id!] }))
+    }
+
     const now = new Date().toISOString()
     const verdict: 'conforme' | 'non_conforme' | 'incomplet' = counts.nc > 0 ? 'non_conforme' : counts.todo > 0 ? 'incomplet' : 'conforme'
     const nc = list.filter((it) => r[it.id]?.status === 'nc')
@@ -1063,7 +1105,7 @@ export default function ControlePiecesCeePage() {
       origine: r[it.id]?.origin || null,
     }))
     const pointsNc = nc.map((it) => `${it.label}${r[it.id]?.comment ? ` — ${r[it.id]?.comment}` : ''}`)
-    const dossierCible = dossiers.find((x) => x.id === dossierId)
+    const dossierCible = dossiers.find((x) => x.id === dossierId) || (dossierCree ? { reference: dossierCree.reference, statut_cee: dossierCree.statut_cee } : undefined)
     const codePiece = codePiecePour(t, dossierCible?.statut_cee)
     const pieceType = pieceTypes.find((p) => p.code === codePiece) || pieceTypeFor(t)
     // Caractéristiques relevées sur la pièce (uniquement celles du registre pour ce type)
@@ -1179,7 +1221,7 @@ export default function ControlePiecesCeePage() {
         .eq('id', dossierId)
       if (updErr) throw new Error(`cee_dossiers : ${updErr.message}`)
 
-      const ref = dossierCible?.reference || 'le dossier'
+      const ref = dossierCree ? `le nouveau dossier ${dossierCree.reference} (créé automatiquement)` : dossierCible?.reference || 'le dossier'
       const precedent = controle.controle_precedent_id ? controlesPrecedents.find((c) => c.id === controle.controle_precedent_id) : null
       const numero = `Contrôle n°${controle.passage ?? '?'}${precedent ? ` (remplace le n°${precedent.passage ?? '?'} du ${new Date(precedent.controle_le).toLocaleDateString('fr-FR')})` : ''}`
       updateSave(t, () => ({
@@ -1252,7 +1294,8 @@ export default function ControlePiecesCeePage() {
   const docCheck = s.docCheck
   const counts = computeCounts(list, s.results)
   const canRun = !busy && filesReady(current) && list.length > 0
-  const canSave = !!dossierLie && !save.busy && list.length > 0 && counts.todo < list.length
+  const creationAuto = CREATION_AUTOMATIQUE.has(current) && !dossierLie && link.candidats.length <= 1
+  const canSave = (!!dossierLie || creationAuto) && !save.busy && list.length > 0 && counts.todo < list.length
 
   return (
     <div className="min-h-screen bg-[#F4F3F0] pb-16">
@@ -1576,7 +1619,7 @@ export default function ControlePiecesCeePage() {
                       ? `${link.candidats.length} dossiers correspondent à ce nom : choisissez-le dans la liste.`
                       : dossierObligatoire
                       ? `Aucun dossier ouvert ne correspond à ce nom : choisissez le dossier dans la liste. ${meta.the} ne peut pas ouvrir un nouveau dossier.`
-                      : 'Aucun dossier ouvert ne correspond à ce nom : choisissez-le dans la liste ou créez-le.'}
+                      : `Aucun dossier non clôturé ne porte la clé client final + pro : il sera créé à l’enregistrement et rempli avec les caractéristiques lues sur ${meta.the.toLowerCase()}.`}
                   </div>
                 ) : (
                   <div className="text-xs text-slate-500">Le dossier sera proposé automatiquement à partir du nom du bénéficiaire.</div>
@@ -1588,7 +1631,7 @@ export default function ControlePiecesCeePage() {
                   onClick={enregistrerControle}
                   className="h-11 rounded-xl border-2 border-[#111820] bg-white text-sm font-semibold text-[#111820] transition disabled:cursor-not-allowed disabled:opacity-40 hover:enabled:bg-[#111820] hover:enabled:text-white"
                 >
-                  {save.busy ? 'Enregistrement…' : 'Enregistrer le contrôle dans le dossier'}
+                  {save.busy ? 'Enregistrement…' : creationAuto ? 'Enregistrer le contrôle (dossier créé si besoin)' : 'Enregistrer le contrôle dans le dossier'}
                 </button>
                 {save.note && (
                   <div className={`text-xs ${save.tone === 'err' ? 'text-[#A32C2C]' : 'text-[#2E6B3E]'}`}>

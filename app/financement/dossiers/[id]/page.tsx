@@ -2,6 +2,12 @@
 
 // Fiche d'un dossier d'aides CEE (16/10/2026) — parcours CEGECLIM en parallèle de DRAPO.
 //
+// 30/11/2026 (Arnaud) : écran simplifié — synoptique supprimé (le statut reste
+// affiché dans le bandeau et s'active par « Activer un statut ») ; restent
+// ouverts le contrôle des pièces, le contrôle de cohérence, l'historique et le
+// suivi administratif (lien SAGE, échéance exceptionnelle lue sur la facture) ;
+// caractéristiques, pièces attendues et suivi du dossier sont repliés.
+//
 // * Synoptique : les 16 statuts CEGECLIM répartis dans les 6 étapes DRAPO,
 //   statut courant surligné, statuts déjà franchis datés (date d'effet), boucles
 //   de retours DRAPO, exception SAV, sorties Devis KO / Prime rejetée, jalons
@@ -34,7 +40,6 @@ import {
   formatDateHeure,
   GROUPES_ORDRE,
   libelleStatut,
-  NATURE_STYLE,
   ORIGINE_LABEL,
   ORIGINE_STYLE,
   SOURCE_LABEL,
@@ -65,6 +70,8 @@ type Dossier = Record<string, unknown> & {
   offre_aides: string | null
   mention_cee_sage: boolean | null
   sage_synchro_le: string | null
+  date_echeance_source: string | null
+  date_echeance_libelle: string | null
   appairage_mode: string | null
   appairage_confiance: number | null
   cree_le: string
@@ -212,7 +219,6 @@ export default function FinancementDossierPage() {
   const [syncBusy, setSyncBusy] = useState(false)
   const [candidats, setCandidats] = useState<CandidatSage[] | null>(null)
   const syncAutoLancee = useRef(false)
-  const [statutDetail, setStatutDetail] = useState<string | null>(null)
 
   const charger = useCallback(async () => {
     if (!dossierId) return
@@ -266,19 +272,6 @@ export default function FinancementDossierPage() {
 
   const statutParCode = useMemo(() => new Map(statuts.map((s) => [s.code, s])), [statuts])
   const statutCourant = dossier?.statut_cee ? statutParCode.get(dossier.statut_cee) : undefined
-
-  // Passages par statut (date d'effet la plus récente, nombre de passages)
-  const passages = useMemo(() => {
-    const m = new Map<string, { derniere: string | null; nb: number }>()
-    for (const h of historique) {
-      if (!h.statut_cee_apres || h.statut_cee_apres === h.statut_cee_avant) continue
-      const prev = m.get(h.statut_cee_apres)
-      const date = h.date_effet || h.change_le.slice(0, 10)
-      if (!prev) m.set(h.statut_cee_apres, { derniere: date, nb: 1 })
-      else m.set(h.statut_cee_apres, { derniere: prev.derniere && prev.derniere > date ? prev.derniere : date, nb: prev.nb + 1 })
-    }
-    return m
-  }, [historique])
 
   const valeursParChamp = useMemo(() => {
     const m = new Map<string, ValeurSource[]>()
@@ -509,11 +502,7 @@ export default function FinancementDossierPage() {
 
   const etapeCourante = etapes.find((e) => e.code === dossier.statut)
   const premium = Boolean(coherence?.premium)
-  const ordreCourant = statutCourant?.ordre ?? -1
   const statutsSortie = statuts.filter((s) => s.nature === 'sortie')
-  const jalonBl = passages.has('s06')
-  const jalonPrime = passages.has('s14')
-  const detail = statutParCode.get(statutDetail || dossier.statut_cee || '') || statutCourant
 
   return (
     <div className="min-h-screen bg-[#F4F3F0] pb-16">
@@ -566,108 +555,76 @@ export default function FinancementDossierPage() {
           </div>
         )}
 
-        {/* Synoptique ---------------------------------------------------- */}
-        <section className="xl:col-span-2 rounded-2xl border border-[#E2DFD8] bg-white p-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-sm font-bold uppercase tracking-wide text-slate-500">Synoptique du dossier</h2>
-            <div className="flex flex-wrap gap-3 text-[11px] text-slate-500">
-              <Legende bg="#111820" label="Statut courant" fg="#fff" />
-              <Legende bg="#EAF3E8" label="Franchi (date d'effet)" fg="#2E6B3E" />
-              <Legende bg="#FDF1DE" label="Boucle retours DRAPO" fg="#7A4F0C" />
-              <Legende bg="#FBE9E9" label="Exception SAV" fg="#8E2A2A" />
-              <span className="rounded border border-dashed border-[#9EAD43] px-1.5 py-0.5">Suivant possible</span>
-            </div>
-          </div>
-
-          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
-            {etapes.map((e) => {
-              const liste = statuts.filter((s) => s.etape_code === e.code)
-              const etapeActive = dossier.statut === e.code
-              return (
-                <div key={e.code} className={`flex flex-col gap-2 rounded-xl border p-2 ${etapeActive ? 'border-[#111820] bg-[#FAF9F7]' : 'border-[#E7E4DD]'}`}>
-                  <div className="rounded-lg bg-[#1E2833] px-3 py-2 text-white">
-                    <div className="text-[11px] font-semibold uppercase tracking-wide text-[#9EAD43]">DRAPO {e.ordre}</div>
-                    <div className="text-sm font-semibold leading-tight">{e.libelle}</div>
-                  </div>
-                  {liste.map((s) => {
-                    const passe = passages.get(s.code)
-                    const courant = s.code === dossier.statut_cee
-                    const suivant = !courant && (statutCourant?.suivants || []).includes(s.code)
-                    const franchi = !courant && !!passe && s.ordre <= ordreCourant
-                    const st = NATURE_STYLE[s.nature]
-                    const style = courant
-                      ? { background: '#111820', color: '#fff', borderColor: '#111820' }
-                      : franchi && s.nature === 'normal'
-                      ? { background: '#EAF3E8', color: '#2E6B3E', borderColor: '#BEDCC2' }
-                      : { background: st.bg, color: st.fg, borderColor: suivant ? '#9EAD43' : st.border }
-                    return (
-                      <button
-                        key={s.code}
-                        type="button"
-                        onClick={() => setStatutDetail(s.code)}
-                        onDoubleClick={() => ouvrirActivation(s.code)}
-                        title="Clic : détail du statut · double-clic : activer ce statut"
-                        className={`rounded-lg border px-2.5 py-2 text-left text-xs leading-snug transition hover:brightness-95 ${suivant ? 'border-dashed' : ''} ${
-                          statutDetail === s.code ? 'ring-2 ring-[#B4761A]' : ''
-                        }`}
-                        style={style}
-                      >
-                        <div className="font-semibold">{libelleStatut(s)}</div>
-                        {passe && (
-                          <div className="mt-1 text-[11px] opacity-80">
-                            {courant ? 'Depuis le ' : 'Le '}
-                            {formatDateFr(courant ? dossier.statut_cee_depuis : passe.derniere)}
-                            {passe.nb > 1 ? ` · ${passe.nb} passages` : ''}
-                          </div>
-                        )}
-                      </button>
-                    )
-                  })}
-                  {e.code === 'drapo_3' && <Jalon ok={jalonBl} label="BL CEGECLIM autorisé" detail="Après la validation avant travaux (statut 6)" />}
-                  {e.code === 'drapo_5' && <Jalon ok={jalonPrime} label="Prime premium versable" detail="Après la validation COFRAC (statut 14)" />}
-                </div>
-              )
-            })}
-          </div>
-
-          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-            <span>Sorties à tout moment :</span>
-            {statutsSortie.map((s) => (
-              <button
-                key={s.code}
-                type="button"
-                onClick={() => ouvrirActivation(s.code)}
-                className={`rounded-full border px-3 py-1 font-medium ${s.code === dossier.statut_cee ? 'border-[#111820] bg-[#111820] text-white' : 'border-[#D8D3C8] bg-white text-slate-700 hover:border-[#A32C2C]'}`}
-              >
-                {s.libelle}
-              </button>
-            ))}
-            <span className="ml-auto">Boucles : 3 → 4 → 5 et 8 → 9 → 10 · Exception : SAV puis retour en 12</span>
-          </div>
-
-          {detail && (
-            <div className="mt-4 grid gap-3 rounded-xl border border-[#E7E4DD] bg-[#FAF9F7] p-4 md:grid-cols-5">
-              <div className="md:col-span-5 flex flex-wrap items-center justify-between gap-2">
-                <div className="text-sm font-semibold text-slate-900">
-                  {libelleStatut(detail)}
-                  {detail.code === dossier.statut_cee && <span className="ml-2 text-xs font-medium text-[#B4761A]">statut courant</span>}
-                </div>
-                {detail.code !== dossier.statut_cee && (
-                  <button type="button" onClick={() => ouvrirActivation(detail.code)} className="rounded-lg border border-[#111820] px-3 py-1 text-xs font-semibold text-[#111820] hover:bg-[#111820] hover:text-white">
-                    Activer ce statut
-                  </button>
-                )}
-              </div>
-              <DetailCase titre="Documents contrôlés" texte={detail.documents} couleur="#3B6D11" />
-              <DetailCase titre="Infos complétées" texte={detail.infos_crm} couleur="#993C1D" />
-              <DetailCase titre="Actions" texte={detail.actions} couleur="#44494E" />
-              <DetailCase titre="Outils" texte={detail.outils} couleur="#44494E" />
-              <DetailCase titre="Suivi admin" texte={detail.suivi_admin} couleur="#0F6E56" />
-            </div>
-          )}
-        </section>
-
+        {/* Pavés suivis au quotidien (30/11/2026) : contrôle des pièces, cohérence,
+            historique ; suivi administratif SAGE en colonne. Les autres pavés sont repliés. */}
         <div className="space-y-5">
+          {/* Contrôles de pièces ----------------------------------------- */}
+          <section className="rounded-2xl border border-[#E2DFD8] bg-white p-5">
+            <h2 className="text-sm font-bold uppercase tracking-wide text-slate-500">Contrôles des pièces</h2>
+            <p className="mt-1 text-xs text-slate-500">Chaque contrôle est numéroté par type de pièce : un nouveau contrôle (pièce corrigée) remplace le précédent sans l&apos;effacer.</p>
+            <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
+              {TYPES_PIECE_CONTROLE.map((t) => {
+                const liste = controlesParType.get(t.id) || []
+                return (
+                  <div key={t.id} className="rounded-xl border border-[#E7E4DD] p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <span className="font-mono text-[11px] text-slate-400">{t.code}</span>
+                        <div className="text-sm font-semibold text-slate-900">{t.label}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => router.push(`/financement/controle-pieces?dossier=${dossier.id}&type=${t.id}`)}
+                        className="rounded-lg border border-[#D8D3C8] px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-[#B4761A]"
+                      >
+                        {liste.length ? 'Nouveau contrôle' : 'Contrôler'}
+                      </button>
+                    </div>
+                    {liste.length === 0 ? (
+                      <div className="mt-2 text-xs text-slate-400">Pas encore contrôlée.</div>
+                    ) : (
+                      <ul className="mt-2 space-y-1.5">
+                        {liste.map((c, i) => {
+                          const v = VERDICT_STYLE[c.verdict] || VERDICT_STYLE.incomplet
+                          const precedent = c.controle_precedent_id ? controles.find((x) => x.id === c.controle_precedent_id) : null
+                          return (
+                            <li key={c.id} className={`rounded-lg px-2.5 py-1.5 text-xs ${i === 0 ? 'bg-[#FAF9F7]' : 'opacity-70'}`}>
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-semibold text-slate-800">
+                                  Contrôle n°{c.passage ?? '?'} · {formatDateHeure(c.controle_le)}
+                                </span>
+                                <Pastille label={v.label} bg={v.bg} fg={v.fg} />
+                              </div>
+                              <div className="mt-0.5 text-slate-500">
+                                {c.nb_conformes} conforme(s) · {c.nb_non_conformes} non conforme(s)
+                                {c.nb_sans_statut ? ` · ${c.nb_sans_statut} sans statut` : ''}
+                                {c.controle_par ? ` · ${c.controle_par}` : ''}
+                                {precedent ? ` · remplace le n°${precedent.passage ?? '?'} du ${formatDateFr(precedent.controle_le.slice(0, 10))}` : ''}
+                                {c.statut_cee ? ` · au statut ${statutParCode.get(c.statut_cee)?.numero ?? c.statut_cee}` : ''}
+                              </div>
+                              {i === 0 && c.verdict !== 'conforme' && (c.resultats || []).filter((r) => r.statut === 'nc').length > 0 && (
+                                <ul className="mt-1 list-inside list-disc text-[#A32C2C]">
+                                  {(c.resultats || [])
+                                    .filter((r) => r.statut === 'nc')
+                                    .map((r, k) => (
+                                      <li key={k}>
+                                        {r.label}
+                                        {r.commentaire ? ` — ${r.commentaire}` : ''}
+                                      </li>
+                                    ))}
+                                </ul>
+                              )}
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          </section>
+
           {/* Cohérence --------------------------------------------------- */}
           <section className="rounded-2xl border border-[#E2DFD8] bg-white p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -739,10 +696,98 @@ export default function FinancementDossierPage() {
             </div>
           </section>
 
-          {/* Caractéristiques -------------------------------------------- */}
+          {/* Historique --------------------------------------------------- */}
           <section className="rounded-2xl border border-[#E2DFD8] bg-white p-5">
+            <h2 className="text-sm font-bold uppercase tracking-wide text-slate-500">Historique des statuts</h2>
+            {historique.length === 0 ? (
+              <p className="mt-3 text-sm text-slate-400">Aucun changement enregistré pour l&apos;instant.</p>
+            ) : (
+              <ul className="mt-3 space-y-2">
+                {historique.map((h) => {
+                  const changeStatut = h.statut_cee_apres && h.statut_cee_apres !== h.statut_cee_avant
+                  return (
+                    <li key={h.id} className="rounded-xl border border-[#E7E4DD] bg-[#FAF9F7] p-3 text-sm">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-medium text-slate-800">
+                          {changeStatut
+                            ? `${h.statut_cee_avant ? `${libelleStatut(statutParCode.get(h.statut_cee_avant))} → ` : ''}${libelleStatut(statutParCode.get(h.statut_cee_apres!))}`
+                            : `État : ${labelEtat(h.etat_avant)} → ${labelEtat(h.etat_apres)}`}
+                        </span>
+                        <span className="text-xs text-slate-400">
+                          {h.date_effet ? `Effet au ${formatDateFr(h.date_effet)} · ` : ''}saisi le {formatDateHeure(h.change_le)}
+                          {h.change_par ? ` · ${h.change_par}` : ''}
+                        </span>
+                      </div>
+                      {h.commentaire && <p className="mt-1 whitespace-pre-wrap text-xs text-slate-600">{h.commentaire}</p>}
+                      {!changeStatut && h.points_bloquants.length > 0 && (
+                        <ul className="mt-1 list-inside list-disc text-xs text-[#A32C2C]">
+                          {h.points_bloquants.map((p, i) => (
+                            <li key={i}>{p}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </section>
+        </div>
+
+        <div className="space-y-5">
+          <section className="sticky top-4 rounded-2xl border border-[#E2DFD8] bg-white p-5">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold uppercase tracking-wide text-slate-500">Suivi admin CEGECLIM</h2>
+              {dossier.appairage_mode && (
+                <Pastille
+                  label={dossier.appairage_mode === 'auto' ? `Rattaché auto${dossier.appairage_confiance ? ` · ${Math.round(Number(dossier.appairage_confiance) * 100)} %` : ''}` : 'Rattaché manuellement'}
+                  bg={dossier.appairage_mode === 'auto' ? '#EEF5FA' : '#EAF3E8'}
+                  fg={dossier.appairage_mode === 'auto' ? '#2E5E80' : '#2E6B3E'}
+                />
+              )}
+            </div>
+            <div className="mt-3 space-y-2 text-sm">
+              <Ligne label="N° devis CEGECLIM" value={valeurEnTexte(dossier.numero_devis) || '—'} />
+              <Ligne label="Commande" value={valeurEnTexte(dossier.numero_commande) || '—'} />
+              <Ligne label="BL" value={`${valeurEnTexte(dossier.numero_bl) || '—'}${dossier.date_livraison_cegeclim ? ` · ${formatDateFr(valeurEnTexte(dossier.date_livraison_cegeclim))}` : ''}`} />
+              <Ligne label="Facture" value={`${valeurEnTexte(dossier.numero_facture_cegeclim) || '—'}${dossier.date_emission_facture ? ` · ${formatDateFr(valeurEnTexte(dossier.date_emission_facture))}` : ''}`} />
+              <Ligne
+                label="Échéance"
+                value={`${formatDateFr(valeurEnTexte(dossier.date_echeance_facture))}${
+                  dossier.date_echeance_source === 'paiement_exceptionnel'
+                    ? ' · paiement exceptionnel'
+                    : dossier.date_echeance_source === 'calcul'
+                    ? premium
+                      ? ' (J+60 premium)'
+                      : ' (J+30)'
+                    : dossier.date_echeance_source === 'import'
+                    ? ' (reprise Notion)'
+                    : ''
+                }`}
+              />
+              {dossier.date_echeance_libelle && <div className="-mt-1 text-right text-[11px] text-slate-400">{dossier.date_echeance_libelle}</div>}
+              <Ligne label="Mention CEE Premium SAGE" value={dossier.mention_cee_sage === null || dossier.mention_cee_sage === undefined ? '—' : dossier.mention_cee_sage ? 'Oui' : 'Non'} />
+            </div>
+            <button
+              type="button"
+              disabled={syncBusy}
+              onClick={() => void synchroniserSage()}
+              className="mt-4 h-10 w-full rounded-xl border-2 border-[#111820] text-sm font-semibold text-[#111820] hover:bg-[#111820] hover:text-white disabled:opacity-50"
+            >
+              {syncBusy ? 'Lecture de SAGE…' : 'Synchroniser avec SAGE'}
+            </button>
+            <div className="mt-2 text-xs text-slate-400">
+              {dossier.sage_synchro_le ? `Dernière synchronisation : ${formatDateHeure(dossier.sage_synchro_le)}` : 'Jamais synchronisé'} · rapprochement par n° pro + n° devis ou commande CEGECLIM, à défaut par
+              la référence chantier SAGE ↔ nom du bénéficiaire
+            </div>
+          </section>
+
+        </div>
+
+        <div className="space-y-3 xl:col-span-2">
+          {/* Caractéristiques -------------------------------------------- */}
+          <Repli titre="Caractéristiques du dossier" resume={`${champs.length} caractéristiques · modifiables par groupe`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-bold uppercase tracking-wide text-slate-500">Caractéristiques du dossier</h2>
               <div className="flex flex-wrap gap-1.5 text-[11px]">
                 {(Object.keys(ORIGINE_LABEL) as Array<keyof typeof ORIGINE_LABEL>).map((o) => (
                   <span key={o} className="rounded px-1.5 py-0.5 font-semibold" style={{ background: ORIGINE_STYLE[o].bg, color: ORIGINE_STYLE[o].fg }}>
@@ -833,78 +878,9 @@ export default function FinancementDossierPage() {
                 )
               })}
             </div>
-          </section>
-
-          {/* Contrôles de pièces ----------------------------------------- */}
-          <section className="rounded-2xl border border-[#E2DFD8] bg-white p-5">
-            <h2 className="text-sm font-bold uppercase tracking-wide text-slate-500">Contrôles des pièces</h2>
-            <p className="mt-1 text-xs text-slate-500">Chaque contrôle est numéroté par type de pièce : un nouveau contrôle (pièce corrigée) remplace le précédent sans l&apos;effacer.</p>
-            <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
-              {TYPES_PIECE_CONTROLE.map((t) => {
-                const liste = controlesParType.get(t.id) || []
-                return (
-                  <div key={t.id} className="rounded-xl border border-[#E7E4DD] p-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <span className="font-mono text-[11px] text-slate-400">{t.code}</span>
-                        <div className="text-sm font-semibold text-slate-900">{t.label}</div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => router.push(`/financement/controle-pieces?dossier=${dossier.id}&type=${t.id}`)}
-                        className="rounded-lg border border-[#D8D3C8] px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-[#B4761A]"
-                      >
-                        {liste.length ? 'Nouveau contrôle' : 'Contrôler'}
-                      </button>
-                    </div>
-                    {liste.length === 0 ? (
-                      <div className="mt-2 text-xs text-slate-400">Pas encore contrôlée.</div>
-                    ) : (
-                      <ul className="mt-2 space-y-1.5">
-                        {liste.map((c, i) => {
-                          const v = VERDICT_STYLE[c.verdict] || VERDICT_STYLE.incomplet
-                          const precedent = c.controle_precedent_id ? controles.find((x) => x.id === c.controle_precedent_id) : null
-                          return (
-                            <li key={c.id} className={`rounded-lg px-2.5 py-1.5 text-xs ${i === 0 ? 'bg-[#FAF9F7]' : 'opacity-70'}`}>
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="font-semibold text-slate-800">
-                                  Contrôle n°{c.passage ?? '?'} · {formatDateHeure(c.controle_le)}
-                                </span>
-                                <Pastille label={v.label} bg={v.bg} fg={v.fg} />
-                              </div>
-                              <div className="mt-0.5 text-slate-500">
-                                {c.nb_conformes} conforme(s) · {c.nb_non_conformes} non conforme(s)
-                                {c.nb_sans_statut ? ` · ${c.nb_sans_statut} sans statut` : ''}
-                                {c.controle_par ? ` · ${c.controle_par}` : ''}
-                                {precedent ? ` · remplace le n°${precedent.passage ?? '?'} du ${formatDateFr(precedent.controle_le.slice(0, 10))}` : ''}
-                                {c.statut_cee ? ` · au statut ${statutParCode.get(c.statut_cee)?.numero ?? c.statut_cee}` : ''}
-                              </div>
-                              {i === 0 && c.verdict !== 'conforme' && (c.resultats || []).filter((r) => r.statut === 'nc').length > 0 && (
-                                <ul className="mt-1 list-inside list-disc text-[#A32C2C]">
-                                  {(c.resultats || [])
-                                    .filter((r) => r.statut === 'nc')
-                                    .map((r, k) => (
-                                      <li key={k}>
-                                        {r.label}
-                                        {r.commentaire ? ` — ${r.commentaire}` : ''}
-                                      </li>
-                                    ))}
-                                </ul>
-                              )}
-                            </li>
-                          )
-                        })}
-                      </ul>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
-          </section>
-
+          </Repli>
           {/* Pièces par étape DRAPO -------------------------------------- */}
-          <section className="rounded-2xl border border-[#E2DFD8] bg-white p-5">
-            <h2 className="text-sm font-bold uppercase tracking-wide text-slate-500">Pièces attendues par étape DRAPO</h2>
+          <Repli titre="Pièces attendues par étape DRAPO" resume={`${pieces.filter((p) => p.statut === 'validee').length} validée(s) · ${pieces.filter((p) => p.statut === 'recue').length} reçue(s) · ${pieces.filter((p) => p.statut === 'refusee').length} refusée(s)`}>
             <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
               {etapes.map((etape) => {
                 const liste = pieceParEtape.get(etape.code) || []
@@ -944,84 +920,9 @@ export default function FinancementDossierPage() {
                 )
               })}
             </div>
-          </section>
-
-          {/* Historique --------------------------------------------------- */}
-          <section className="rounded-2xl border border-[#E2DFD8] bg-white p-5">
-            <h2 className="text-sm font-bold uppercase tracking-wide text-slate-500">Historique des statuts</h2>
-            {historique.length === 0 ? (
-              <p className="mt-3 text-sm text-slate-400">Aucun changement enregistré pour l&apos;instant.</p>
-            ) : (
-              <ul className="mt-3 space-y-2">
-                {historique.map((h) => {
-                  const changeStatut = h.statut_cee_apres && h.statut_cee_apres !== h.statut_cee_avant
-                  return (
-                    <li key={h.id} className="rounded-xl border border-[#E7E4DD] bg-[#FAF9F7] p-3 text-sm">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-medium text-slate-800">
-                          {changeStatut
-                            ? `${h.statut_cee_avant ? `${libelleStatut(statutParCode.get(h.statut_cee_avant))} → ` : ''}${libelleStatut(statutParCode.get(h.statut_cee_apres!))}`
-                            : `État : ${labelEtat(h.etat_avant)} → ${labelEtat(h.etat_apres)}`}
-                        </span>
-                        <span className="text-xs text-slate-400">
-                          {h.date_effet ? `Effet au ${formatDateFr(h.date_effet)} · ` : ''}saisi le {formatDateHeure(h.change_le)}
-                          {h.change_par ? ` · ${h.change_par}` : ''}
-                        </span>
-                      </div>
-                      {h.commentaire && <p className="mt-1 whitespace-pre-wrap text-xs text-slate-600">{h.commentaire}</p>}
-                      {!changeStatut && h.points_bloquants.length > 0 && (
-                        <ul className="mt-1 list-inside list-disc text-xs text-[#A32C2C]">
-                          {h.points_bloquants.map((p, i) => (
-                            <li key={i}>{p}</li>
-                          ))}
-                        </ul>
-                      )}
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-          </section>
-        </div>
-
-        {/* Colonne latérale --------------------------------------------- */}
-        <div className="space-y-5">
-          <section className="rounded-2xl border border-[#E2DFD8] bg-white p-5">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-bold uppercase tracking-wide text-slate-500">Suivi admin CEGECLIM</h2>
-              {dossier.appairage_mode && (
-                <Pastille
-                  label={dossier.appairage_mode === 'auto' ? `Rattaché auto${dossier.appairage_confiance ? ` · ${Math.round(Number(dossier.appairage_confiance) * 100)} %` : ''}` : 'Rattaché manuellement'}
-                  bg={dossier.appairage_mode === 'auto' ? '#EEF5FA' : '#EAF3E8'}
-                  fg={dossier.appairage_mode === 'auto' ? '#2E5E80' : '#2E6B3E'}
-                />
-              )}
-            </div>
-            <div className="mt-3 space-y-2 text-sm">
-              <Ligne label="N° devis CEGECLIM" value={valeurEnTexte(dossier.numero_devis) || '—'} />
-              <Ligne label="Commande" value={valeurEnTexte(dossier.numero_commande) || '—'} />
-              <Ligne label="BL" value={`${valeurEnTexte(dossier.numero_bl) || '—'}${dossier.date_livraison_cegeclim ? ` · ${formatDateFr(valeurEnTexte(dossier.date_livraison_cegeclim))}` : ''}`} />
-              <Ligne label="Facture" value={`${valeurEnTexte(dossier.numero_facture_cegeclim) || '—'}${dossier.date_emission_facture ? ` · ${formatDateFr(valeurEnTexte(dossier.date_emission_facture))}` : ''}`} />
-              <Ligne label="Échéance" value={`${formatDateFr(valeurEnTexte(dossier.date_echeance_facture))}${premium ? ' (J+60 premium)' : ''}`} />
-              <Ligne label="Mention CEE Premium SAGE" value={dossier.mention_cee_sage === null || dossier.mention_cee_sage === undefined ? '—' : dossier.mention_cee_sage ? 'Oui' : 'Non'} />
-            </div>
-            <button
-              type="button"
-              disabled={syncBusy}
-              onClick={() => void synchroniserSage()}
-              className="mt-4 h-10 w-full rounded-xl border-2 border-[#111820] text-sm font-semibold text-[#111820] hover:bg-[#111820] hover:text-white disabled:opacity-50"
-            >
-              {syncBusy ? 'Lecture de SAGE…' : 'Synchroniser avec SAGE'}
-            </button>
-            <div className="mt-2 text-xs text-slate-400">
-              {dossier.sage_synchro_le ? `Dernière synchronisation : ${formatDateHeure(dossier.sage_synchro_le)}` : 'Jamais synchronisé'} · rapprochement par n° pro + n° devis ou commande CEGECLIM, à défaut par
-              la référence chantier SAGE ↔ nom du bénéficiaire
-            </div>
-          </section>
-
-          <section className="sticky top-4 rounded-2xl border border-[#E2DFD8] bg-white p-5">
-            <h2 className="text-sm font-bold uppercase tracking-wide text-slate-500">Suivi du dossier</h2>
-            <div className="mt-4 space-y-4">
+          </Repli>
+          <Repli titre="Suivi du dossier" resume={`${labelEtat(dossier.etat)}${(dossier.points_bloquants || []).length ? ` · ${(dossier.points_bloquants || []).length} point(s) bloquant(s)` : ''}${dossier.cloture ? ' · clôturé' : ''}`}>
+            <div className="space-y-4">
               <Field label="État">
                 <select value={draftEtat} onChange={(e) => setDraftEtat(e.target.value)} className="h-10 w-full rounded-xl border border-[#D8D3C8] bg-white px-3 text-sm">
                   {ETAT_OPTIONS.map((opt) => (
@@ -1060,7 +961,7 @@ export default function FinancementDossierPage() {
               </div>
               {etapeCourante?.delai_cible_jours ? <div className="mt-1">Délai cible de l&apos;étape DRAPO : {etapeCourante.delai_cible_jours} j</div> : null}
             </div>
-          </section>
+          </Repli>
         </div>
       </main>
 
@@ -1316,34 +1217,18 @@ function Modale({ titre, onClose, children }: { titre: string; onClose: () => vo
   )
 }
 
-function Jalon({ ok, label, detail }: { ok: boolean; label: string; detail: string }) {
+function Repli({ titre, resume, children }: { titre: string; resume?: string; children: React.ReactNode }) {
   return (
-    <div className={`rounded-lg border px-2.5 py-1.5 text-[11px] leading-snug ${ok ? 'border-[#5DCAA5] bg-[#E1F5EE] text-[#085041]' : 'border-dashed border-[#B4B2A9] text-slate-500'}`}>
-      <div className="font-semibold">
-        {ok ? '✓ ' : ''}
-        {label}
-      </div>
-      <div>{detail}</div>
-    </div>
-  )
-}
-
-function DetailCase({ titre, texte, couleur }: { titre: string; texte: string | null; couleur: string }) {
-  return (
-    <div>
-      <div className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: couleur }}>
-        {titre}
-      </div>
-      <div className="mt-1 text-xs leading-relaxed text-slate-700">{texte || '—'}</div>
-    </div>
-  )
-}
-
-function Legende({ bg, fg, label }: { bg: string; fg: string; label: string }) {
-  return (
-    <span className="rounded px-1.5 py-0.5" style={{ background: bg, color: fg }}>
-      {label}
-    </span>
+    <details className="group rounded-2xl border border-[#E2DFD8] bg-white">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-3.5 [&::-webkit-details-marker]:hidden">
+        <span className="text-sm font-bold uppercase tracking-wide text-slate-500">{titre}</span>
+        <span className="flex items-center gap-3 text-xs text-slate-400">
+          {resume}
+          <span className="text-base leading-none transition group-open:rotate-90">›</span>
+        </span>
+      </summary>
+      <div className="border-t border-[#EFEDE8] p-5">{children}</div>
+    </details>
   )
 }
 
