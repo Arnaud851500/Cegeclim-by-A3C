@@ -635,7 +635,8 @@ export default function FinancementDossierPage() {
               </div>
             </div>
             <p className="mt-1 text-xs text-slate-500">
-              Chaque caractéristique est comparée entre la saisie, les pièces contrôlées et SAGE. Les passages 2 → 3 et 7 → 8 sont bloqués tant qu&apos;un écart n&apos;est pas corrigé ou accepté.
+              Chaque caractéristique est comparée entre la saisie, les pièces contrôlées et SAGE. L&apos;adresse de l&apos;avis d&apos;imposition doit être recopiée à l&apos;identique sur la note de
+              dimensionnement, le devis et la facture. Les passages 2 → 3 et 7 → 8 sont bloqués tant qu&apos;un écart n&apos;est pas corrigé ou accepté.
             </p>
 
             {(coherence?.ecarts || []).length > 0 && (
@@ -660,7 +661,10 @@ export default function FinancementDossierPage() {
                     </div>
                     <div className="mt-2 flex flex-wrap gap-2">
                       {e.sources.map((s) => (
-                        <span key={s.source} className="rounded-lg bg-white px-2 py-1 text-xs text-slate-700 ring-1 ring-[#E7E4DD]">
+                        <span
+                          key={s.source}
+                          className={`rounded-lg px-2 py-1 text-xs ring-1 ${s.ko ? 'bg-[#FBE9E9] text-[#A32C2C] ring-[#E7B7A6]' : 'bg-white text-slate-700 ring-[#E7E4DD]'}`}
+                        >
                           <b className="mr-1 font-medium text-slate-400">{SOURCE_LABEL[s.source] || s.source}</b>
                           {s.valeur || '—'}
                         </span>

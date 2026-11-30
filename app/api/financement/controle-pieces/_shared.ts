@@ -94,6 +94,8 @@ export function consigneExtraction(champs: ChampAExtraire[]): string {
           ? 'true ou false'
           : c.type === 'enum'
           ? `exactement l'une des valeurs : ${c.options.map((o) => `"${o}"`).join(', ')}`
+          : /adresse/.test(c.code)
+          ? 'recopiée lettre pour lettre, mots de liaison (« de », « du »…) et abréviations compris, sans corriger, compléter ni développer'
           : 'texte tel qu’écrit sur le document'
       return `- "${c.code}" : ${c.libelle} (${format})`
     })

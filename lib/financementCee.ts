@@ -73,7 +73,8 @@ export type EcartCoherence = {
   champ: string
   libelle: string
   groupe: string
-  sources: Array<{ source: string; valeur: string | null; releve_le: string; controle_id: string | null }>
+  // ko : source en écart avec la référence (écart « adresse_avis » : adresse de l'avis d'imposition)
+  sources: Array<{ source: string; valeur: string | null; releve_le: string; controle_id: string | null; ko?: boolean }>
   signature: string
   accepte: boolean
   accepte_commentaire: string | null
