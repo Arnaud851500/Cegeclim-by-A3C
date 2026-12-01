@@ -122,6 +122,13 @@ export type LignePilotage = {
   decision_commentaire: string | null
   decision_le: string | null
   decision_par: string | null
+  /** Correction finale des achats (01/12/2026) : remplace le dernier comptage dans qte_finale. */
+  qcorr?: number | null
+  /** Quantité retenue avant la correction (dernier comptage). */
+  qcorr_avant?: number | null
+  com_corr?: string | null
+  corr_le?: string | null
+  corr_par?: string | null
   // présents dans inv_campagne_ecarts
   inv_depot_id?: string
   depot_num?: string
