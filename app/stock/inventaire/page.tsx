@@ -37,6 +37,10 @@
  * choix du tri (alphabétique ou famille puis réf.) ; intégration des feuilles en mode équipes
  * (chaque équipe garde sa quantité, cumulée par ligne).
  *
+ * 01/12/2026 : « Corrections finales » (détail d'un dépôt, avant validation) — les achats saisissent la quantité
+ * finale de n'importe quelle référence de la liste, avec un motif ; elle remplace le dernier comptage
+ * (components/inventaire/CorrectionsFinales.tsx, migration 20261201_inventaire_corrections_finales.sql).
+ *
  * Accès : droit can_appro (ou can_autorisation), contrôlé aussi par chaque RPC.
  * Sources : RPC inv_* (supabase/migrations/20261101_inventaire_annuel.sql).
  */
@@ -50,6 +54,7 @@ import {
   type Campagne, type InvDepot, type LignePilotage, type ListeSaisie, type SuiviDepot,
 } from '@/lib/inventaire'
 import ImportFeuilles from '@/components/inventaire/ImportFeuilles'
+import CorrectionsFinales from '@/components/inventaire/CorrectionsFinales'
 
 type Ctx = {
   email: string
@@ -63,7 +68,7 @@ type Options = {
   depots: Array<{ depot_num: string; nb_refs: number; valeur: number; qte?: number | null; transit_libelle?: string | null; transit_nb_refs?: number | null; transit_valeur?: number | null; transit_qte?: number | null }>
 }
 type DetailDepot = InvDepot & { lignes: LignePilotage[] }
-type FiltreLignes = 'ecarts' | 'a_decider' | 'recomptage' | 'non_saisies' | 'hors_liste' | 'transit' | 'toutes'
+type FiltreLignes = 'ecarts' | 'a_decider' | 'recomptage' | 'corrigees' | 'non_saisies' | 'hors_liste' | 'transit' | 'toutes'
 
 const ANNEE = new Date().getFullYear()
 
@@ -130,6 +135,7 @@ function PilotageInventaire() {
   const [selection, setSelection] = useState<Set<number>>(new Set())
   const [commentaireDecision, setCommentaireDecision] = useState('')
   const [importOuvert, setImportOuvert] = useState(false)
+  const [correctionsOuvert, setCorrectionsOuvert] = useState(false)
   /** Tri de la feuille de comptage imprimée (même format portrait que l'écran de saisie). */
   const [triImpression, setTriImpression] = useState<TriListe>('alpha')
   const [confirmation, setConfirmation] = useState<null | { titre: string; texte: string; action: () => Promise<void>; bouton: string }>(null)
@@ -163,6 +169,7 @@ function PilotageInventaire() {
   useEffect(() => {
     if (!depotId) { setDetail(null); return }
     setSelection(new Set())
+    setCorrectionsOuvert(false)
     void chargerDetail(depotId)
   }, [depotId, chargerDetail])
   useEffect(() => {
@@ -340,6 +347,7 @@ function PilotageInventaire() {
       if (filtre === 'ecarts' && !((l.qte_finale !== null && n0(l.ecart) !== 0) || enRecomptage(l, detail))) return false
       if (filtre === 'a_decider' && !aDecider(l, detail)) return false
       if (filtre === 'recomptage' && l.nb_comptages < 2) return false
+      if (filtre === 'corrigees' && (l.qcorr === null || l.qcorr === undefined)) return false
       if (filtre === 'non_saisies' && !(detail.statut === 'comptage' && l.nb_comptages >= detail.comptage_courant
         && (detail.comptage_courant === 1 ? l.q1 : detail.comptage_courant === 2 ? l.q2 : l.q3) === null)) return false
       if (filtre === 'hors_liste' && !l.hors_liste) return false
@@ -354,8 +362,9 @@ function PilotageInventaire() {
   const selLignes = useMemo(() => (detail?.lignes || []).filter((l) => selection.has(l.id)), [detail, selection])
   const selDecidables = detail ? selLignes.filter((l) => l.qte_finale !== null && !(detail.statut === 'comptage' && l.nb_comptages >= detail.comptage_courant)) : []
   const selRecomptables = detail && detail.statut === 'analyse' && detail.comptage_courant < 3
-    ? selLignes.filter((l) => l.nb_comptages === detail.comptage_courant) : []
+    ? selLignes.filter((l) => l.nb_comptages === detail.comptage_courant && (l.qcorr === null || l.qcorr === undefined)) : []
   const nbADeciderDetail = detail ? detail.lignes.filter((l) => aDecider(l, detail)).length : 0
+  const nbCorrigeesDetail = detail ? detail.lignes.filter((l) => l.qcorr !== null && l.qcorr !== undefined).length : 0
   const suiviDetail = suivi.find((s) => s.id === depotId) || null
 
   const ctl = 'h-9 rounded-lg border border-[#E5E1D8] bg-white px-2.5 text-[13px] font-semibold text-[#3A362E] outline-none focus:border-[#B4761A]'
@@ -657,6 +666,13 @@ function PilotageInventaire() {
                       <button type="button" className={btn} disabled={occupe !== null}
                         onClick={() => setConfirmation({ titre: 'Annuler le comptage', bouton: 'Revenir en préparation', texte: 'Possible tant qu’aucune quantité n’a été saisie.', action: () => annuler(detail.id, false) })}>Annuler l’activation</button>
                     )}
+                    {(detail.statut === 'analyse' || detail.statut === 'valide' || (detail.statut === 'comptage' && detail.comptage_courant > 1)) && (
+                      <button type="button" className={`${btn} border-[#CFC3E6] text-[#7A5EA8]`} disabled={occupe !== null}
+                        title={detail.statut === 'valide' ? 'Annulez la validation pour corriger' : 'Saisir la quantité finale d’une ou plusieurs références de la liste, avant la validation'}
+                        onClick={() => setCorrectionsOuvert(true)}>
+                        ✎ Corrections finales{nbCorrigeesDetail ? ` (${nbCorrigeesDetail})` : ''}
+                      </button>
+                    )}
                     {detail.statut === 'analyse' && (
                       <>
                         <button type="button" className={btn} disabled={occupe !== null}
@@ -695,7 +711,7 @@ function PilotageInventaire() {
                 {/* Filtres et actions sur la sélection */}
                 <div className="flex flex-wrap items-center gap-2 border-y border-[#EFECE4] bg-[#FAF8F3] px-4 py-2">
                   <div className="flex overflow-hidden rounded-lg border border-[#E5E1D8]">
-                    {([['ecarts', 'Écarts'], ['a_decider', `À décider (${nbADeciderDetail})`], ['recomptage', 'Recomptées'], ['non_saisies', 'Non saisies'], ['hors_liste', 'Hors liste'], ['transit', 'Transit'], ['toutes', 'Toutes']] as Array<[FiltreLignes, string]>).map(([k, lib]) => (
+                    {([['ecarts', 'Écarts'], ['a_decider', `À décider (${nbADeciderDetail})`], ['recomptage', 'Recomptées'], ['corrigees', `Corrigées (${nbCorrigeesDetail})`], ['non_saisies', 'Non saisies'], ['hors_liste', 'Hors liste'], ['transit', 'Transit'], ['toutes', 'Toutes']] as Array<[FiltreLignes, string]>).map(([k, lib]) => (
                       <button key={k} type="button" onClick={() => { setFiltre(k); setSelection(new Set()) }}
                         className={`h-9 px-2.5 text-[12px] font-bold ${filtre === k ? 'bg-[#111820] text-white' : 'bg-white text-[#3A362E] hover:bg-[#F4F3F0]'}`}>{lib}</button>
                     ))}
@@ -779,7 +795,11 @@ function PilotageInventaire() {
                             <td className="px-2 py-1.5 text-right">{cellQ(1)}</td>
                             <td className="px-2 py-1.5 text-right">{cellQ(2)}</td>
                             <td className="px-2 py-1.5 text-right">{cellQ(3)}</td>
-                            <td className="px-2 py-1.5 text-right font-bold">{recompte ? '…' : fmtQte(l.qte_finale)}</td>
+                            <td className={`px-2 py-1.5 text-right font-bold ${l.qcorr !== null && l.qcorr !== undefined ? 'text-[#7A5EA8]' : ''}`}
+                              title={l.qcorr !== null && l.qcorr !== undefined ? `Correction finale (compté : ${fmtQte(l.qcorr_avant)}) · ${l.com_corr} · ${l.corr_par} · ${fmtDateHeure(l.corr_le)}` : undefined}>
+                              {recompte ? '…' : fmtQte(l.qte_finale)}
+                              {l.qcorr !== null && l.qcorr !== undefined && !recompte && <span className="block text-[10px] font-semibold leading-3">✎ corrigé</span>}
+                            </td>
                             <td className={`px-2 py-1.5 text-right font-bold ${n0(l.ecart) < 0 ? 'text-[#B42318]' : n0(l.ecart) > 0 ? 'text-[#2F6F33]' : 'text-[#8A8474]'}`}>
                               {recompte || l.ecart === null ? '—' : `${n0(l.ecart) > 0 ? '+' : ''}${fmtQte(l.ecart)}`}
                             </td>
@@ -843,6 +863,10 @@ function PilotageInventaire() {
           onFermer={() => setImportOuvert(false)}
           onEnregistre={() => void rafraichirTout()}
         />
+      )}
+
+      {correctionsOuvert && detail && (
+        <CorrectionsFinales depot={detail} onFermer={() => setCorrectionsOuvert(false)} onEnregistre={() => rafraichirTout()} />
       )}
 
       {confirmation && (
