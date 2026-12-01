@@ -6,6 +6,8 @@
 // piliers_meteo, piliers_sujets, piliers_sujet_porteurs, piliers_suivis,
 // piliers_reunion_sujets (supabase/migrations/20261119a_reunion_piliers.sql).
 // Accès : membres actifs uniquement (RLS piliers_est_membre()).
+// (01/12/2026) Pièces jointes des commentaires : piliers_suivis.pieces + bucket
+// piliers-pieces (supabase/migrations/20261201a_piliers_commentaires_pieces.sql).
 // ============================================================================
 
 export type Membre = {
@@ -89,7 +91,13 @@ export type Sujet = {
 
 export type Porteur = { sujet_id: string; membre_id: string; role: 'pilote' | 'contributeur' }
 
-export type SuiviType = 'update' | 'question' | 'decision' | 'statut' | 'note'
+export type SuiviType = 'commentaire' | 'update' | 'question' | 'decision' | 'statut' | 'note'
+
+/** (01/12/2026) Capture d'écran ou fichier joint à un commentaire. */
+export type PieceJointe = { path: string; nom: string; type: string; taille: number }
+
+export const PIECES_BUCKET = 'piliers-pieces'
+export const PIECES_MAX_OCTETS = 25 * 1024 * 1024
 
 export type Suivi = {
   id: string
@@ -99,6 +107,8 @@ export type Suivi = {
   texte: string
   auteur_email: string | null
   created_at: string
+  /** (01/12/2026) Captures d'écran / fichiers joints. */
+  pieces: PieceJointe[]
 }
 
 export type Issue = 'fait' | 'on_continue' | 'en_attente' | 'abandonne' | 'qualifie' | 'pour_info'
@@ -164,6 +174,7 @@ export const COM_STATUTS: Ref<ComStatut>[] = [
 export const COM_CIBLES = ['Tous les collaborateurs', 'Agences', 'Commerciaux', 'Logistique / ADV', 'SAV / Technique', 'Encadrement']
 
 export const SUIVI_TYPES: Ref<SuiviType>[] = [
+  { key: 'commentaire', label: 'Commentaire', icon: '💬', help: 'Un commentaire, une capture, un fichier.', color: '#7A5EA8' },
   { key: 'update', label: 'Nouvelle', icon: '🔄', help: 'Où on en est.', color: '#2D6F86' },
   { key: 'question', label: 'Question', icon: '❓', help: 'À poser à la prochaine réunion.', color: '#C9A227' },
   { key: 'decision', label: 'Décision', icon: '⚖️', help: 'Ce qui a été décidé.', color: '#C1683C' },

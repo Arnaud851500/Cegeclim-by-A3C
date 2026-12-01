@@ -15,6 +15,10 @@
 //   5. Réunions passées : comptes rendus (copie, envoi par mail).
 // Données : tables piliers_* (supabase/migrations/20261119a_reunion_piliers.sql),
 // accès limité aux membres par RLS ; référentiels dans lib/piliers.ts.
+// (01/12/2026) Commentaires avec captures d'écran (Ctrl+V) et fichiers sur un
+// sujet ou une action : colonne piliers_suivis.pieces + bucket piliers-pieces
+// (supabase/migrations/20261201a_piliers_commentaires_pieces.sql). Depuis le
+// compte rendu, chaque action s'ouvre directement sur la zone de commentaire.
 // ============================================================================
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
@@ -31,6 +35,8 @@ import {
   RESSENTIS,
   STATUTS,
   SUIVI_TYPES,
+  PIECES_BUCKET,
+  PIECES_MAX_OCTETS,
   addDaysIso,
   daysBetween,
   fmtDate,
@@ -54,6 +60,7 @@ import {
   type ReunionSujet,
   type Ressenti,
   type Statut,
+  type PieceJointe,
   type Suivi,
   type SuiviType,
   type Sujet,
@@ -126,7 +133,10 @@ type Api = {
   nameOfEmail: (email: string | null | undefined) => string
   porteursOf: (sujetId: string) => { membre: Membre; role: 'pilote' | 'contributeur' }[]
   suivisOf: (sujetId: string) => Suivi[]
-  openSujet: (id: string) => void
+  openSujet: (id: string, focus?: 'commentaire') => void
+  /** (01/12/2026) Commentaire avec pièces jointes (captures, fichiers). */
+  addCommentaire: (sujetId: string, type: SuiviType, texte: string, fichiers: File[]) => Promise<boolean>
+  deleteSuivi: (suivi: Suivi) => Promise<boolean>
   updateSujet: (sujet: Sujet, patch: Partial<Sujet>, reunionId?: string | null) => Promise<boolean>
   addSuivi: (sujetId: string, type: SuiviType, texte: string, reunionId?: string | null) => Promise<boolean>
   setPorteurs: (sujetId: string, list: { membre_id: string; role: 'pilote' | 'contributeur' }[]) => Promise<boolean>
@@ -158,6 +168,7 @@ export default function PiliersPage() {
   const [meteo, setMeteo] = useState<Meteo[]>([])
   const [reunionSujets, setReunionSujets] = useState<ReunionSujet[]>([])
   const [openId, setOpenId] = useState<string | null>(null)
+  const [openFocus, setOpenFocus] = useState<'commentaire' | null>(null)
   const [quickAdd, setQuickAdd] = useState(false)
   const [showMembres, setShowMembres] = useState(false)
   const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err' } | null>(null)
@@ -186,7 +197,7 @@ export default function PiliersPage() {
     setMembres((m.data || []) as Membre[])
     setSujets(((s.data || []) as Sujet[]).map((row) => ({ ...row, enjeux: row.enjeux || [] })))
     setPorteursState((p.data || []) as Porteur[])
-    setSuivis((sv.data || []) as Suivi[])
+    setSuivis(((sv.data || []) as Suivi[]).map((row) => ({ ...row, pieces: Array.isArray(row.pieces) ? row.pieces : [] })))
     setReunions((r.data || []) as Reunion[])
     setMeteo((mt.data || []) as Meteo[])
     setReunionSujets((rs.data || []) as ReunionSujet[])
@@ -246,6 +257,51 @@ export default function PiliersPage() {
         notify(`Enregistrement impossible : ${e.message}`, 'err')
         return false
       }
+      return true
+    },
+    [notify],
+  )
+
+  const addCommentaire = useCallback(
+    async (sujetId: string, type: SuiviType, texte: string, fichiers: File[]) => {
+      const t = texte.trim()
+      if (!t && !fichiers.length) return false
+      const trop = fichiers.find((f) => f.size > PIECES_MAX_OCTETS)
+      if (trop) {
+        notify(`« ${trop.name} » dépasse ${Math.round(PIECES_MAX_OCTETS / 1048576)} Mo`, 'err')
+        return false
+      }
+      const pieces: PieceJointe[] = []
+      for (const f of fichiers) {
+        const nomSur = f.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9._-]+/g, '_').slice(-80) || 'fichier'
+        const path = `${sujetId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${nomSur}`
+        const up = await supabase.storage.from(PIECES_BUCKET).upload(path, f, { contentType: f.type || 'application/octet-stream', upsert: false })
+        if (up.error) {
+          if (pieces.length) await supabase.storage.from(PIECES_BUCKET).remove(pieces.map((x) => x.path))
+          notify(`Envoi de « ${f.name} » impossible : ${up.error.message}`, 'err')
+          return false
+        }
+        pieces.push({ path, nom: f.name, type: f.type || '', taille: f.size })
+      }
+      const { error: e } = await supabase.from('piliers_suivis').insert({ sujet_id: sujetId, type, texte: t, pieces })
+      if (e) {
+        if (pieces.length) await supabase.storage.from(PIECES_BUCKET).remove(pieces.map((x) => x.path))
+        notify(`Enregistrement impossible : ${e.message}`, 'err')
+        return false
+      }
+      return true
+    },
+    [notify],
+  )
+
+  const deleteSuivi = useCallback(
+    async (suivi: Suivi) => {
+      const { error: e } = await supabase.from('piliers_suivis').delete().eq('id', suivi.id)
+      if (e) {
+        notify(`Suppression impossible : ${e.message}`, 'err')
+        return false
+      }
+      if (suivi.pieces?.length) await supabase.storage.from(PIECES_BUCKET).remove(suivi.pieces.map((x) => x.path))
       return true
     },
     [notify],
@@ -342,7 +398,12 @@ export default function PiliersPage() {
     nameOfEmail,
     porteursOf,
     suivisOf,
-    openSujet: setOpenId,
+    openSujet: (id: string, focus?: 'commentaire') => {
+      setOpenFocus(focus || null)
+      setOpenId(id)
+    },
+    addCommentaire,
+    deleteSuivi,
     updateSujet,
     addSuivi,
     setPorteurs,
@@ -472,7 +533,9 @@ export default function PiliersPage() {
         {tab === 'entre' && <TabEntre onQuickAdd={() => setQuickAdd(true)} />}
         {tab === 'historique' && <TabHistorique />}
 
-        {openId && sujetById.get(openId) && <SujetDrawer key={openId} sujet={sujetById.get(openId)!} onClose={() => setOpenId(null)} />}
+        {openId && sujetById.get(openId) && (
+          <SujetDrawer key={openId} sujet={sujetById.get(openId)!} focusCommentaire={openFocus === 'commentaire'} onClose={() => setOpenId(null)} />
+        )}
         {quickAdd && <QuickAddModal onClose={() => setQuickAdd(false)} />}
         {showMembres && <MembresModal onClose={() => setShowMembres(false)} />}
 
@@ -2261,11 +2324,15 @@ function CompteRendu({ reunion }: { reunion: Reunion }) {
                   {e.commentaire && <div style={{ fontSize: 13, color: C.muted, whiteSpace: 'pre-wrap', lineHeight: 1.45 }}>{e.commentaire}</div>}
                   {e.actions.map((a, i) => {
                     const retard = !a.faite && !!a.date && a.date < today
+                    const fil = api.suivisOf(a.sujetId).filter((v) => v.type !== 'statut')
+                    const nbPieces = fil.reduce((n, v) => n + (v.pieces?.length || 0), 0)
                     return (
                       <button
                         key={`${a.sujetId}-${i}`}
-                        onClick={() => api.openSujet(a.sujetId)}
-                        style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: C.ink, textAlign: 'left', fontFamily: FONT_BODY, opacity: a.faite ? 0.55 : 1 }}
+                        className="pil-action-cr"
+                        title="Ouvrir l’action : commenter, coller une capture d’écran, joindre un fichier"
+                        onClick={() => api.openSujet(a.sujetId, 'commentaire')}
+                        style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, background: 'none', border: '1px solid transparent', borderRadius: 8, padding: '2px 6px', margin: '0 0 0 -6px', cursor: 'pointer', color: C.ink, textAlign: 'left', fontFamily: FONT_BODY, opacity: a.faite ? 0.55 : 1 }}
                       >
                         <span style={{ color: C.accent }}>→</span>
                         {a.membre ? <Avatar membre={a.membre} size={18} /> : null}
@@ -2273,7 +2340,16 @@ function CompteRendu({ reunion }: { reunion: Reunion }) {
                         <span style={{ color: retard ? C.alert : C.muted, fontWeight: retard ? 700 : 400, minWidth: 120 }}>
                           {a.faite ? '✅ fait' : a.date ? `update le ${fmtDate(a.date)}` : 'date à fixer'}
                         </span>
-                        <span style={{ textDecoration: a.faite ? 'line-through' : 'none' }}>{a.titre}</span>
+                        <span style={{ textDecoration: a.faite ? 'line-through' : 'none', flex: 1 }}>{a.titre}</span>
+                        {fil.length > 0 && (
+                          <span title={`${fil.length} commentaire(s) / suivi(s)${nbPieces ? ` · ${nbPieces} pièce(s) jointe(s)` : ''}`} style={{ fontSize: 12, color: C.muted, whiteSpace: 'nowrap' }}>
+                            💬 {fil.length}
+                            {nbPieces > 0 && <> · 📎 {nbPieces}</>}
+                          </span>
+                        )}
+                        <span className="pil-action-cr-cta" style={{ fontSize: 12, color: C.accent, fontWeight: 600, whiteSpace: 'nowrap' }}>
+                          ＋ Commenter
+                        </span>
                       </button>
                     )
                   })}
@@ -2288,6 +2364,11 @@ function CompteRendu({ reunion }: { reunion: Reunion }) {
 
   return (
     <Card>
+      <style>{`
+        .pil-action-cr .pil-action-cr-cta { opacity: 0; transition: opacity .12s; }
+        .pil-action-cr:hover { background: ${C.soft2} !important; border-color: ${C.line} !important; }
+        .pil-action-cr:hover .pil-action-cr-cta, .pil-action-cr:focus-visible .pil-action-cr-cta { opacity: 1; }
+      `}</style>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <h2 style={{ ...h2, margin: 0, textTransform: 'capitalize', flex: 1 }}>{fmtDateLong(reunion.date_reunion)}</h2>
         <Btn
@@ -2353,7 +2434,7 @@ function CompteRendu({ reunion }: { reunion: Reunion }) {
 // (19/11/2026, v3) Fenêtre simplifiée : l'essentiel d'abord (c'est…, le
 // blabla, proposé par, porteur, statut, priorité, prochain point, CA,
 // confidentiel), le reste replié sous « Plus de détails ».
-function SujetDrawer({ sujet, onClose }: { sujet: Sujet; onClose: () => void }) {
+function SujetDrawer({ sujet, onClose, focusCommentaire }: { sujet: Sujet; onClose: () => void; focusCommentaire?: boolean }) {
   const api = useApi()
   const [d, setD] = useState<Sujet>(sujet)
   const initialPorteurs = api.porteursOf(sujet.id).map((p) => ({ membre_id: p.membre.id, role: p.role }))
@@ -2361,8 +2442,6 @@ function SujetDrawer({ sujet, onClose }: { sujet: Sujet; onClose: () => void }) 
   const [dirty, setDirty] = useState(false)
   const [busy, setBusy] = useState(false)
   const [plus, setPlus] = useState(false)
-  const [type, setType] = useState<SuiviType>('update')
-  const [texte, setTexte] = useState('')
   const suivis = api.suivisOf(sujet.id)
   const enfants = api.sujets.filter((x) => x.parent_id === sujet.id)
   const parent = sujet.parent_id ? api.sujetById.get(sujet.parent_id) || null : null
@@ -2650,35 +2729,16 @@ function SujetDrawer({ sujet, onClose }: { sujet: Sujet; onClose: () => void }) 
             </div>
           )}
 
-          {/* Fil de suivi */}
+          {/* Fil de suivi — (01/12/2026) commentaires, captures d'écran et fichiers */}
           <div>
-            <div style={{ fontSize: 12, textTransform: 'uppercase', letterSpacing: 1, color: C.muted, marginBottom: 6 }}>Fil de suivi</div>
-            <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
-              <select value={type} onChange={(e) => setType(e.target.value as SuiviType)} style={{ ...input, padding: '6px 8px', fontSize: 13 }}>
-                {SUIVI_TYPES.filter((t) => t.key !== 'statut').map((t) => (
-                  <option key={t.key} value={t.key}>
-                    {t.icon} {t.label}
-                  </option>
-                ))}
-              </select>
-              <input
-                value={texte}
-                onChange={(e) => setTexte(e.target.value)}
-                onKeyDown={async (e) => {
-                  if (e.key === 'Enter' && texte.trim()) {
-                    const ok = await api.addSuivi(sujet.id, type, texte)
-                    if (ok) setTexte('')
-                    await api.reload()
-                  }
-                }}
-                placeholder="Une nouvelle, une question, une décision… puis Entrée"
-                style={{ ...input, flex: 1, fontSize: 13 }}
-              />
+            <div style={{ fontSize: 12, textTransform: 'uppercase', letterSpacing: 1, color: C.muted, marginBottom: 6 }}>
+              Commentaires &amp; fil de suivi {suivis.length > 0 && <span style={{ textTransform: 'none', letterSpacing: 0 }}>({suivis.length})</span>}
             </div>
-            <div style={{ marginTop: 6 }}>
-              {suivis.length === 0 && <div style={{ fontSize: 13, color: C.faint }}>Pas encore de suivi.</div>}
+            <CommentBox sujetId={sujet.id} autoFocus={focusCommentaire} />
+            <div style={{ marginTop: 8 }}>
+              {suivis.length === 0 && <div style={{ fontSize: 13, color: C.faint }}>Pas encore de commentaire.</div>}
               {suivis.map((s) => (
-                <SuiviLine key={s.id} suivi={s} />
+                <SuiviLine key={s.id} suivi={s} deletable />
               ))}
             </div>
           </div>
@@ -3129,21 +3189,284 @@ function SujetBadges({ sujet, compact }: { sujet: Sujet; compact?: boolean }) {
   )
 }
 
-function SuiviLine({ suivi, compact }: { suivi: Suivi; compact?: boolean }) {
+function SuiviLine({ suivi, compact, deletable }: { suivi: Suivi; compact?: boolean; deletable?: boolean }) {
   const api = useApi()
   const t = refOf(SUIVI_TYPES, suivi.type)
+  const estAuteur = !!api.email && !!suivi.auteur_email && api.email.toLowerCase() === suivi.auteur_email.toLowerCase()
+  const pieces = suivi.pieces || []
   return (
     <div style={{ display: 'flex', gap: 8, padding: compact ? '3px 0' : '8px 0', borderBottom: compact ? 'none' : `1px solid ${C.line}`, fontSize: 13 }}>
       <span title={t?.label} style={{ width: 20, flex: '0 0 auto' }}>
         {t?.icon}
       </span>
       <div style={{ flex: 1, minWidth: 0 }}>
-        <span style={{ color: suivi.type === 'statut' ? C.muted : C.ink, whiteSpace: 'pre-wrap', fontStyle: suivi.type === 'statut' ? 'italic' : 'normal', fontWeight: suivi.type === 'decision' ? 600 : 400 }}>
-          {suivi.texte}
-        </span>
-        <span style={{ color: C.faint, fontSize: 11, marginLeft: 6 }}>
+        {suivi.texte && (
+          <span style={{ color: suivi.type === 'statut' ? C.muted : C.ink, whiteSpace: 'pre-wrap', fontStyle: suivi.type === 'statut' ? 'italic' : 'normal', fontWeight: suivi.type === 'decision' ? 600 : 400 }}>
+            {suivi.texte}
+          </span>
+        )}
+        <span style={{ color: C.faint, fontSize: 11, marginLeft: suivi.texte ? 6 : 0 }}>
           {api.nameOfEmail(suivi.auteur_email)} · {fmtDateTime(suivi.created_at)}
         </span>
+        {deletable && estAuteur && suivi.type !== 'statut' && (
+          <button
+            title="Supprimer mon commentaire"
+            onClick={async () => {
+              if (!window.confirm(`Supprimer ce commentaire${pieces.length ? ` et ses ${pieces.length} pièce(s) jointe(s)` : ''} ?`)) return
+              if (await api.deleteSuivi(suivi)) await api.reload()
+            }}
+            style={{ ...linkBtn, fontSize: 11, color: C.faint, marginLeft: 6 }}
+          >
+            supprimer
+          </button>
+        )}
+        {pieces.length > 0 && !compact && <PiecesView pieces={pieces} />}
+        {pieces.length > 0 && compact && <span style={{ color: C.muted, fontSize: 11, marginLeft: 6 }}>📎 {pieces.length}</span>}
+      </div>
+    </div>
+  )
+}
+
+function estImage(p: { type: string; nom: string }) {
+  return p.type.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp)$/i.test(p.nom)
+}
+
+function tailleLisible(o: number) {
+  if (o < 1024) return `${o} o`
+  if (o < 1048576) return `${Math.round(o / 1024)} Ko`
+  return `${(o / 1048576).toFixed(1).replace('.', ',')} Mo`
+}
+
+/** Pièces jointes d'un commentaire : vignettes pour les images, liens pour le reste (URL signées 1 h). */
+function PiecesView({ pieces }: { pieces: PieceJointe[] }) {
+  const [urls, setUrls] = useState<Record<string, string>>({})
+  const [zoom, setZoom] = useState<string | null>(null)
+  const cle = pieces.map((x) => x.path).join('|')
+
+  useEffect(() => {
+    let vivant = true
+    void (async () => {
+      const { data } = await supabase.storage.from(PIECES_BUCKET).createSignedUrls(pieces.map((x) => x.path), 3600)
+      if (!vivant || !data) return
+      const m: Record<string, string> = {}
+      data.forEach((d) => {
+        if (d.path && d.signedUrl) m[d.path] = d.signedUrl
+      })
+      setUrls(m)
+    })()
+    return () => {
+      vivant = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cle])
+
+  const telecharger = async (p: PieceJointe) => {
+    const { data } = await supabase.storage.from(PIECES_BUCKET).createSignedUrl(p.path, 3600, { download: p.nom })
+    if (data?.signedUrl) window.open(data.signedUrl, '_blank', 'noopener')
+  }
+
+  return (
+    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
+      {pieces.map((p) =>
+        estImage(p) ? (
+          <button
+            key={p.path}
+            title={`${p.nom} — cliquer pour agrandir`}
+            onClick={() => urls[p.path] && setZoom(urls[p.path])}
+            style={{ padding: 0, border: `1px solid ${C.line}`, borderRadius: 8, overflow: 'hidden', background: C.soft, cursor: 'zoom-in', width: 120, height: 80 }}
+          >
+            {urls[p.path] ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={urls[p.path]} alt={p.nom} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+            ) : (
+              <span style={{ fontSize: 11, color: C.faint }}>…</span>
+            )}
+          </button>
+        ) : (
+          <button
+            key={p.path}
+            onClick={() => void telecharger(p)}
+            title="Télécharger"
+            style={{ ...chipBase, display: 'inline-flex', alignItems: 'center', gap: 6, color: C.ink, borderColor: C.lineStrong, maxWidth: 260 }}
+          >
+            📄 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.nom}</span>
+            <span style={{ color: C.faint, fontSize: 11 }}>{tailleLisible(p.taille)}</span>
+          </button>
+        ),
+      )}
+      {zoom && (
+        <div onClick={() => setZoom(null)} style={{ position: 'fixed', inset: 0, zIndex: 1400, background: 'rgba(6,10,18,0.85)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, cursor: 'zoom-out' }}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={zoom} alt="" style={{ maxWidth: '100%', maxHeight: '100%', borderRadius: 8, boxShadow: '0 20px 60px rgba(0,0,0,0.5)' }} />
+          <a href={zoom} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} style={{ position: 'absolute', top: 18, right: 24, color: '#fff', fontSize: 13 }}>
+            Ouvrir dans un onglet ↗
+          </a>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Saisie d'un commentaire : texte, capture d'écran collée (Ctrl+V), fichiers (bouton ou glisser-déposer). */
+function CommentBox({ sujetId, autoFocus }: { sujetId: string; autoFocus?: boolean }) {
+  const api = useApi()
+  const [type, setType] = useState<SuiviType>('commentaire')
+  const [texte, setTexte] = useState('')
+  const [fichiers, setFichiers] = useState<File[]>([])
+  const [survol, setSurvol] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const zoneRef = React.useRef<HTMLDivElement | null>(null)
+  const texteRef = React.useRef<HTMLTextAreaElement | null>(null)
+  const fileRef = React.useRef<HTMLInputElement | null>(null)
+
+  useEffect(() => {
+    if (!autoFocus) return
+    const id = window.setTimeout(() => {
+      zoneRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      texteRef.current?.focus()
+    }, 80)
+    return () => window.clearTimeout(id)
+  }, [autoFocus])
+
+  // Aperçus des images en attente d'envoi (URL locales libérées quand la liste change)
+  const apercus = useMemo(() => {
+    const m: Record<number, string> = {}
+    fichiers.forEach((f, i) => {
+      if (f.type.startsWith('image/')) m[i] = URL.createObjectURL(f)
+    })
+    return m
+  }, [fichiers])
+  useEffect(() => () => Object.values(apercus).forEach((u) => URL.revokeObjectURL(u)), [apercus])
+
+  const ajouter = (liste: File[]) => {
+    if (!liste.length) return
+    const horo = () => {
+      const d = new Date()
+      const z = (n: number) => String(n).padStart(2, '0')
+      return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`
+    }
+    const renommes = liste.map((f, i) => {
+      // Capture collée : le navigateur la nomme « image.png » — on lui donne un nom parlant
+      if (f.type.startsWith('image/') && (!f.name || /^image\.(png|jpe?g|gif|webp)$/i.test(f.name))) {
+        const ext = (f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')
+        return new File([f], `capture-${horo()}${liste.length > 1 ? `-${i + 1}` : ''}.${ext}`, { type: f.type })
+      }
+      return f
+    })
+    const trop = renommes.find((f) => f.size > PIECES_MAX_OCTETS)
+    if (trop) api.notify(`« ${trop.name} » dépasse ${Math.round(PIECES_MAX_OCTETS / 1048576)} Mo`, 'err')
+    setFichiers((prev) => [...prev, ...renommes.filter((f) => f.size <= PIECES_MAX_OCTETS)].slice(0, 10))
+  }
+
+  const envoyer = async () => {
+    if (busy || (!texte.trim() && !fichiers.length)) return
+    setBusy(true)
+    const ok = await api.addCommentaire(sujetId, type, texte, fichiers)
+    if (ok) {
+      setTexte('')
+      setFichiers([])
+      api.notify(fichiers.length ? 'Commentaire et pièces jointes enregistrés' : 'Commentaire enregistré')
+      await api.reload()
+    }
+    setBusy(false)
+  }
+
+  return (
+    <div
+      ref={zoneRef}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault()
+          setSurvol(true)
+        }
+      }}
+      onDragLeave={() => setSurvol(false)}
+      onDrop={(e) => {
+        e.preventDefault()
+        setSurvol(false)
+        ajouter(Array.from(e.dataTransfer.files || []))
+      }}
+      style={{
+        border: `1.5px ${survol ? 'dashed' : 'solid'} ${survol ? C.accent : C.lineStrong}`,
+        background: survol ? `${C.accent}14` : C.card2,
+        borderRadius: 12,
+        padding: 10,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 8,
+      }}
+    >
+      <textarea
+        ref={texteRef}
+        value={texte}
+        onChange={(e) => setTexte(e.target.value)}
+        onPaste={(e) => {
+          const imgs = Array.from(e.clipboardData?.files || [])
+          if (imgs.length) {
+            e.preventDefault()
+            ajouter(imgs)
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault()
+            void envoyer()
+          }
+        }}
+        rows={3}
+        placeholder="Votre commentaire… Collez une capture d’écran (Ctrl+V), glissez un fichier ici ou utilisez 📎. Ctrl+Entrée pour envoyer."
+        style={{ ...input, border: 'none', background: 'transparent', padding: 2, resize: 'vertical', lineHeight: 1.5, minHeight: 64, width: '100%' }}
+      />
+
+      {fichiers.length > 0 && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {fichiers.map((f, i) => (
+            <div key={`${f.name}-${i}`} style={{ position: 'relative', border: `1px solid ${C.line}`, borderRadius: 8, background: C.soft, overflow: 'hidden' }}>
+              {apercus[i] ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={apercus[i]} alt={f.name} title={f.name} style={{ width: 110, height: 72, objectFit: 'cover', display: 'block' }} />
+              ) : (
+                <div style={{ padding: '8px 28px 8px 10px', fontSize: 12, maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={f.name}>
+                  📄 {f.name} <span style={{ color: C.faint }}>{tailleLisible(f.size)}</span>
+                </div>
+              )}
+              <button
+                aria-label="Retirer"
+                onClick={() => setFichiers((prev) => prev.filter((_, j) => j !== i))}
+                style={{ position: 'absolute', top: 3, right: 3, width: 20, height: 20, borderRadius: 999, border: 'none', background: 'rgba(6,10,18,0.65)', color: '#fff', cursor: 'pointer', fontSize: 12, lineHeight: '20px', padding: 0 }}
+              >
+                ×
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+        <select value={type} onChange={(e) => setType(e.target.value as SuiviType)} style={{ ...input, padding: '5px 8px', fontSize: 12 }}>
+          {SUIVI_TYPES.filter((t) => t.key !== 'statut').map((t) => (
+            <option key={t.key} value={t.key}>
+              {t.icon} {t.label}
+            </option>
+          ))}
+        </select>
+        <Btn onClick={() => fileRef.current?.click()} title="Joindre un ou plusieurs fichiers (25 Mo max chacun)" style={{ padding: '5px 10px', fontSize: 12 }}>
+          📎 Joindre un fichier
+        </Btn>
+        <input
+          ref={fileRef}
+          type="file"
+          multiple
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            ajouter(Array.from(e.target.files || []))
+            e.target.value = ''
+          }}
+        />
+        <span style={{ fontSize: 11, color: C.faint, flex: 1 }}>📸 Capture : Win+Maj+S (ou Cmd+Maj+Ctrl+4) puis Ctrl+V dans le cadre</span>
+        <Btn primary disabled={busy || (!texte.trim() && !fichiers.length)} onClick={() => void envoyer()} style={{ padding: '6px 14px', fontSize: 13 }}>
+          {busy ? 'Envoi…' : 'Envoyer'}
+        </Btn>
       </div>
     </div>
   )
