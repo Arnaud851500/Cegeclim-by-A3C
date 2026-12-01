@@ -31,6 +31,15 @@
  *    une saisie manuelle refige la seule référence ; fichier MIN / MAX BLG (nouvelles valeurs,
  *    mise à 0 des références qui sortent du stock).
  *  - ID BLG dans l'export Excel ; matrice ABC × XYZ repliée, liste regroupée par blocs.
+ *
+ * 01/12/2026 (Arnaud) :
+ *  - RÉFÉRENCE REMPLAÇANTE (article de substitution SAGE, à défaut remplacement de la projection
+ *    stock) : les ventes de la référence remplacée comptent sur la remplaçante (décision, MIN / MAX,
+ *    fiche article) ; la référence remplacée n'est plus réapprovisionnée
+ *    (migration 20261201b_stock_agence_remplacements.sql).
+ *  - Fichier MIN / MAX BLG : colonnes Blocage appro, Référence remplaçante, Références remplacées ;
+ *    extraction « tous dépôts » (dépôt en 1re colonne) + feuille « MIN MAX par dépôt »
+ *    (ID BLG, référence, MIN / MAX de chaque dépôt hors FMS).
  */
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -70,6 +79,8 @@ type Ligne = {
   decision_forcee: 'STOCKER' | 'NE_PAS_STOCKER' | null; min_retenu: number | null; max_retenu: number | null
   commentaire: string | null; maj_par: string | null; maj_le: string | null
   blg_id: number | null
+  /** Remplacement (01/12/2026) : référence qui remplace celle-ci / références remplacées dont les ventes sont comptées ici. */
+  ref_remplacante?: string | null; refs_remplacees?: string | null; q12_remplacees?: number
   /** MIN / MAX figés */
   fige: boolean; prop_decision: Decision; prop_min: number; prop_max: number; ecart_fige: boolean
 }
@@ -85,10 +96,11 @@ type Parametre = { cle: string; valeur: number; description: string | null }
 
 type DetailArticle = {
   delai_vente_immediate_jours?: number
+  ref_remplacante?: string | null; refs_remplacees?: string | null
   mois: { mois: string; qte: number; qte_imm?: number; ca: number; nb_bl: number; nb_clients: number }[]
   semaines: { semaine: string; qte: number; qte_imm?: number; nb_bl: number }[]
   clients: { numero_tiers: string | null; intitule: string | null; qte: number; qte_imm?: number; ca: number; nb_bl: number; derniere: string | null }[]
-  lignes: { d: string; bl: string | null; numero_tiers: string | null; intitule: string | null; qte: number; ca: number; bc?: string | null; date_bc?: string | null; delai_cde?: number | null; imm?: boolean }[]
+  lignes: { d: string; bl: string | null; ref_origine?: string | null; numero_tiers: string | null; intitule: string | null; qte: number; ca: number; bc?: string | null; date_bc?: string | null; delai_cde?: number | null; imm?: boolean }[]
   cdc: { numero_piece: string; type_document: string | null; date_piece: string | null; date_livraison: string | null; numero_tiers: string | null; intitule: string | null; qte: number; expedition: string | null; collaborateur: string | null }[]
   cdf: { cdf_reference: string; cdf_order_date: string | null; cdf_lien_blg: string | null; nom_fournisseur: string | null; quantite_commandee: number | null; quantite_livree: number | null; quantite_ral: number | null; date_livraison_demandee: string | null; date_livraison: string | null }[]
   stocks: { depot_num: string; depot: string; qte: number; prepa: number; dispo: number; res: number; cde: number; aterme: number; sage_min: number | null; sage_max: number | null }[]
@@ -98,6 +110,7 @@ type LigneMinMax = {
   ref: string; designation: string | null; blg_id: number | null; blg_reference: string | null; blg_internal_reference: string | null
   blg_stock_id: number | null; blg_min: number | null; blg_max: number | null; sage_min: number | null; sage_max: number | null
   stock_sage: number; decision: string; manuel: boolean; new_min: number; new_max: number; action_blg: string; action_sage: string
+  blocage_appro?: boolean; ref_remplacante?: string | null; refs_remplacees?: string | null
 }
 type ExportMinMax = {
   meta: { depot_num: string; depot: string; nom: string; blg_warehouse_id: number | null; blg_warehouse_code: string | null; blg_warehouse_title: string | null
@@ -357,6 +370,8 @@ function ArticleModal({ depotNum, depuis, ligne, delaiImm, depotFige, position, 
               <span className="font-mono text-[13px] font-bold text-[#111820]">{ligne.ref}</span>
               {ligne.mystock && <Badge cls="bg-emerald-50 text-emerald-700">MYSTOCK</Badge>}
               {ligne.blocage && <Badge cls="bg-red-600 text-white">⛔ Blocage appro</Badge>}
+              {ligne.ref_remplacante && <Badge cls="bg-[#EFEAF7] text-[#7A5EA8]" title="Ventes comptées sur la référence remplaçante ; plus de réappro sur cette référence">↪ Remplacée par {ligne.ref_remplacante}</Badge>}
+              {ligne.refs_remplacees && <Badge cls="bg-[#EFEAF7] text-[#7A5EA8]" title="Les ventes de ces références sont comptées ici (décision et MIN / MAX)">＋ ventes de {ligne.refs_remplacees}</Badge>}
               {ligne.sommeil && <Badge cls="bg-[#F4F3F0] text-[#8A8474]">Sommeil</Badge>}
               {ligne.vie_produit && <Badge cls="bg-orange-100 text-orange-700">{ligne.vie_produit}</Badge>}
               <Badge cls={DECISION_STYLE[ligne.decision].cls}>{DECISION_STYLE[ligne.decision].label}{ligne.decision_forcee ? ' (forcé)' : ''}</Badge>
@@ -471,7 +486,7 @@ function ArticleModal({ depotNum, depuis, ligne, delaiImm, depotFige, position, 
                       {(detail?.lignes || []).map((l, i) => (
                         <tr key={i} className={`border-t border-[#F4F3F0] ${l.imm === false ? 'text-[#8A8474]' : ''}`}>
                           <td className="whitespace-nowrap px-2 py-1">{fmtDate(l.d)}</td>
-                          <td className="px-2 py-1 font-mono text-[10.5px] text-[#8A8474]">{l.bl}</td>
+                          <td className="px-2 py-1 font-mono text-[10.5px] text-[#8A8474]">{l.bl}{l.ref_origine && <span className="block font-bold text-[#7A5EA8]" title="Vente de la référence remplacée">{l.ref_origine}</span>}</td>
                           <td className="max-w-[140px] truncate px-2 py-1">{l.intitule || l.numero_tiers}</td>
                           <td className="whitespace-nowrap px-2 py-1" title={l.bc ? `Commande ${l.bc} du ${fmtDate(l.date_bc)}` : 'BL sans commande'}>
                             {!l.bc ? <Badge cls="bg-emerald-50 text-emerald-700">BL direct</Badge>
@@ -811,6 +826,96 @@ function AnalyseStockAgence() {
     await charger()
   }
 
+  /** Feuille « MIN MAX BLG » : une ligne par référence et par dépôt (dépôt en 1re colonne si plusieurs dépôts). */
+  function feuilleMinMax(wb: ExcelJS.Workbook, exports: ExportMinMax[], avecDepot: boolean) {
+    type L = LigneMinMax & { _m: ExportMinMax['meta'] }
+    const lignes: L[] = exports.flatMap((ex) => [...ex.rows]
+      .sort((a, b) => (ORDRE_ACTION[a.action_blg] ?? 9) - (ORDRE_ACTION[b.action_blg] ?? 9) || a.ref.localeCompare(b.ref, 'fr', { numeric: true }))
+      .map((r) => ({ ...r, _m: ex.meta })))
+    const ws = wb.addWorksheet('MIN MAX BLG')
+    const cols: { h: string; f: (r: L) => unknown; w?: number }[] = [
+      ...(avecDepot ? [{ h: 'Dépôt', f: (r: L) => r._m.nom, w: 14 }] : []),
+      { h: 'Code entrepôt BLG', f: (r) => r._m.blg_warehouse_code, w: 14 },
+      { h: 'ID entrepôt BLG', f: (r) => r._m.blg_warehouse_id, w: 12 },
+      { h: 'ID article BLG', f: (r) => r.blg_id, w: 12 },
+      { h: 'ID stock article BLG', f: (r) => r.blg_stock_id, w: 14 },
+      { h: 'Référence', f: (r) => r.ref, w: 20 },
+      { h: 'Référence BLG', f: (r) => r.blg_reference, w: 20 },
+      { h: 'Désignation', f: (r) => r.designation, w: 42 },
+      { h: 'MIN actuel BLG', f: (r) => r.blg_min ?? 0 },
+      { h: 'MAX actuel BLG', f: (r) => r.blg_max ?? 0 },
+      { h: 'Nouveau MIN', f: (r) => r.new_min },
+      { h: 'Nouveau MAX', f: (r) => r.new_max },
+      { h: 'Action BLG', f: (r) => r.action_blg, w: 18 },
+      { h: 'MIN actuel SAGE', f: (r) => r.sage_min ?? 0 },
+      { h: 'MAX actuel SAGE', f: (r) => r.sage_max ?? 0 },
+      { h: 'Action SAGE', f: (r) => r.action_sage, w: 14 },
+      { h: 'Stock SAGE dépôt', f: (r) => r.stock_sage },
+      { h: 'Décision figée', f: (r) => DECISION_STYLE[r.decision as Decision]?.label ?? r.decision, w: 15 },
+      { h: 'Saisie manuelle', f: (r) => (r.manuel ? 'Oui' : '') },
+      { h: 'Blocage appro', f: (r) => (r.blocage_appro ? 'Oui' : 'Non'), w: 10 },
+      { h: 'Référence remplaçante', f: (r) => r.ref_remplacante, w: 20 },
+      { h: 'Références remplacées (ventes incluses)', f: (r) => r.refs_remplacees, w: 24 },
+    ]
+    const entete = ws.addRow(cols.map((c) => c.h))
+    entete.font = { bold: true, color: { argb: 'FFFFFFFF' } }
+    entete.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF111820' } }
+    const iAction = cols.findIndex((c) => c.h === 'Action BLG') + 1
+    const iMin = cols.findIndex((c) => c.h === 'Nouveau MIN') + 1
+    const iBloc = cols.findIndex((c) => c.h === 'Blocage appro') + 1
+    const couleur: Record<string, string> = { 'Mettre à 0': 'FFFDE2E1', Nouveau: 'FFE6F4EA', Modifier: 'FFFFF4D6', 'Article absent de BLG': 'FFF4F3F0' }
+    lignes.forEach((r) => {
+      const row = ws.addRow(cols.map((c) => { const v = c.f(r); return v === null || v === undefined ? '' : v }))
+      const fond = couleur[r.action_blg]
+      if (fond) row.getCell(iAction).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: fond } }
+      row.getCell(iMin).font = { bold: true }; row.getCell(iMin + 1).font = { bold: true }
+      if (r.blocage_appro) row.getCell(iBloc).font = { bold: true, color: { argb: 'FFB42318' } }
+    })
+    cols.forEach((c, i) => { ws.getColumn(i + 1).width = c.w || 11 })
+    ws.views = [{ state: 'frozen', xSplit: avecDepot ? 6 : 5, ySplit: 1 }]
+    ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: cols.length } }
+    return lignes
+  }
+
+  /** Feuille « MIN MAX par dépôt » : ID BLG, référence interne, MIN / MAX de chaque dépôt (hors FMS). */
+  function feuilleMatrice(wb: ExcelJS.Workbook, exports: ExportMinMax[]) {
+    const ordre = (n: string) => depots.find((x) => x.depot_num === n)?.ordre ?? 999
+    const exs = exports.filter((ex) => !depots.find((x) => x.depot_num === String(ex.meta.depot_num))?.central)
+      .sort((a, b) => ordre(String(a.meta.depot_num)) - ordre(String(b.meta.depot_num)))
+    const refs = new Map<string, { blg_id: number | null; interne: string; parDepot: Map<string, LigneMinMax> }>()
+    exs.forEach((ex) => ex.rows.forEach((r) => {
+      const e = refs.get(r.ref) || { blg_id: r.blg_id, interne: r.blg_internal_reference || r.ref, parDepot: new Map() }
+      if (e.blg_id === null && r.blg_id !== null) e.blg_id = r.blg_id
+      e.parDepot.set(String(ex.meta.depot_num), r)
+      refs.set(r.ref, e)
+    }))
+    const ws = wb.addWorksheet('MIN MAX par dépôt')
+    const entete = ws.addRow(['ID BLG', 'Réf. interne', ...exs.flatMap((ex) => [`MIN ${ex.meta.nom}`, `MAX ${ex.meta.nom}`])])
+    entete.font = { bold: true, color: { argb: 'FFFFFFFF' } }
+    entete.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF111820' } }
+    Array.from(refs.entries())
+      .sort(([a], [b]) => a.localeCompare(b, 'fr', { numeric: true }))
+      .forEach(([, e]) => {
+        ws.addRow([e.blg_id ?? '', e.interne, ...exs.flatMap((ex) => {
+          const r = e.parDepot.get(String(ex.meta.depot_num))
+          return [r ? r.new_min : 0, r ? r.new_max : 0]
+        })])
+      })
+    ws.getColumn(1).width = 10; ws.getColumn(2).width = 22
+    exs.forEach((_, i) => { ws.getColumn(3 + 2 * i).width = 11; ws.getColumn(4 + 2 * i).width = 11 })
+    ws.views = [{ state: 'frozen', xSplit: 2, ySplit: 1 }]
+    ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: 2 + 2 * exs.length } }
+  }
+
+  async function telechargerClasseur(wb: ExcelJS.Workbook, nom: string) {
+    const buffer = await wb.xlsx.writeBuffer()
+    const url = URL.createObjectURL(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
+    const a = document.createElement('a'); a.href = url; a.download = nom; a.click(); URL.revokeObjectURL(url)
+  }
+
+  const regleMinMax = () => `Décision et MIN / MAX calculés sur les ventes immédiates du dépôt (BL sans commande ou commande ≤ ${delaiImm} j), figés sur demande dans l’écran Analyse stock dépôt. ` +
+    'Les ventes d’une référence remplacée (article de substitution SAGE) sont comptées sur la remplaçante ; la référence remplacée et les références en blocage appro ne sont plus stockées (MIN / MAX à 0).'
+
   async function exporterMinMax() {
     if (!meta) return
     setExportMinMaxEnCours(true); setErreur(null)
@@ -818,42 +923,8 @@ function AnalyseStockAgence() {
       const { data, error } = await supabase.rpc('get_stock_agence_minmax_export', { p_depot_num: String(meta.depot_num) })
       if (error) throw error
       const ex = data as ExportMinMax
-      const lignes = [...ex.rows].sort((a, b) => (ORDRE_ACTION[a.action_blg] ?? 9) - (ORDRE_ACTION[b.action_blg] ?? 9) || a.ref.localeCompare(b.ref, 'fr', { numeric: true }))
       const wb = new ExcelJS.Workbook()
-      const ws = wb.addWorksheet('MIN MAX BLG')
-      const cols: { h: string; f: (r: LigneMinMax) => unknown; w?: number }[] = [
-        { h: 'Code entrepôt BLG', f: () => ex.meta.blg_warehouse_code, w: 14 },
-        { h: 'ID entrepôt BLG', f: () => ex.meta.blg_warehouse_id, w: 12 },
-        { h: 'ID article BLG', f: (r) => r.blg_id, w: 12 },
-        { h: 'ID stock article BLG', f: (r) => r.blg_stock_id, w: 14 },
-        { h: 'Référence', f: (r) => r.ref, w: 20 },
-        { h: 'Référence BLG', f: (r) => r.blg_reference, w: 20 },
-        { h: 'Désignation', f: (r) => r.designation, w: 42 },
-        { h: 'MIN actuel BLG', f: (r) => r.blg_min ?? 0 },
-        { h: 'MAX actuel BLG', f: (r) => r.blg_max ?? 0 },
-        { h: 'Nouveau MIN', f: (r) => r.new_min },
-        { h: 'Nouveau MAX', f: (r) => r.new_max },
-        { h: 'Action BLG', f: (r) => r.action_blg, w: 18 },
-        { h: 'MIN actuel SAGE', f: (r) => r.sage_min ?? 0 },
-        { h: 'MAX actuel SAGE', f: (r) => r.sage_max ?? 0 },
-        { h: 'Action SAGE', f: (r) => r.action_sage, w: 14 },
-        { h: 'Stock SAGE dépôt', f: (r) => r.stock_sage },
-        { h: 'Décision figée', f: (r) => DECISION_STYLE[r.decision as Decision]?.label ?? r.decision, w: 15 },
-        { h: 'Saisie manuelle', f: (r) => (r.manuel ? 'Oui' : '') },
-      ]
-      const entete = ws.addRow(cols.map((c) => c.h))
-      entete.font = { bold: true, color: { argb: 'FFFFFFFF' } }
-      entete.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF111820' } }
-      const couleur: Record<string, string> = { 'Mettre à 0': 'FFFDE2E1', Nouveau: 'FFE6F4EA', Modifier: 'FFFFF4D6', 'Article absent de BLG': 'FFF4F3F0' }
-      lignes.forEach((r) => {
-        const row = ws.addRow(cols.map((c) => { const v = c.f(r); return v === null || v === undefined ? '' : v }))
-        const fond = couleur[r.action_blg]
-        if (fond) row.getCell(12).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: fond } }
-        row.getCell(10).font = { bold: true }; row.getCell(11).font = { bold: true }
-      })
-      cols.forEach((c, i) => { ws.getColumn(i + 1).width = c.w || 11 })
-      ws.views = [{ state: 'frozen', xSplit: 5, ySplit: 1 }]
-      ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: cols.length } }
+      const lignes = feuilleMinMax(wb, [ex], false)
 
       const nb = (a: string) => lignes.filter((r) => r.action_blg === a).length
       const lis = wb.addWorksheet('Lisez-moi')
@@ -871,14 +942,48 @@ function AnalyseStockAgence() {
         ['Article absent de BLG', `${nb('Article absent de BLG')} réf. — à créer dans BLG avant import`],
         ['Inchangé', `${nb('Inchangé')} réf. — rien à faire`],
         ['', ''],
-        ['Règle', `Décision et MIN / MAX calculés sur les ventes immédiates du dépôt (BL sans commande ou commande ≤ ${delaiImm} j), figés sur demande dans l’écran Analyse stock dépôt.`],
-      ] as [string, string][]).forEach(([a, b]) => { const r = lis.addRow([a, b]); r.getCell(1).font = { bold: true } })
+        ['Règle', regleMinMax()],
+      ] as [string, string][]).forEach(([a, b]) => { const r = lis.addRow([a, b]); r.getCell(1).font = { bold: true }; r.alignment = { wrapText: true, vertical: 'top' } })
 
-      const buffer = await wb.xlsx.writeBuffer()
-      const url = URL.createObjectURL(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
-      const a = document.createElement('a'); a.href = url
-      a.download = `minmax_blg_${ex.meta.nom}_${new Date().toISOString().slice(0, 10)}.xlsx`; a.click(); URL.revokeObjectURL(url)
+      await telechargerClasseur(wb, `minmax_blg_${ex.meta.nom}_${new Date().toISOString().slice(0, 10)}.xlsx`)
     } catch (e) { setErreur('Fichier MIN / MAX : ' + messageErreur(e)) } finally { setExportMinMaxEnCours(false) }
+  }
+
+  /** Tous les dépôts figés : feuille détaillée (dépôt en 1re colonne) + matrice MIN / MAX par dépôt (hors FMS). */
+  async function exporterMinMaxTous() {
+    setExportMinMaxEnCours(true); setErreur(null); setInfo(null)
+    try {
+      const res = await Promise.all(depots.map(async (dp) => {
+        const { data, error } = await supabase.rpc('get_stock_agence_minmax_export', { p_depot_num: dp.depot_num })
+        return { dp, ex: error ? null : (data as ExportMinMax), err: error ? messageErreur(error) : null }
+      }))
+      const exs = res.filter((r) => r.ex).map((r) => r.ex as ExportMinMax)
+      const absents = res.filter((r) => !r.ex)
+      if (!exs.length) throw new Error('aucun dépôt n’a de MIN / MAX figés')
+      const wb = new ExcelJS.Workbook()
+      const lignes = feuilleMinMax(wb, exs, true)
+      feuilleMatrice(wb, exs)
+
+      const lis = wb.addWorksheet('Lisez-moi')
+      lis.getColumn(1).width = 16; lis.getColumn(2).width = 22; lis.getColumn(3).width = 12
+      ;[2, 3, 4, 5, 6].forEach((c) => { lis.getColumn(c + 2).width = 12 })
+      const t = lis.addRow(['Dépôt', 'Figés le', 'Réf.', 'Nouveau', 'Modifier', 'Mettre à 0', 'Absent BLG', 'Inchangé'])
+      t.font = { bold: true }
+      exs.forEach((ex) => {
+        const ls = lignes.filter((r) => r._m.depot_num === ex.meta.depot_num)
+        const nb = (a: string) => ls.filter((r) => r.action_blg === a).length
+        lis.addRow([ex.meta.nom, `${fmtDateHeure(ex.meta.fige_le)}${ex.meta.maj_le ? ` (retouché ${fmtDateHeure(ex.meta.maj_le)})` : ''}`, ls.length,
+          nb('Nouveau'), nb('Modifier'), nb('Mettre à 0'), nb('Article absent de BLG'), nb('Inchangé')])
+      })
+      absents.forEach((a) => { const r = lis.addRow([a.dp.nom_court || a.dp.libelle, 'non extrait', '', a.err || '']); r.font = { color: { argb: 'FFB42318' } } })
+      lis.addRow([])
+      const r = lis.addRow(['Règle', regleMinMax()]); r.getCell(1).font = { bold: true }
+      lis.addRow(['Feuille « MIN MAX par dépôt »', 'ID BLG, référence interne et nouveaux MIN / MAX de chaque dépôt (hors FMS) ; 0 si la référence n’est pas stockée dans le dépôt.']).getCell(1).font = { bold: true }
+      lis.addRow(['Extrait le', fmtDateHeure(new Date().toISOString())]).getCell(1).font = { bold: true }
+
+      await telechargerClasseur(wb, `minmax_blg_tous_depots_${new Date().toISOString().slice(0, 10)}.xlsx`)
+      if (absents.length) setInfo(`Extraction faite pour ${exs.length} dépôt(s). Non extraits (MIN / MAX non figés ou accès refusé) : ${absents.map((a) => a.dp.nom_court || a.dp.libelle).join(', ')}.`)
+    } catch (e) { setErreur('Fichier MIN / MAX tous dépôts : ' + messageErreur(e)) } finally { setExportMinMaxEnCours(false) }
   }
 
   async function exporterExcel() {
@@ -891,6 +996,8 @@ function AnalyseStockAgence() {
         { h: 'Référence', f: (r) => r.ref, w: 18 }, { h: 'ID article BLG', f: (r) => r.blg_id, w: 12 }, { h: 'Désignation', f: (r) => r.designation, w: 40 },
         { h: 'Famille', f: (r) => r.famille }, { h: 'Famille macro', f: (r) => r.famille_macro }, { h: 'Fournisseur principal', f: (r) => r.fournisseur },
         { h: 'MYSTOCK', f: (r) => (r.mystock ? 'OUI' : 'NON') }, { h: 'Sommeil', f: (r) => (r.sommeil ? 'Oui' : '') }, { h: 'Blocage appro', f: (r) => (r.blocage ? 'Oui' : '') }, { h: 'Vie produit', f: (r) => r.vie_produit },
+        { h: 'Référence remplaçante', f: (r) => r.ref_remplacante, w: 16 }, { h: 'Références remplacées (ventes incluses)', f: (r) => r.refs_remplacees, w: 22 },
+        { h: 'Qté 12 mois des réf. remplacées', f: (r) => r.q12_remplacees || '' },
         { h: 'Classe', f: (r) => `${r.abc}${r.xyz}` },
         { h: 'Stock réel', f: (r) => r.qte }, { h: 'Préparé', f: (r) => r.prepa }, { h: 'Dispo', f: (r) => r.dispo }, { h: 'Réservé', f: (r) => r.res },
         { h: 'Commandé', f: (r) => r.cde }, { h: 'À terme', f: (r) => r.aterme }, { h: 'Transit', f: (r) => r.transit }, { h: 'Dispo FMS', f: (r) => r.fms_dispo },
@@ -1028,6 +1135,13 @@ function AnalyseStockAgence() {
                 className="h-8 rounded-lg bg-[#111820] px-3 text-[12.5px] font-bold text-white disabled:opacity-40">
                 {exportMinMaxEnCours ? 'Extraction…' : '⬇ Fichier MIN / MAX BLG'}
               </button>
+              {depotsUser === null && (
+                <button type="button" onClick={() => void exporterMinMaxTous()} disabled={exportMinMaxEnCours}
+                  title="Tous les dépôts dont les MIN / MAX sont figés : dépôt en 1re colonne + feuille MIN / MAX par dépôt (hors FMS)"
+                  className="h-8 rounded-lg border border-[#111820] bg-white px-3 text-[12.5px] font-bold text-[#111820] disabled:opacity-40">
+                  ⬇ MIN / MAX tous dépôts
+                </button>
+              )}
             </div>
           </section>
         )}
@@ -1152,7 +1266,9 @@ function AnalyseStockAgence() {
                         <span className="flex items-center gap-1.5">
                           <span className="font-mono text-[11.5px] font-bold text-[#111820] underline decoration-[#D5D0C4] decoration-dotted underline-offset-2 group-hover:decoration-[#B4761A]">{r.ref}</span>
                           {r.mystock && <Badge cls="bg-emerald-50 text-emerald-700">MYSTOCK</Badge>}
-                          {r.blocage && <Badge cls="bg-red-600 text-white">⛔</Badge>}
+                          {r.blocage && <Badge cls="bg-red-600 text-white" title="Blocage appro SAGE">⛔</Badge>}
+                          {r.ref_remplacante && <Badge cls="bg-[#EFEAF7] text-[#7A5EA8]" title={`Remplacée par ${r.ref_remplacante} : ventes comptées sur la remplaçante`}>↪ {r.ref_remplacante}</Badge>}
+                          {r.refs_remplacees && <Badge cls="bg-[#EFEAF7] text-[#7A5EA8]" title={`Ventes de ${r.refs_remplacees} incluses (${fmtNum(r.q12_remplacees)} sur 12 mois)`}>＋ {r.refs_remplacees}</Badge>}
                           {r.sommeil && <Badge cls="bg-[#F4F3F0] text-[#8A8474]">zz</Badge>}
                           {r.vie_produit && <Badge cls="bg-orange-100 text-orange-700">{r.vie_produit}</Badge>}
                         </span>
