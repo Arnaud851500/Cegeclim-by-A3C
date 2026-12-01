@@ -43,6 +43,8 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { CartesianGrid, Line, LineChart, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import ExcelJS from 'exceljs'
 import { supabase } from '@/lib/supabaseClient'
+import BadgeRemplacee from '@/components/BadgeRemplacee'
+import { cleRef, useArticlesRemplaces } from '@/lib/articlesRemplaces'
 
 // ─────────────────────────────────────────────────────────────────────────
 // Types
@@ -222,12 +224,15 @@ function Badge({ cls, children, title }: { cls: string; children: React.ReactNod
 
 /** Pastilles article : MYSTOCK, Blocage appro (SAGE ou arrêt manuel), Sommeil. */
 function PastillesArticle({ r }: { r: Ligne }) {
+  // 01/12/2026 : référence obsolète « remplacée par » (cache partagé, une seule requête)
+  const remplace = useArticlesRemplaces().get(cleRef(r.reference_article))
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
       {r.mystock === true && <Badge cls="bg-[#0B1220] text-white" title="Référence MYSTOCK (champ libre SAGE) : stockée et réapprovisionnée">MYSTOCK</Badge>}
       {r.blocage_appro_sage && <Badge cls="bg-violet-100 text-violet-900" title="« Blocage appro » dans SAGE : aucun réapprovisionnement ne sera lancé">Blocage appro</Badge>}
       {!r.blocage_appro_sage && r.arret_appro && <Badge cls="bg-violet-100 text-violet-900" title="Arrêt appro saisi sur la référence (écran Articles)">Arrêt appro</Badge>}
       {r.sommeil && <Badge cls="bg-[#E5E1D8] text-[#5E5A50]" title="Article en sommeil dans SAGE">Sommeil</Badge>}
+      <BadgeRemplacee article={remplace} />
     </span>
   )
 }
@@ -464,6 +469,7 @@ type CleTri = 'reference_article' | 'designation' | 'famille_macro' | 'fournisse
   | 'receptions_total' | 'delai_appro_jours' | 'cause' | 'date_rupture'
 
 function ReferencesPenurie() {
+  const remplaces = useArticlesRemplaces()
   const router = useRouter()
   const params = useSearchParams()
   const [rows, setRows] = useState<Ligne[]>([])
@@ -618,6 +624,7 @@ function ReferencesPenurie() {
         { h: 'MYSTOCK', f: (r) => (r.mystock === true ? 'OUI' : r.mystock === false ? 'NON' : '') },
         { h: 'Blocage appro SAGE', f: (r) => (r.blocage_appro_sage ? 'Oui' : '') },
         { h: 'Arrêt appro (manuel ou SAGE)', f: (r) => (r.arret_appro ? 'Oui' : '') },
+        { h: 'Remplacée par (obsolète)', f: (r) => remplaces.get(cleRef(r.reference_article))?.reference_remplacante ?? '' },
         { h: 'Sommeil', f: (r) => (r.sommeil ? 'Oui' : '') },
         { h: 'Stock réel', f: (r) => r.stock_reel }, { h: 'Stock réservé', f: (r) => r.stock_reserve }, { h: 'Stock dispo', f: (r) => r.stock_disponible },
         { h: 'Conso moy. mensuelle', f: (r) => r.conso_moy_mensuelle },
