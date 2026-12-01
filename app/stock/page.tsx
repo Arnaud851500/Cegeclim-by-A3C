@@ -14,6 +14,8 @@
 // commande », stock par dépôt et réceptions fournisseurs.
 // ÉVOLUTION (2026-09-20) : échelons de disponibilité (quantité promissible
 // aujourd'hui puis paliers « Y dès telle date » apportés par les réceptions).
+// ÉVOLUTION (2026-12-01) : pastille « Obsolète → remplacée par XXX » (lib/articlesRemplaces.ts)
+//   sur la liste et la fiche ; « proposer XXX » sous « NOUVELLE VENTE IMPOSSIBLE ».
 // ÉVOLUTION (2026-09-23) : nouvelle mise en page.
 //   - Bandeau de recherche pleine largeur (zone de texte : bout de code,
 //     désignation ou liste de références + filtres + « Qté à promettre »).
@@ -93,6 +95,7 @@ import { supabase } from '@/lib/supabaseClient'
 import { useViewport } from '@/lib/useViewport'
 import { tc, themed } from '@/lib/theme'
 import MobileStockArticles from '@/components/mobile/MobileStockArticles'
+import { cleRef, libelleRemplacee, titreRemplacee, useArticlesRemplaces, type ArticleRemplace } from '@/lib/articlesRemplaces'
 
 // ── Types ─────────────────────────────────────────────────────────────────
 type StockRow = {
@@ -557,6 +560,8 @@ export default function StockPage() {
 
 function StockDesktop() {
   const router = useRouter()
+  // Références obsolètes « remplacée par » (01/12/2026)
+  const remplaces = useArticlesRemplaces()
   // Retour vers le contrôle « Quand puis-je livrer ? » (?retour=/quand-livrer…)
   const [retour, setRetour] = useState<string | null>(null)
   const revenirAuControle = useCallback(() => { if (retour) router.push(retour) }, [retour, router])
@@ -1044,13 +1049,14 @@ function StockDesktop() {
                         </button>
                         <div style={styles.flags}>
                           {appro?.blocage && <BadgeBlocage source={appro.source} />}
+                          <BadgeRemplacee article={remplaces.get(cleRef(r.reference_article))} />
                           {p && p.nbCdcRetard > 0 && (
                             <span style={{ ...styles.flag, borderColor: 'rgba(224,169,97,0.55)', color: C_ORANGE }}>{p.nbCdcRetard} CDC en retard · {formatNumber(p.qteRetard)} p.</span>
                           )}
                           {p && issue && (
                             <>
                               <span style={{ ...styles.flag, borderColor: 'rgba(193,104,60,0.55)', color: C_ROUGE }}>Pas de dispo immédiate</span>
-                              <BlocSansDispo issue={issue} />
+                              <BlocSansDispo issue={issue} remplace={remplaces.get(cleRef(r.reference_article))} />
                             </>
                           )}
                           {p && p.nbCdcRetard === 0 && p.echelons[0].quantite > 0 && p.besoins > 0 && (
@@ -1292,6 +1298,7 @@ function ArticleDetail({
   quantiteSimulee: string
   onQuantiteSimuleeChange: (v: string) => void
 }) {
+  const remplace = useArticlesRemplaces().get(cleRef(reference))
   const [designationResolue, setDesignationResolue] = useState(designation)
   const [depotRows, setDepotRows] = useState<DepotStockRow[] | null>(null)
   const [receptions, setReceptions] = useState<ReceptionRow[]>([])
@@ -1411,6 +1418,7 @@ function ArticleDetail({
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <span style={styles.detailRef}>{reference}</span>
             {appro?.blocage && <BadgeBlocage source={appro.source} />}
+            <BadgeRemplacee article={remplace} />
           </div>
           <div style={styles.detailDesignation}>{designationResolue || '—'}</div>
         </div>
@@ -1816,13 +1824,20 @@ function BadgeBlocage({ source }: { source: InfoAppro['source'] }) {
   )
 }
 
+/** Pastille « Obsolète → remplacée par XXX » (01/12/2026) : la remplaçante à proposer au client. */
+function BadgeRemplacee({ article }: { article: ArticleRemplace | undefined }) {
+  if (!article) return null
+  return <span style={styles.badgeRemplacee} title={titreRemplacee(article)}>{libelleRemplacee(article)}</span>
+}
+
 /** Encadré « Livraison client dès … » / « NOUVELLE VENTE IMPOSSIBLE ». */
-function BlocSansDispo({ issue }: { issue: IssueSansDispo }) {
+function BlocSansDispo({ issue, remplace }: { issue: IssueSansDispo; remplace?: ArticleRemplace }) {
   const auj = todayIso()
   if (issue.type === 'IMPOSSIBLE') {
     return (
       <div style={{ ...styles.prochaineBox, borderColor: 'rgba(214,60,60,0.65)', background: 'rgba(214,60,60,0.14)' }} title="Aucun stock promissible, aucune réception attendue et article bloqué à l'appro">
         <span style={{ ...styles.prochaineDate, fontSize: 15, color: C_ROUGE, letterSpacing: '0.02em' }}>NOUVELLE VENTE<br />IMPOSSIBLE</span>
+        {remplace && <span style={{ ...styles.prochaineLabel, color: '#C9B8EA' }} title={titreRemplacee(remplace)}>proposer {remplace.reference_remplacante}</span>}
       </div>
     )
   }
@@ -1928,6 +1943,7 @@ const styles: Record<string, React.CSSProperties> = themed({
   flags: { marginTop: 8, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4 },
   flag: { display: 'inline-flex', padding: '2px 8px', borderRadius: 999, border: '1px solid', fontSize: 10.5, fontWeight: 700, whiteSpace: 'nowrap' },
   impossibleBox: { display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap', padding: '12px 16px', borderRadius: 14, border: '1px solid rgba(214,60,60,0.65)', background: 'rgba(214,60,60,0.14)', color: C_ROUGE, fontSize: 13 },
+  badgeRemplacee: { display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 9px', borderRadius: 999, background: 'rgba(122,94,168,0.9)', color: '#fff', fontSize: 10.5, fontWeight: 700, whiteSpace: 'nowrap' },
   badgeBlocage: { display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 9px', borderRadius: 999, background: 'rgba(214,60,60,0.85)', color: '#fff', fontSize: 10.5, fontWeight: 700, whiteSpace: 'nowrap' },
   prochaineBox: { marginTop: 2, display: 'flex', flexDirection: 'column', gap: 1, padding: '6px 10px', borderRadius: 10, border: '1px solid rgba(224,169,97,0.4)', background: 'rgba(224,169,97,0.08)' },
   prochaineLabel: { fontSize: 10, textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 700, color: 'rgba(255,255,255,0.55)' },

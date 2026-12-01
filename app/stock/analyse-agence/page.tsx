@@ -33,10 +33,11 @@
  *  - ID BLG dans l'export Excel ; matrice ABC × XYZ repliée, liste regroupée par blocs.
  *
  * 01/12/2026 (Arnaud) :
- *  - RÉFÉRENCE REMPLAÇANTE (article de substitution SAGE, à défaut remplacement de la projection
- *    stock) : les ventes de la référence remplacée comptent sur la remplaçante (décision, MIN / MAX,
- *    fiche article) ; la référence remplacée n'est plus réapprovisionnée
- *    (migration 20261201b_stock_agence_remplacements.sql).
+ *  - RÉFÉRENCE REMPLAÇANTE (fichier Hitachi des références obsolètes, remplaçante saisie dans le
+ *    compagnon, article de substitution SAGE, remplacement de la projection stock — vue
+ *    v_article_obsolete) : quand l'obsolète n'a plus de stock dispo société, elle n'a plus de MIN / MAX
+ *    et ses ventes comptent sur la remplaçante (décision, MIN / MAX, fiche article) ; tant qu'il reste
+ *    du stock, elle s'écoule normalement (migrations 20261201b et 20261201c).
  *  - Fichier MIN / MAX BLG : colonnes Blocage appro, Référence remplaçante, Références remplacées ;
  *    extraction « tous dépôts » (dépôt en 1re colonne) + feuille « MIN MAX par dépôt »
  *    (ID BLG, référence, MIN / MAX de chaque dépôt hors FMS).
@@ -370,7 +371,7 @@ function ArticleModal({ depotNum, depuis, ligne, delaiImm, depotFige, position, 
               <span className="font-mono text-[13px] font-bold text-[#111820]">{ligne.ref}</span>
               {ligne.mystock && <Badge cls="bg-emerald-50 text-emerald-700">MYSTOCK</Badge>}
               {ligne.blocage && <Badge cls="bg-red-600 text-white">⛔ Blocage appro</Badge>}
-              {ligne.ref_remplacante && <Badge cls="bg-[#EFEAF7] text-[#7A5EA8]" title="Ventes comptées sur la référence remplaçante ; plus de réappro sur cette référence">↪ Remplacée par {ligne.ref_remplacante}</Badge>}
+              {ligne.ref_remplacante && <Badge cls="bg-[#EFEAF7] text-[#7A5EA8]" title={ligne.hors_appro ? 'Obsolète sans stock dispo société : plus de MIN / MAX, ventes comptées sur la remplaçante' : 'Obsolète avec du stock dispo société : écoulement du stock restant'}>Obsolète → remplacée par {ligne.ref_remplacante}</Badge>}
               {ligne.refs_remplacees && <Badge cls="bg-[#EFEAF7] text-[#7A5EA8]" title="Les ventes de ces références sont comptées ici (décision et MIN / MAX)">＋ ventes de {ligne.refs_remplacees}</Badge>}
               {ligne.sommeil && <Badge cls="bg-[#F4F3F0] text-[#8A8474]">Sommeil</Badge>}
               {ligne.vie_produit && <Badge cls="bg-orange-100 text-orange-700">{ligne.vie_produit}</Badge>}
@@ -914,7 +915,7 @@ function AnalyseStockAgence() {
   }
 
   const regleMinMax = () => `Décision et MIN / MAX calculés sur les ventes immédiates du dépôt (BL sans commande ou commande ≤ ${delaiImm} j), figés sur demande dans l’écran Analyse stock dépôt. ` +
-    'Les ventes d’une référence remplacée (article de substitution SAGE) sont comptées sur la remplaçante ; la référence remplacée et les références en blocage appro ne sont plus stockées (MIN / MAX à 0).'
+    'Référence obsolète sans stock dispo société : plus de MIN / MAX (0) et ventes comptées sur la remplaçante. Références en blocage appro : jamais stockées.'
 
   async function exporterMinMax() {
     if (!meta) return
@@ -1267,7 +1268,7 @@ function AnalyseStockAgence() {
                           <span className="font-mono text-[11.5px] font-bold text-[#111820] underline decoration-[#D5D0C4] decoration-dotted underline-offset-2 group-hover:decoration-[#B4761A]">{r.ref}</span>
                           {r.mystock && <Badge cls="bg-emerald-50 text-emerald-700">MYSTOCK</Badge>}
                           {r.blocage && <Badge cls="bg-red-600 text-white" title="Blocage appro SAGE">⛔</Badge>}
-                          {r.ref_remplacante && <Badge cls="bg-[#EFEAF7] text-[#7A5EA8]" title={`Remplacée par ${r.ref_remplacante} : ventes comptées sur la remplaçante`}>↪ {r.ref_remplacante}</Badge>}
+                          {r.ref_remplacante && <Badge cls="bg-[#EFEAF7] text-[#7A5EA8]" title={`Obsolète, remplacée par ${r.ref_remplacante}${r.hors_appro ? ' : plus de stock dispo société, plus de MIN / MAX, ventes comptées sur la remplaçante' : ' : écoulement du stock restant'}`}>→ {r.ref_remplacante}</Badge>}
                           {r.refs_remplacees && <Badge cls="bg-[#EFEAF7] text-[#7A5EA8]" title={`Ventes de ${r.refs_remplacees} incluses (${fmtNum(r.q12_remplacees)} sur 12 mois)`}>＋ {r.refs_remplacees}</Badge>}
                           {r.sommeil && <Badge cls="bg-[#F4F3F0] text-[#8A8474]">zz</Badge>}
                           {r.vie_produit && <Badge cls="bg-orange-100 text-orange-700">{r.vie_produit}</Badge>}

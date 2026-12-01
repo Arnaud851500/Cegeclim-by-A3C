@@ -24,6 +24,8 @@ import {
 // dédié avec action / commentaire par CDC. URL ?promesse=interdite ou
 // événement cegeclim:open-promesses-interdites. Voir lib/cdcPromesses.ts.
 import { CelluleAction, EditionAction } from '@/components/CdcPromessesInterdites'
+import BadgeRemplacee from '@/components/BadgeRemplacee'
+import { cleRef, useArticlesRemplaces } from '@/lib/articlesRemplaces'
 import type { PromesseCommande, PromesseLigne } from '@/lib/cdcPromesses'
 import { PROMESSES_FENETRE_JOURS, PROMESSES_OPEN_EVENT, VERDICT_INFO, commandesDansPerimetre, fetchPromessesInterdites, formatDateCourte, grouperParCommande, promessesExportCommandes, promessesExportLignes } from '@/lib/cdcPromesses'
 
@@ -829,6 +831,8 @@ export default function PortefeuilleLivraisonPage() {
   // Références « Blocage appro » SAGE (clé normalisée upper/trim). Chargées une
   // fois : ~400 références, indépendantes des filtres de la page.
   const [blocageApproRefs, setBlocageApproRefs] = useState<Set<string>>(() => new Set())
+  // 01/12/2026 : références obsolètes « remplacée par » (vue v_article_remplacee, chargée une fois)
+  const remplaces = useArticlesRemplaces()
 
   const [selectedTypes, setSelectedTypes] = useState<string[]>(DEFAULT_TYPES)
 
@@ -1987,13 +1991,13 @@ export default function PortefeuilleLivraisonPage() {
 
     const exportDocumentKeys = new Set(sortedDocuments.map((doc) => doc.key))
     const lignesDetailExport = lignes.filter((ligne) => exportDocumentKeys.has(docKey(ligne))).map(toLigneDetail)
-    const lignesExport = lignesDetailExport.map((ligne) => ({ Agence: safeText(ligne.agence, 'Sans agence'), Representant: safeText(ligne.representant, 'Sans représentant'), 'N° tiers': safeText(ligne.numero_tiers, ''), Client: safeText(ligne.nom_tiers, ''), 'Type doc': safeText(ligne.type_document, ''), 'N° document': safeText(ligne.numero_document, ''), 'Référence article': safeText(ligne.reference_article, ''), 'Désignation article': safeText(ligne.designation_article, ''), Référence: safeText(ligne.reference, ''), Famille: safeText(ligne.famille, ''), 'Famille macro': safeText(ligne.famille_macro, 'Sans famille macro'), 'Quantité': Number(ligne.quantite || 0), 'Montant HT': Number(ligne.montant_ht || 0), 'Date création document': formatDate(ligne.date_creation_document), 'Date livraison': formatDate(ligne.date_livraison), 'Mois livraison': monthLabel(ligne.mois_livraison || 'SANS_DATE_LIVRAISON'), [CDC_RETARD_LABEL]: isCdcEnRetard(ligne) ? 'Oui' : 'Non', 'Couverture stock': ligne.couv_statut ? couvertureLabel(ligne.couv_statut) : '', 'Stock dispo global': ligne.couv_stock_disponible ?? '', 'Besoin cumulé': ligne.couv_besoin_cumule ?? '', 'Réceptions avant livraison': ligne.couv_receptions_avant ?? '', 'Stock projeté à date': ligne.couv_stock_projete ?? '', 'Manque à date': ligne.couv_manque ?? '', 'Couvert le (estimé)': formatDate(ligne.couv_date_couverture), 'Retard estimé (j)': ligne.couv_retard_jours ?? '', 'Prochaine réception': ligne.couv_prochaine_reception, 'Hypothèse CDF en retard = demain': ligne.couv_hypothese ? 'Oui' : 'Non', 'Arrêt appro (SAGE)': ligne.couv_arret_appro ? 'Oui' : 'Non', 'Appro au plus tôt': formatDate(ligne.couv_date_appro), 'Client en sommeil': ligne.client_en_sommeil ? 'Oui' : 'Non' }))
+    const lignesExport = lignesDetailExport.map((ligne) => ({ Agence: safeText(ligne.agence, 'Sans agence'), Representant: safeText(ligne.representant, 'Sans représentant'), 'N° tiers': safeText(ligne.numero_tiers, ''), Client: safeText(ligne.nom_tiers, ''), 'Type doc': safeText(ligne.type_document, ''), 'N° document': safeText(ligne.numero_document, ''), 'Référence article': safeText(ligne.reference_article, ''), 'Désignation article': safeText(ligne.designation_article, ''), Référence: safeText(ligne.reference, ''), Famille: safeText(ligne.famille, ''), 'Famille macro': safeText(ligne.famille_macro, 'Sans famille macro'), 'Quantité': Number(ligne.quantite || 0), 'Montant HT': Number(ligne.montant_ht || 0), 'Date création document': formatDate(ligne.date_creation_document), 'Date livraison': formatDate(ligne.date_livraison), 'Mois livraison': monthLabel(ligne.mois_livraison || 'SANS_DATE_LIVRAISON'), [CDC_RETARD_LABEL]: isCdcEnRetard(ligne) ? 'Oui' : 'Non', 'Couverture stock': ligne.couv_statut ? couvertureLabel(ligne.couv_statut) : '', 'Stock dispo global': ligne.couv_stock_disponible ?? '', 'Besoin cumulé': ligne.couv_besoin_cumule ?? '', 'Réceptions avant livraison': ligne.couv_receptions_avant ?? '', 'Stock projeté à date': ligne.couv_stock_projete ?? '', 'Manque à date': ligne.couv_manque ?? '', 'Couvert le (estimé)': formatDate(ligne.couv_date_couverture), 'Retard estimé (j)': ligne.couv_retard_jours ?? '', 'Prochaine réception': ligne.couv_prochaine_reception, 'Hypothèse CDF en retard = demain': ligne.couv_hypothese ? 'Oui' : 'Non', 'Arrêt appro (SAGE)': ligne.couv_arret_appro ? 'Oui' : 'Non', 'Remplacée par': remplaces.get(cleRef(ligne.reference_article))?.reference_remplacante ?? '', 'Appro au plus tôt': formatDate(ligne.couv_date_appro), 'Client en sommeil': ligne.client_en_sommeil ? 'Oui' : 'Non' }))
 
     // Onglet dédié : uniquement les lignes non disponibles à la date de livraison des documents exportés.
     const couvertureExport = lignesDetailExport
       .filter((ligne) => isCouvertureNonServable(ligne.couv_statut))
       .sort((a, b) => sortValues(a.date_livraison, b.date_livraison) || sortValues(a.numero_document, b.numero_document))
-      .map((ligne) => ({ Agence: safeText(ligne.agence, 'Sans agence'), Representant: safeText(ligne.representant, 'Sans représentant'), 'N° tiers': safeText(ligne.numero_tiers, ''), Client: safeText(ligne.nom_tiers, ''), 'N° CDC': safeText(ligne.numero_document, ''), 'Date livraison': formatDate(ligne.date_livraison), 'Référence article': safeText(ligne.reference_article, ''), 'Désignation article': safeText(ligne.designation_article, ''), 'Quantité': Number(ligne.quantite || 0), 'Montant HT': Number(ligne.montant_ht || 0), Statut: couvertureLabel(ligne.couv_statut), 'Stock dispo global': ligne.couv_stock_disponible ?? '', 'Besoin cumulé': ligne.couv_besoin_cumule ?? '', 'Réceptions avant livraison': ligne.couv_receptions_avant ?? '', 'Stock projeté à date': ligne.couv_stock_projete ?? '', 'Manque à date': ligne.couv_manque ?? '', 'Couvert le (estimé)': formatDate(ligne.couv_date_couverture), 'Retard estimé (j)': ligne.couv_retard_jours ?? '', 'Prochaine réception': ligne.couv_prochaine_reception, 'Hypothèse CDF en retard = demain': ligne.couv_hypothese ? 'Oui' : 'Non', 'Arrêt appro (SAGE)': ligne.couv_arret_appro ? 'Oui' : 'Non' }))
+      .map((ligne) => ({ Agence: safeText(ligne.agence, 'Sans agence'), Representant: safeText(ligne.representant, 'Sans représentant'), 'N° tiers': safeText(ligne.numero_tiers, ''), Client: safeText(ligne.nom_tiers, ''), 'N° CDC': safeText(ligne.numero_document, ''), 'Date livraison': formatDate(ligne.date_livraison), 'Référence article': safeText(ligne.reference_article, ''), 'Désignation article': safeText(ligne.designation_article, ''), 'Quantité': Number(ligne.quantite || 0), 'Montant HT': Number(ligne.montant_ht || 0), Statut: couvertureLabel(ligne.couv_statut), 'Stock dispo global': ligne.couv_stock_disponible ?? '', 'Besoin cumulé': ligne.couv_besoin_cumule ?? '', 'Réceptions avant livraison': ligne.couv_receptions_avant ?? '', 'Stock projeté à date': ligne.couv_stock_projete ?? '', 'Manque à date': ligne.couv_manque ?? '', 'Couvert le (estimé)': formatDate(ligne.couv_date_couverture), 'Retard estimé (j)': ligne.couv_retard_jours ?? '', 'Prochaine réception': ligne.couv_prochaine_reception, 'Hypothèse CDF en retard = demain': ligne.couv_hypothese ? 'Oui' : 'Non', 'Arrêt appro (SAGE)': ligne.couv_arret_appro ? 'Oui' : 'Non', 'Remplacée par': remplaces.get(cleRef(ligne.reference_article))?.reference_remplacante ?? '' }))
 
     const workbook = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(syntheseExport), 'Synthese')
@@ -2725,7 +2729,10 @@ export default function PortefeuilleLivraisonPage() {
                       <td className="border-b border-r border-slate-200 px-2 py-2">{safeText(ligne.nom_tiers, '')}</td>
                       <td className="border-b border-r border-slate-200 px-2 py-2">{safeText(ligne.type_document, '')}</td>
                       <td className={['border-b border-r border-slate-200 px-2 py-2 font-medium', cdcRetard ? 'text-red-700' : couvNonServable ? 'text-rose-700' : ''].join(' ')}>{safeText(ligne.numero_document, '')}</td>
-                      <td className={['border-b border-r border-slate-200 px-2 py-2 font-medium', couvNonServable ? 'text-rose-700' : ''].join(' ')}>{safeText(ligne.reference_article, '')}</td>
+                      <td className={['border-b border-r border-slate-200 px-2 py-2 font-medium', couvNonServable ? 'text-rose-700' : ''].join(' ')}>
+                        {safeText(ligne.reference_article, '')}
+                        <BadgeRemplacee article={remplaces.get(cleRef(ligne.reference_article))} className="ml-1" />
+                      </td>
                       <td className="border-b border-r border-slate-200 px-2 py-2">{safeText(ligne.designation_article, '')}</td>
                       <td className="border-b border-r border-slate-200 px-2 py-2">{safeText(ligne.reference, '')}</td>
                       <td className="border-b border-r border-slate-200 px-2 py-2">{safeText(ligne.famille, '')}</td>
@@ -2914,6 +2921,7 @@ export default function PortefeuilleLivraisonPage() {
                           <td className="border-b border-slate-100 px-1 py-0.5 text-center">{souci ? (refInterdite ? '⛔' : '⚠') : ''}</td>
                           <td className="truncate border-b border-slate-100 px-1.5 py-0.5 font-medium" title={safeText(ligne.reference_article, '')}>
                             {ligne.reference_article ? <a href={`/stock?ref=${encodeURIComponent(ligne.reference_article)}`} target="_blank" rel="noreferrer" className={['hover:underline', couvNonServable ? 'text-rose-700' : 'text-blue-700'].join(' ')}>{ligne.reference_article}</a> : '—'}
+                            <BadgeRemplacee article={remplaces.get(cleRef(ligne.reference_article))} compact className="ml-1" />
                           </td>
                           <td className="truncate border-b border-slate-100 px-1.5 py-0.5" title={safeText(ligne.designation_article, '')}>{safeText(ligne.designation_article, '')}</td>
                           <td className="border-b border-slate-100 px-1.5 py-0.5 text-right">{formatQty(ligne.quantite)}</td>
