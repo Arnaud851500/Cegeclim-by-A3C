@@ -3273,14 +3273,19 @@ function PiecesView({ pieces }: { pieces: PieceJointe[] }) {
             key={p.path}
             title={`${p.nom} — cliquer pour agrandir`}
             onClick={() => urls[p.path] && setZoom(urls[p.path])}
-            style={{ padding: 0, border: `1px solid ${C.line}`, borderRadius: 8, overflow: 'hidden', background: C.soft, cursor: 'zoom-in', width: 120, height: 80 }}
+            style={{ padding: 0, border: `1px solid ${C.line}`, borderRadius: 8, overflow: 'hidden', background: C.soft, cursor: 'zoom-in', width: 140, display: 'flex', flexDirection: 'column', fontFamily: FONT_BODY }}
           >
-            {urls[p.path] ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={urls[p.path]} alt={p.nom} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
-            ) : (
-              <span style={{ fontSize: 11, color: C.faint }}>…</span>
-            )}
+            <span style={{ width: '100%', height: 84, display: 'block' }}>
+              {urls[p.path] ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={urls[p.path]} alt={p.nom} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+              ) : (
+                <span style={{ fontSize: 11, color: C.faint }}>…</span>
+              )}
+            </span>
+            <span style={{ fontSize: 11, color: C.muted, padding: '3px 6px', textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', width: '100%', boxSizing: 'border-box' }}>
+              🖼️ {p.nom} · {tailleLisible(p.taille)}
+            </span>
           </button>
         ) : (
           <button
@@ -3354,9 +3359,46 @@ function CommentBox({ sujetId, autoFocus }: { sujetId: string; autoFocus?: boole
       return f
     })
     const trop = renommes.find((f) => f.size > PIECES_MAX_OCTETS)
+    const vides = renommes.filter((f) => f.size === 0)
+    const bons = renommes.filter((f) => f.size > 0 && f.size <= PIECES_MAX_OCTETS)
     if (trop) api.notify(`« ${trop.name} » dépasse ${Math.round(PIECES_MAX_OCTETS / 1048576)} Mo`, 'err')
-    setFichiers((prev) => [...prev, ...renommes.filter((f) => f.size <= PIECES_MAX_OCTETS)].slice(0, 10))
+    else if (vides.length) api.notify(`« ${vides[0].name} » est vide ou illisible (dossier, pièce jointe Outlook non enregistrée ?) : enregistrez-le d’abord sur le poste`, 'err')
+    else if (bons.length) api.notify(`${bons.length} fichier${bons.length > 1 ? 's' : ''} prêt${bons.length > 1 ? 's' : ''} — cliquez sur « Envoyer »`)
+    setFichiers((prev) => [...prev, ...bons].slice(0, 10))
   }
+  const ajouterRef = React.useRef(ajouter)
+  useEffect(() => {
+    ajouterRef.current = ajouter
+  })
+
+  // (01/12/2026) Dépôt accepté partout dans la fiche (et plus seulement dans le cadre) :
+  // sans cela, un fichier lâché à côté était ouvert / téléchargé par le navigateur.
+  useEffect(() => {
+    const aDesFichiers = (e: DragEvent) => Array.from(e.dataTransfer?.types || []).includes('Files')
+    const over = (e: DragEvent) => {
+      if (!aDesFichiers(e)) return
+      e.preventDefault()
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+      setSurvol(true)
+    }
+    const leave = (e: DragEvent) => {
+      if (!e.relatedTarget) setSurvol(false)
+    }
+    const drop = (e: DragEvent) => {
+      if (!aDesFichiers(e)) return
+      e.preventDefault()
+      setSurvol(false)
+      ajouterRef.current(Array.from(e.dataTransfer?.files || []))
+    }
+    window.addEventListener('dragover', over)
+    window.addEventListener('dragleave', leave)
+    window.addEventListener('drop', drop)
+    return () => {
+      window.removeEventListener('dragover', over)
+      window.removeEventListener('dragleave', leave)
+      window.removeEventListener('drop', drop)
+    }
+  }, [])
 
   const envoyer = async () => {
     if (busy || (!texte.trim() && !fichiers.length)) return
@@ -3374,18 +3416,6 @@ function CommentBox({ sujetId, autoFocus }: { sujetId: string; autoFocus?: boole
   return (
     <div
       ref={zoneRef}
-      onDragOver={(e) => {
-        if (e.dataTransfer.types.includes('Files')) {
-          e.preventDefault()
-          setSurvol(true)
-        }
-      }}
-      onDragLeave={() => setSurvol(false)}
-      onDrop={(e) => {
-        e.preventDefault()
-        setSurvol(false)
-        ajouter(Array.from(e.dataTransfer.files || []))
-      }}
       style={{
         border: `1.5px ${survol ? 'dashed' : 'solid'} ${survol ? C.accent : C.lineStrong}`,
         background: survol ? `${C.accent}14` : C.card2,
@@ -3396,6 +3426,9 @@ function CommentBox({ sujetId, autoFocus }: { sujetId: string; autoFocus?: boole
         gap: 8,
       }}
     >
+      {survol && (
+        <div style={{ fontSize: 13, fontWeight: 700, color: C.accent, textAlign: 'center', padding: '6px 0' }}>Lâchez le fichier : il sera joint au commentaire</div>
+      )}
       <textarea
         ref={texteRef}
         value={texte}
@@ -3459,13 +3492,15 @@ function CommentBox({ sujetId, autoFocus }: { sujetId: string; autoFocus?: boole
           multiple
           style={{ display: 'none' }}
           onChange={(e) => {
-            ajouter(Array.from(e.target.files || []))
+            const choisis = Array.from(e.target.files || [])
+            if (!choisis.length) api.notify('Aucun fichier sélectionné', 'err')
+            ajouter(choisis)
             e.target.value = ''
           }}
         />
         <span style={{ fontSize: 11, color: C.faint, flex: 1 }}>📸 Capture : Win+Maj+S (ou Cmd+Maj+Ctrl+4) puis Ctrl+V dans le cadre</span>
         <Btn primary disabled={busy || (!texte.trim() && !fichiers.length)} onClick={() => void envoyer()} style={{ padding: '6px 14px', fontSize: 13 }}>
-          {busy ? 'Envoi…' : 'Envoyer'}
+          {busy ? 'Envoi…' : fichiers.length ? `Envoyer (📎 ${fichiers.length})` : 'Envoyer'}
         </Btn>
       </div>
     </div>
