@@ -49,6 +49,10 @@
  *    (stock à terme négatif) dont avec sortie de stock sous 21 jours (cdc_21j, migration 20261202).
  *  - Feuille « MIN MAX par dépôt » : cases en rouge + colonne des dépôts où un MIN / MAX encore
  *    présent dans BLG ou SAGE est remis à 0.
+ *  - Filtre actif bien visible (bandeau « Liste filtrée » + bloc / pastille encadrés).
+ *  - Dispo à terme sur 21 jours (CDC au-delà ignorées) pour l'appro des réf. en MIN / MAX ;
+ *    colonne « À sourcer ≤ 21 j » pour les réf. sans MIN / MAX : transfert FMS (MYSTOCK) ou
+ *    commande d'achat / transfert inter-dépôt (migration 20261202b).
  */
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -80,6 +84,9 @@ type Ligne = {
   mu_sem: number; sigma_sem: number; pic_sem: number; p90_sem: number; plafond_pic: number | null; nb_pics: number; cv: number | null
   derniere_sortie: string | null; derniere_reception: string | null; dernier_mvt: string | null
   encours_cdf: number; cdc_7j: number; cdc_21j?: number; cdc_total: number
+  /** 02/12/2026 : stock réel − préparation + CDF + transit − CDC à livrer sous 21 j ; à sourcer (sans MIN / MAX). */
+  dispo_terme_21j?: number; a_sourcer_qte?: number; a_sourcer_valeur?: number
+  a_sourcer_type?: 'TRANSFERT_FMS' | 'ACHAT' | 'ACHAT_OU_TRANSFERT' | null
   abc: 'A' | 'B' | 'C' | 'N'; xyz: 'X' | 'Y' | 'Z' | 'N'; l_jours: number; r_jours: number
   decision_calc: Decision; hors_appro: boolean; decision: Decision
   min_calc: number; max_calc: number; smin: number; smax: number; couv_sem: number | null; nb_sem_sup_min: number | null
@@ -218,12 +225,22 @@ function fmtKEuro(v: number): string {
 }
 
 /** Pastille cliquable de la synthèse MIN / MAX (bandeau sombre au-dessus de la liste). */
-function PastilleSynthese({ actif, onClick, children }: { actif: boolean; onClick: () => void; children: React.ReactNode }) {
+function PastilleSynthese({ actif, onClick, children, ton }: { actif: boolean; onClick: () => void; children: React.ReactNode; ton?: 'ambre' }) {
+  const repos = ton === 'ambre' ? 'bg-[#E8A33D]/15 text-[#F2C27A] hover:bg-[#E8A33D]/30' : 'bg-white/10 hover:bg-white/20'
   return (
     <span role="button" tabIndex={0} onClick={onClick} onKeyDown={(e) => { if (e.key === 'Enter') onClick() }}
-      className={`inline-flex cursor-pointer flex-wrap items-center rounded-full px-2.5 py-1 ${actif ? 'bg-white text-[#111820] [&_b]:text-[#111820]' : 'bg-white/10 hover:bg-white/20'}`}>
-      {children}
+      className={`inline-flex cursor-pointer flex-wrap items-center rounded-full px-2.5 py-1 ${actif ? 'bg-[#E8A33D] font-bold text-[#111820] ring-2 ring-white [&_b]:text-[#111820]' : repos}`}>
+      {actif && <span className="mr-1">▶</span>}{children}
     </span>
+  )
+}
+
+/** Bloc de la synthèse MIN / MAX : encadré quand son filtre est actif. */
+function BlocSynthese({ actif, children }: { actif: boolean; children: React.ReactNode }) {
+  return (
+    <div className={`rounded-lg px-3 py-2 ${actif ? 'bg-white/15 ring-2 ring-[#E8A33D]' : 'bg-white/5'}`}>
+      {children}
+    </div>
   )
 }
 
@@ -646,7 +663,9 @@ function ArticleModal({ depotNum, depuis, ligne, delaiImm, depotFige, position, 
                 <span className="text-[#8A8474]">Dernière réception CDF</span><span className="text-right">{fmtDate(ligne.derniere_reception)}</span>
                 <span className="text-[#8A8474]">Encours CDF au dépôt</span><span className="text-right">{fmtNum(ligne.encours_cdf)}</span>
                 <span className="text-[#8A8474]">En transit</span><span className="text-right">{fmtNum(ligne.transit)}</span>
-                <span className="text-[#8A8474]">CDC à livrer ≤ 7 j / total</span><span className="text-right">{fmtNum(ligne.cdc_7j)} / {fmtNum(ligne.cdc_total)}</span>
+                <span className="text-[#8A8474]">CDC à livrer ≤ 7 j / ≤ 21 j / total</span><span className="text-right">{fmtNum(ligne.cdc_7j)} / {fmtNum(ligne.cdc_21j)} / {fmtNum(ligne.cdc_total)}</span>
+                <span className="text-[#8A8474]" title="Stock − préparation + CDF + transit − CDC à livrer sous 21 jours">Dispo à terme 21 j</span><span className={`text-right font-semibold ${n0(ligne.dispo_terme_21j) < 0 ? 'text-red-700' : ''}`}>{fmtNum(ligne.dispo_terme_21j)}</span>
+                {n0(ligne.a_sourcer_qte) > 0 && <><span className="text-[#8A8474]">À sourcer ≤ 21 j</span><span className="text-right font-semibold text-[#9A4A22]">{fmtNum(ligne.a_sourcer_qte)} p. · {LIBELLE_SOURCER[ligne.a_sourcer_type || ''] ?? ''}</span></>}
                 <span className="text-[#8A8474]">Ventes depuis {fmtMoisCourt(depuis)}</span><span className="text-right">{fmtNum(ligne.q_depuis)} · {fmtEuro(ligne.ca_depuis)}</span>
                 <span className="text-[#8A8474]">Net 12 mois (retours déduits)</span><span className="text-right">{fmtNum(ligne.q12)} · {fmtEuro(ligne.ca12)}</span>
                 <span className="text-[#8A8474]">Marge 12 mois</span><span className="text-right">{fmtEuro(ligne.marge12)}</span>
@@ -665,25 +684,29 @@ function ArticleModal({ depotNum, depuis, ligne, delaiImm, depotFige, position, 
 // Page
 // ─────────────────────────────────────────────────────────────────────────
 
-type CleTri = 'ref' | 'abc' | 'valeur' | 'qte' | 'dispo' | 'res' | 'q_per_tot' | 'q_per' | 'nb_sem' | 'mu_sem' | 'pic_sem' | 'couv_sem' | 'smin' | 'excedent_valeur' | 'manque_valeur' | 'dernier_mvt' | 'ca12' | 'statut'
+type CleTri = 'ref' | 'abc' | 'valeur' | 'qte' | 'dispo' | 'res' | 'q_per_tot' | 'q_per' | 'nb_sem' | 'mu_sem' | 'pic_sem' | 'couv_sem' | 'smin' | 'excedent_valeur' | 'manque_valeur' | 'a_sourcer_valeur' | 'dernier_mvt' | 'ca12' | 'statut'
 type FiltreRapide = '' | 'SUR_STOCK' | 'A_DESTOCKER' | 'A_STOCKER_SANS_STOCK' | 'SOUS_MIN' | 'SURVEILLER' | 'DORMANT' | 'ECART_FIGE' | 'SURTOUT_CDE'
   // Synthèse au-dessus de la liste (02/12/2026)
   | 'MM_FMS' | 'MM_FMS_APPRO' | 'MM_FOURN' | 'MM_FOURN_APPRO' | 'NON_STOCKE' | 'NON_STOCKE_SANS_VENTE' | 'SANS_MM_NEG' | 'SANS_MM_NEG_21J'
+  | 'SOURCER_TRANSFERT' | 'SOURCER_ACHAT'
 
 /**
  * Synthèse « MIN / MAX » au-dessus de la liste (02/12/2026, demande d'Arnaud).
  *  - stockée en MIN / MAX = décision « À stocker » ; source FMS = référence MYSTOCK d'un dépôt agence
  *    (réappro depuis FMS), sinon source fournisseur ; appro proposée = quantité à approvisionner > 0 ;
  *  - non stockée en automatique = toute autre décision ; sans vente = 0 sortie sur 12 mois ;
- *  - sans MIN / MAX à approvisionner = stock à terme (+ transit) négatif ; dont sortie de stock
- *    sous 21 jours = CDC à livrer au plus tard dans 21 jours (retards compris).
+ *  - sans MIN / MAX à approvisionner = stock à terme (+ transit) négatif ; dont à sourcer = dispo à
+ *    terme sur 21 jours négatif (CDC à livrer sous 21 jours non couvertes par stock + CDF + transit) :
+ *    transfert depuis FMS si MYSTOCK, sinon commande d'achat ou transfert inter-dépôt.
+ *  - MIN / MAX : appro proposée quand le dispo à terme sur 21 jours passe sous le MIN.
  */
 const stockeeMinMax = (r: Ligne) => r.decision === 'STOCKER'
 const sourceFms = (r: Ligne, central: boolean) => stockeeMinMax(r) && r.mystock && !central
 const sourceFourn = (r: Ligne, central: boolean) => stockeeMinMax(r) && !(r.mystock && !central)
 const approProposee = (r: Ligne) => n0(r.manque_qte) > 0
 const aTermeNegatif = (r: Ligne) => !stockeeMinMax(r) && n0(r.aterme) + n0(r.transit) < 0
-const FILTRES_SYNTHESE: Record<'MM_FMS' | 'MM_FMS_APPRO' | 'MM_FOURN' | 'MM_FOURN_APPRO' | 'NON_STOCKE' | 'NON_STOCKE_SANS_VENTE' | 'SANS_MM_NEG' | 'SANS_MM_NEG_21J', (r: Ligne, central: boolean) => boolean> = {
+const aSourcer = (r: Ligne) => !stockeeMinMax(r) && n0(r.a_sourcer_qte) > 0
+const FILTRES_SYNTHESE: Record<'MM_FMS' | 'MM_FMS_APPRO' | 'MM_FOURN' | 'MM_FOURN_APPRO' | 'NON_STOCKE' | 'NON_STOCKE_SANS_VENTE' | 'SANS_MM_NEG' | 'SANS_MM_NEG_21J' | 'SOURCER_TRANSFERT' | 'SOURCER_ACHAT', (r: Ligne, central: boolean) => boolean> = {
   MM_FMS: (r, c) => sourceFms(r, c),
   MM_FMS_APPRO: (r, c) => sourceFms(r, c) && approProposee(r),
   MM_FOURN: (r, c) => sourceFourn(r, c),
@@ -691,13 +714,17 @@ const FILTRES_SYNTHESE: Record<'MM_FMS' | 'MM_FMS_APPRO' | 'MM_FOURN' | 'MM_FOUR
   NON_STOCKE: (r) => !stockeeMinMax(r),
   NON_STOCKE_SANS_VENTE: (r) => !stockeeMinMax(r) && n0(r.q12_brut) <= 0,
   SANS_MM_NEG: (r) => aTermeNegatif(r),
-  SANS_MM_NEG_21J: (r) => aTermeNegatif(r) && n0(r.cdc_21j) > 0,
+  SANS_MM_NEG_21J: (r) => aSourcer(r),
+  SOURCER_TRANSFERT: (r) => aSourcer(r) && r.a_sourcer_type === 'TRANSFERT_FMS',
+  SOURCER_ACHAT: (r) => aSourcer(r) && r.a_sourcer_type !== 'TRANSFERT_FMS',
 }
+const LIBELLE_SOURCER: Record<string, string> = { TRANSFERT_FMS: 'Transfert FMS', ACHAT: 'Commande d’achat', ACHAT_OU_TRANSFERT: 'Achat ou transfert inter-dépôt' }
 const LIBELLE_SYNTHESE: Record<keyof typeof FILTRES_SYNTHESE, string> = {
   MM_FMS: 'MIN / MAX — source FMS', MM_FMS_APPRO: 'MIN / MAX FMS — appro proposée',
   MM_FOURN: 'MIN / MAX — source fournisseur', MM_FOURN_APPRO: 'MIN / MAX fournisseur — appro proposée',
   NON_STOCKE: 'Non stockées en automatique', NON_STOCKE_SANS_VENTE: 'Non stockées — sans vente 12 mois',
-  SANS_MM_NEG: 'Sans MIN / MAX — stock à terme négatif', SANS_MM_NEG_21J: 'Sans MIN / MAX — négatif, sortie ≤ 21 j',
+  SANS_MM_NEG: 'Sans MIN / MAX — stock à terme négatif', SANS_MM_NEG_21J: 'Sans MIN / MAX — à sourcer (livraisons ≤ 21 j)',
+  SOURCER_TRANSFERT: 'À sourcer — transfert depuis FMS', SOURCER_ACHAT: 'À sourcer — achat ou transfert inter-dépôt',
 }
 
 const CLE_MATRICE = 'cegeclim:analyse-agence:matrice-ouverte'
@@ -818,7 +845,7 @@ function AnalyseStockAgence() {
 
   const synthese = useMemo(() => {
     const central = !!meta?.central
-    const s = { stocker: 0, fms: 0, fmsAppro: 0, fourn: 0, fournAppro: 0, nonStocke: 0, sansVente: 0, sansVenteValeur: 0, neg: 0, neg21: 0 }
+    const s = { stocker: 0, fms: 0, fmsAppro: 0, fourn: 0, fournAppro: 0, nonStocke: 0, sansVente: 0, sansVenteValeur: 0, neg: 0, sourcer: 0, sourcerValeur: 0, sourcerTransfert: 0, sourcerAchat: 0 }
     rows.forEach((r) => {
       if (stockeeMinMax(r)) {
         s.stocker += 1
@@ -827,7 +854,11 @@ function AnalyseStockAgence() {
       } else {
         s.nonStocke += 1
         if (n0(r.q12_brut) <= 0) { s.sansVente += 1; if (r.qte > 0) s.sansVenteValeur += n0(r.valeur) }
-        if (aTermeNegatif(r)) { s.neg += 1; if (n0(r.cdc_21j) > 0) s.neg21 += 1 }
+        if (aTermeNegatif(r)) s.neg += 1
+        if (aSourcer(r)) {
+          s.sourcer += 1; s.sourcerValeur += n0(r.a_sourcer_valeur)
+          if (r.a_sourcer_type === 'TRANSFERT_FMS') s.sourcerTransfert += 1; else s.sourcerAchat += 1
+        }
       }
     })
     return s
@@ -870,9 +901,9 @@ function AnalyseStockAgence() {
   useEffect(() => { setNbAffichees(300) }, [filtres.length, tri])
 
   const totaux = useMemo(() => filtres.reduce((t, r) => {
-    t.valeur += r.qte > 0 ? n0(r.valeur) : 0; t.excedent += n0(r.excedent_valeur); t.manque += n0(r.manque_valeur); t.ca += n0(r.ca12)
+    t.valeur += r.qte > 0 ? n0(r.valeur) : 0; t.excedent += n0(r.excedent_valeur); t.manque += n0(r.manque_valeur); t.ca += n0(r.ca12); t.sourcer += n0(r.a_sourcer_valeur)
     return t
-  }, { valeur: 0, excedent: 0, manque: 0, ca: 0 }), [filtres])
+  }, { valeur: 0, excedent: 0, manque: 0, ca: 0, sourcer: 0 }), [filtres])
 
   const indexOuvert = refOuverte ? filtres.findIndex((r) => r.ref === refOuverte) : -1
   const ligneOuverte = refOuverte ? rows.find((r) => r.ref === refOuverte) : undefined
@@ -1108,6 +1139,9 @@ function AnalyseStockAgence() {
         { h: 'MIN SAGE', f: (r) => r.sage_min }, { h: 'MAX SAGE', f: (r) => r.sage_max },
         { h: 'Excédent qté', f: (r) => r.excedent_qte }, { h: 'Excédent valeur', f: (r) => r.excedent_valeur },
         { h: 'À approvisionner qté', f: (r) => r.manque_qte }, { h: 'À approvisionner valeur', f: (r) => r.manque_valeur },
+        { h: 'CDC à livrer ≤ 21 j', f: (r) => r.cdc_21j }, { h: 'Dispo à terme 21 j', f: (r) => r.dispo_terme_21j },
+        { h: 'À sourcer ≤ 21 j qté', f: (r) => n0(r.a_sourcer_qte) || '' }, { h: 'À sourcer valeur', f: (r) => n0(r.a_sourcer_valeur) || '' },
+        { h: 'À sourcer par', f: (r) => LIBELLE_SOURCER[r.a_sourcer_type || ''] ?? '', w: 22 },
         { h: 'Commentaire', f: (r) => r.commentaire, w: 30 },
       ]
       ws.addRow(cols.map((c) => c.h)).font = { bold: true }
@@ -1125,6 +1159,13 @@ function AnalyseStockAgence() {
   const nbFiltres = [search.trim(), rapide, decisionF, fournF, abcXyz].filter(Boolean).length + (mystockF !== 'tous' ? 1 : 0) + (stockF !== 'tous' ? 1 : 0)
   /** Clic sur un chiffre de la synthèse : filtre la liste (nouveau clic = retire le filtre). */
   const basculerRapide = (k: FiltreRapide) => { setDecisionF(''); setRapide((v) => (v === k ? '' : k)) }
+  const libelleRapide = (k: FiltreRapide): string => {
+    if (k in LIBELLE_SYNTHESE) return LIBELLE_SYNTHESE[k as keyof typeof LIBELLE_SYNTHESE]
+    if (k === 'DORMANT') return 'Dormant (0 sortie 12 mois)'
+    if (k === 'SURTOUT_CDE') return 'Vendu surtout sur commande'
+    if (k === 'ECART_FIGE') return 'Écart calcul du jour / figé'
+    return STATUT_STYLE[k as Statut]?.label ?? k
+  }
   const td = 'border-t border-[#EFECE4] px-2 py-1'
   const tdG = `${td} border-l border-l-[#EFECE4]`
   const partImmGlobale = pct(kpis.qImm, kpis.qTot)
@@ -1278,55 +1319,77 @@ function AnalyseStockAgence() {
           )}
         </section>
 
-        {/* Synthèse MIN / MAX (02/12/2026) — chaque chiffre filtre la liste */}
+        {/* Synthèse MIN / MAX (02/12/2026) — chaque chiffre filtre la liste ; le bloc du filtre actif est encadré */}
         {!loading && rows.length > 0 && (
           <section className="grid gap-2 rounded-xl bg-[#111820] p-3 text-white lg:grid-cols-[1.25fr_1fr_1fr]">
-            <div className="rounded-lg bg-white/5 px-3 py-2">
+            <BlocSynthese actif={decisionF === 'STOCKER' || ['MM_FMS', 'MM_FMS_APPRO', 'MM_FOURN', 'MM_FOURN_APPRO'].includes(rapide)}>
               <button type="button" onClick={() => { setRapide(''); setDecisionF(decisionF === 'STOCKER' ? '' : 'STOCKER') }} className="text-left">
                 <span className="text-[26px] font-bold leading-none text-[#7FD18B]">{fmtNum(synthese.stocker)}</span>
                 <span className="ml-2 text-[14px] font-bold">réf. proposées en stockage (MIN / MAX)</span>
               </button>
               <div className="mt-1.5 flex flex-wrap gap-1.5 text-[12.5px]">
                 {!meta?.central && (
-                  <PastilleSynthese actif={rapide === 'MM_FMS' || rapide === 'MM_FMS_APPRO'} onClick={() => basculerRapide('MM_FMS')}>
-                    dont <b>{fmtNum(synthese.fms)}</b> source FMS
-                    <span role="button" tabIndex={0} onClick={(e) => { e.stopPropagation(); basculerRapide('MM_FMS_APPRO') }}
-                      className={`ml-1 rounded px-1 ${rapide === 'MM_FMS_APPRO' ? 'bg-[#E8A33D] text-[#111820]' : 'text-[#F2C27A] hover:underline'}`}
-                      title="Références avec une quantité à approvisionner">({fmtNum(synthese.fmsAppro)} appro proposée{synthese.fmsAppro > 1 ? 's' : ''})</span>
+                  <PastilleSynthese actif={rapide === 'MM_FMS'} onClick={() => basculerRapide('MM_FMS')}>
+                    dont&nbsp;<b>{fmtNum(synthese.fms)}</b>&nbsp;source FMS
                   </PastilleSynthese>
                 )}
-                <PastilleSynthese actif={rapide === 'MM_FOURN' || rapide === 'MM_FOURN_APPRO'} onClick={() => basculerRapide('MM_FOURN')}>
-                  {meta?.central ? '' : 'dont '}<b>{fmtNum(synthese.fourn)}</b> source fournisseur
-                  <span role="button" tabIndex={0} onClick={(e) => { e.stopPropagation(); basculerRapide('MM_FOURN_APPRO') }}
-                    className={`ml-1 rounded px-1 ${rapide === 'MM_FOURN_APPRO' ? 'bg-[#E8A33D] text-[#111820]' : 'text-[#F2C27A] hover:underline'}`}
-                    title="Références avec une quantité à approvisionner">({fmtNum(synthese.fournAppro)} appro proposée{synthese.fournAppro > 1 ? 's' : ''})</span>
+                {!meta?.central && (
+                  <PastilleSynthese actif={rapide === 'MM_FMS_APPRO'} onClick={() => basculerRapide('MM_FMS_APPRO')} ton="ambre">
+                    {fmtNum(synthese.fmsAppro)}&nbsp;appro FMS proposée{synthese.fmsAppro > 1 ? 's' : ''}
+                  </PastilleSynthese>
+                )}
+                <PastilleSynthese actif={rapide === 'MM_FOURN'} onClick={() => basculerRapide('MM_FOURN')}>
+                  {meta?.central ? '' : 'dont\u00a0'}<b>{fmtNum(synthese.fourn)}</b>&nbsp;source fournisseur
+                </PastilleSynthese>
+                <PastilleSynthese actif={rapide === 'MM_FOURN_APPRO'} onClick={() => basculerRapide('MM_FOURN_APPRO')} ton="ambre">
+                  {fmtNum(synthese.fournAppro)}&nbsp;appro fournisseur proposée{synthese.fournAppro > 1 ? 's' : ''}
                 </PastilleSynthese>
               </div>
-            </div>
-            <div className="rounded-lg bg-white/5 px-3 py-2">
+              <div className="mt-1 text-[11px] text-white/55">appro proposée : dispo à terme sur 21 jours sous le MIN</div>
+            </BlocSynthese>
+            <BlocSynthese actif={rapide === 'NON_STOCKE' || rapide === 'NON_STOCKE_SANS_VENTE'}>
               <button type="button" onClick={() => basculerRapide('NON_STOCKE')} className="text-left">
                 <span className="text-[26px] font-bold leading-none">{fmtNum(synthese.nonStocke)}</span>
                 <span className="ml-2 text-[14px] font-bold">réf. non stockées en automatique</span>
               </button>
               <div className="mt-1.5 text-[12.5px]">
                 <PastilleSynthese actif={rapide === 'NON_STOCKE_SANS_VENTE'} onClick={() => basculerRapide('NON_STOCKE_SANS_VENTE')}>
-                  dont <b>{fmtNum(synthese.sansVente)}</b> sans vente sur 12 mois · <b className="text-[#F29C7A]">{fmtKEuro(synthese.sansVenteValeur)}</b> de stock
+                  dont&nbsp;<b>{fmtNum(synthese.sansVente)}</b>&nbsp;sans vente sur 12 mois ·&nbsp;<b className="text-[#F29C7A]">{fmtKEuro(synthese.sansVenteValeur)}</b>&nbsp;de stock
                 </PastilleSynthese>
               </div>
-            </div>
-            <div className="rounded-lg bg-white/5 px-3 py-2">
+            </BlocSynthese>
+            <BlocSynthese actif={['SANS_MM_NEG', 'SANS_MM_NEG_21J', 'SOURCER_TRANSFERT', 'SOURCER_ACHAT'].includes(rapide)}>
               <button type="button" onClick={() => basculerRapide('SANS_MM_NEG')} className="text-left">
                 <span className={`text-[26px] font-bold leading-none ${synthese.neg ? 'text-[#F29C7A]' : ''}`}>{fmtNum(synthese.neg)}</span>
                 <span className="ml-2 text-[14px] font-bold">réf. sans MIN / MAX à approvisionner</span>
               </button>
               <div className="mt-0.5 text-[11.5px] text-white/60">stock à terme négatif (CDC non couvertes par le stock et les CDF)</div>
-              <div className="mt-1 text-[12.5px]">
+              <div className="mt-1 flex flex-wrap gap-1.5 text-[12.5px]">
                 <PastilleSynthese actif={rapide === 'SANS_MM_NEG_21J'} onClick={() => basculerRapide('SANS_MM_NEG_21J')}>
-                  dont <b className="text-[#F29C7A]">{fmtNum(synthese.neg21)}</b> avec une sortie de stock dans les 21 jours
+                  dont&nbsp;<b className="text-[#F29C7A]">{fmtNum(synthese.sourcer)}</b>&nbsp;à sourcer pour les livraisons ≤ 21 j ·&nbsp;<b>{fmtKEuro(synthese.sourcerValeur)}</b>
+                </PastilleSynthese>
+                <PastilleSynthese actif={rapide === 'SOURCER_TRANSFERT'} onClick={() => basculerRapide('SOURCER_TRANSFERT')} ton="ambre">
+                  {fmtNum(synthese.sourcerTransfert)}&nbsp;transfert{synthese.sourcerTransfert > 1 ? 's' : ''} FMS
+                </PastilleSynthese>
+                <PastilleSynthese actif={rapide === 'SOURCER_ACHAT'} onClick={() => basculerRapide('SOURCER_ACHAT')} ton="ambre">
+                  {fmtNum(synthese.sourcerAchat)}&nbsp;achat{synthese.sourcerAchat > 1 ? 's' : ''} / inter-dépôt
                 </PastilleSynthese>
               </div>
-            </div>
+            </BlocSynthese>
           </section>
+        )}
+
+        {/* Filtre actif bien visible (02/12/2026) */}
+        {!loading && (rapide || decisionF) && (
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border-2 border-[#E8A33D] bg-[#FDF3E3] px-4 py-2.5">
+            <span className="rounded-md bg-[#E8A33D] px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-[#111820]">Liste filtrée</span>
+            <span className="text-[16px] font-bold text-[#111820]">
+              {[decisionF ? `Décision : ${DECISION_STYLE[decisionF]?.label ?? decisionF}` : '', rapide ? libelleRapide(rapide) : ''].filter(Boolean).join(' · ')}
+            </span>
+            <span className="text-[14px] font-semibold text-[#8A5A08]">{fmtNum(filtres.length)} référence{filtres.length > 1 ? 's' : ''}</span>
+            <button type="button" onClick={() => { setRapide(''); setDecisionF('') }}
+              className="ml-auto h-8 rounded-lg border border-[#111820] bg-white px-3 text-[12.5px] font-bold text-[#111820] hover:bg-[#F4F3F0]">✕ Retirer ce filtre</button>
+          </div>
         )}
 
         <section className="rounded-xl border border-[#E5E1D8] bg-white px-3 py-2">
@@ -1357,7 +1420,7 @@ function AnalyseStockAgence() {
           </div>
           <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[#8A8474]">
             <span>
-              {loading ? 'Calcul en cours…' : `${fmtNum(filtres.length)} référence${filtres.length > 1 ? 's' : ''}`} · stock {fmtEuro(totaux.valeur)} · excédent {fmtEuro(totaux.excedent)} · à approvisionner {fmtEuro(totaux.manque)} · CA 12 mois {fmtEuro(totaux.ca)}
+              {loading ? 'Calcul en cours…' : `${fmtNum(filtres.length)} référence${filtres.length > 1 ? 's' : ''}`} · stock {fmtEuro(totaux.valeur)} · excédent {fmtEuro(totaux.excedent)} · à approvisionner {fmtEuro(totaux.manque)}{totaux.sourcer > 0 ? ` · à sourcer ${fmtEuro(totaux.sourcer)}` : ''} · CA 12 mois {fmtEuro(totaux.ca)}
             </span>
             {nbFiltres > 0 && (
               <button type="button" onClick={() => { setSearch(''); setRapide(''); setDecisionF(''); setMystockF('tous'); setStockF('tous'); setFournF(''); setAbcXyz(null) }} className="font-bold text-[#B4761A] hover:underline">↺ Réinitialiser les filtres ({nbFiltres})</button>
@@ -1375,7 +1438,7 @@ function AnalyseStockAgence() {
                   <th colSpan={6} className="border-l border-l-[#E5E1D8] bg-[#E6EFE6] px-2 py-1 text-left font-bold text-[#2F6B33]" title={`Ventes immédiates = BL sans commande ou commande ≤ ${delaiImm} j : ce sont elles qui décident`}>
                     Ventes 52 semaines — <span className="normal-case tracking-normal">décision sur les ventes immédiates (≤ {fmtNum(delaiImm)} j ou sans commande)</span>
                   </th>
-                  <th colSpan={4} className="border-l border-l-[#E5E1D8] bg-[#F3E9D8] px-2 py-1 text-left font-bold text-[#8A5A08]">{fige ? 'Proposition — MIN / MAX figés' : 'Proposition — MIN / MAX calculés'}</th>
+                  <th colSpan={5} className="border-l border-l-[#E5E1D8] bg-[#F3E9D8] px-2 py-1 text-left font-bold text-[#8A5A08]">{fige ? 'Proposition — MIN / MAX figés' : 'Proposition — MIN / MAX calculés'}</th>
                   <th colSpan={2} className="border-l border-l-[#E5E1D8] bg-[#EDEAE1] px-2 py-1 text-left font-bold text-[#3A362E]">Activité</th>
                 </tr>
                 <tr>
@@ -1394,7 +1457,8 @@ function AnalyseStockAgence() {
                   <Th k="statut" bord>Décision / statut</Th>
                   <Th k="smin" right title={fige ? 'MIN / MAX figés — en orange dessous : le calcul du jour s’il diffère ; en gris : SAGE' : 'MIN / MAX retenus (calculés si rien n’est saisi) — en dessous : SAGE'}>MIN / MAX</Th>
                   <Th k="excedent_valeur" right title="Sur-stock au-delà du MAX ou stock libre à déstocker">Excédent</Th>
-                  <Th k="manque_valeur" right title="Quantité pour remonter au MAX quand le stock à terme passe sous le MIN">À appro.</Th>
+                  <Th k="manque_valeur" right title="Références en MIN / MAX : quantité pour remonter au MAX quand le dispo à terme sur 21 jours (stock − préparation + CDF + transit − CDC à livrer sous 21 j) passe sous le MIN">À appro.</Th>
+                  <Th k="a_sourcer_valeur" right title="Références sans MIN / MAX : quantité manquante pour servir les CDC à livrer sous 21 jours (stock − préparation + CDF + transit − CDC ≤ 21 j). MYSTOCK → transfert depuis FMS ; sinon commande d’achat ou transfert inter-dépôt">À sourcer ≤ 21 j</Th>
                   <Th k="dernier_mvt" right bord title="Dernier mouvement : sortie BL ou réception de commande fournisseur au dépôt">Dern. mvt</Th>
                   <Th k="ca12" right>CA 12 m</Th>
                 </tr>
@@ -1445,12 +1509,17 @@ function AnalyseStockAgence() {
                       </td>
                       <td className={`${td} text-right`}>{r.excedent_valeur > 0 ? <span className="font-semibold text-[#8A5A08]">{fmtEuro(r.excedent_valeur)}<div className="text-[10px] font-normal text-[#8A8474]">{fmtNum(r.excedent_qte)} p.</div></span> : '—'}</td>
                       <td className={`${td} text-right`}>{r.manque_qte > 0 ? <span className="font-semibold text-red-700">{fmtNum(r.manque_qte)} p.<div className="text-[10px] font-normal text-[#8A8474]">{fmtEuro(r.manque_valeur)}</div></span> : '—'}</td>
+                      <td className={`${td} text-right`}>{n0(r.a_sourcer_qte) > 0 ? (
+                        <span className="font-semibold text-[#9A4A22]">{fmtNum(r.a_sourcer_qte)} p.
+                          <div className={`mt-0.5 inline-block whitespace-nowrap rounded px-1 text-[10px] font-bold ${r.a_sourcer_type === 'TRANSFERT_FMS' ? 'bg-[#E6EFE6] text-[#2F6B33]' : 'bg-[#E8F0FB] text-[#1D4F91]'}`}>{LIBELLE_SOURCER[r.a_sourcer_type || ''] ?? ''}</div>
+                          <div className="text-[10px] font-normal text-[#8A8474]">{fmtEuro(r.a_sourcer_valeur)}</div>
+                        </span>) : '—'}</td>
                       <td className={`whitespace-nowrap ${tdG} text-right ${mvt === null || mvt >= 12 ? 'font-semibold text-red-700' : mvt >= 6 ? 'text-[#96600F]' : 'text-[#5E5A50]'}`}>{r.dernier_mvt ? fmtDate(r.dernier_mvt) : 'Aucun'}</td>
                       <td className={`${td} text-right`}>{r.ca12 ? fmtEuro(r.ca12) : '—'}</td>
                     </tr>
                   )
                 })}
-                {!loading && filtres.length === 0 && <tr><td colSpan={18} className="px-3 py-8 text-center text-[#8A8474]">Aucune référence pour ces filtres.</td></tr>}
+                {!loading && filtres.length === 0 && <tr><td colSpan={19} className="px-3 py-8 text-center text-[#8A8474]">Aucune référence pour ces filtres.</td></tr>}
               </tbody>
             </table>
             {filtres.length > nbAffichees && (
