@@ -53,6 +53,8 @@
  *  - Dispo à terme sur 21 jours (CDC au-delà ignorées) pour l'appro des réf. en MIN / MAX ;
  *    colonne « À sourcer ≤ 21 j » pour les réf. sans MIN / MAX : transfert FMS (MYSTOCK) ou
  *    commande d'achat / transfert inter-dépôt (migration 20261202b).
+ *  - « couvert par CDF … p. · livr. JJ/MM » quand une CDF en cours (SAGE ou BLG) évite la
+ *    proposition d'appro / de sourcing (migration 20261202c).
  */
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -87,6 +89,8 @@ type Ligne = {
   /** 02/12/2026 : stock réel − préparation + CDF + transit − CDC à livrer sous 21 j ; à sourcer (sans MIN / MAX). */
   dispo_terme_21j?: number; a_sourcer_qte?: number; a_sourcer_valeur?: number
   a_sourcer_type?: 'TRANSFERT_FMS' | 'ACHAT' | 'ACHAT_OU_TRANSFERT' | null
+  /** Date de livraison la plus proche des CDF ouvertes du dépôt (SAGE + BLG). */
+  cdf_prochaine_livr?: string | null
   abc: 'A' | 'B' | 'C' | 'N'; xyz: 'X' | 'Y' | 'Z' | 'N'; l_jours: number; r_jours: number
   decision_calc: Decision; hors_appro: boolean; decision: Decision
   min_calc: number; max_calc: number; smin: number; smax: number; couv_sem: number | null; nb_sem_sup_min: number | null
@@ -665,6 +669,7 @@ function ArticleModal({ depotNum, depuis, ligne, delaiImm, depotFige, position, 
                 <span className="text-[#8A8474]">En transit</span><span className="text-right">{fmtNum(ligne.transit)}</span>
                 <span className="text-[#8A8474]">CDC à livrer ≤ 7 j / ≤ 21 j / total</span><span className="text-right">{fmtNum(ligne.cdc_7j)} / {fmtNum(ligne.cdc_21j)} / {fmtNum(ligne.cdc_total)}</span>
                 <span className="text-[#8A8474]" title="Stock − préparation + CDF + transit − CDC à livrer sous 21 jours">Dispo à terme 21 j</span><span className={`text-right font-semibold ${n0(ligne.dispo_terme_21j) < 0 ? 'text-red-700' : ''}`}>{fmtNum(ligne.dispo_terme_21j)}</span>
+                {qteCdf(ligne) > 0 && <><span className="text-[#8A8474]">CDF en cours (SAGE / BLG)</span><span className="text-right">{fmtNum(ligne.cde)} / {fmtNum(ligne.encours_cdf)}{ligne.cdf_prochaine_livr ? ` · livr. ${fmtDate(ligne.cdf_prochaine_livr)}` : ''}</span></>}
                 {n0(ligne.a_sourcer_qte) > 0 && <><span className="text-[#8A8474]">À sourcer ≤ 21 j</span><span className="text-right font-semibold text-[#9A4A22]">{fmtNum(ligne.a_sourcer_qte)} p. · {LIBELLE_SOURCER[ligne.a_sourcer_type || ''] ?? ''}</span></>}
                 <span className="text-[#8A8474]">Ventes depuis {fmtMoisCourt(depuis)}</span><span className="text-right">{fmtNum(ligne.q_depuis)} · {fmtEuro(ligne.ca_depuis)}</span>
                 <span className="text-[#8A8474]">Net 12 mois (retours déduits)</span><span className="text-right">{fmtNum(ligne.q12)} · {fmtEuro(ligne.ca12)}</span>
@@ -717,6 +722,20 @@ const FILTRES_SYNTHESE: Record<'MM_FMS' | 'MM_FMS_APPRO' | 'MM_FOURN' | 'MM_FOUR
   SANS_MM_NEG_21J: (r) => aSourcer(r),
   SOURCER_TRANSFERT: (r) => aSourcer(r) && r.a_sourcer_type === 'TRANSFERT_FMS',
   SOURCER_ACHAT: (r) => aSourcer(r) && r.a_sourcer_type !== 'TRANSFERT_FMS',
+}
+/** CDF en cours (SAGE « commandé » ou reste à livrer BLG) qui évite une proposition d'appro / de sourcing. */
+const qteCdf = (r: Ligne) => Math.max(n0(r.cde), n0(r.encours_cdf))
+const couvertParCdf = (r: Ligne) => {
+  if (qteCdf(r) <= 0) return false
+  const sansCdf = n0(r.dispo_terme_21j) - n0(r.cde)
+  return stockeeMinMax(r) ? n0(r.manque_qte) <= 0 && sansCdf < n0(r.smin) : n0(r.a_sourcer_qte) <= 0 && sansCdf < 0
+}
+function CouvertCdf({ r }: { r: Ligne }) {
+  return (
+    <span className="text-[11px] font-semibold leading-tight text-[#2F6B33]" title="Une commande fournisseur en cours couvre le besoin des 21 prochains jours : rien à commander de plus">
+      couvert par CDF<br />{fmtNum(qteCdf(r))} p.{r.cdf_prochaine_livr ? <span className="font-normal"> · livr. {fmtDate(r.cdf_prochaine_livr)}</span> : null}
+    </span>
+  )
 }
 const LIBELLE_SOURCER: Record<string, string> = { TRANSFERT_FMS: 'Transfert FMS', ACHAT: 'Commande d’achat', ACHAT_OU_TRANSFERT: 'Achat ou transfert inter-dépôt' }
 const LIBELLE_SYNTHESE: Record<keyof typeof FILTRES_SYNTHESE, string> = {
@@ -1142,6 +1161,8 @@ function AnalyseStockAgence() {
         { h: 'CDC à livrer ≤ 21 j', f: (r) => r.cdc_21j }, { h: 'Dispo à terme 21 j', f: (r) => r.dispo_terme_21j },
         { h: 'À sourcer ≤ 21 j qté', f: (r) => n0(r.a_sourcer_qte) || '' }, { h: 'À sourcer valeur', f: (r) => n0(r.a_sourcer_valeur) || '' },
         { h: 'À sourcer par', f: (r) => LIBELLE_SOURCER[r.a_sourcer_type || ''] ?? '', w: 22 },
+        { h: 'CDF en cours (qté)', f: (r) => qteCdf(r) || '' }, { h: 'Prochaine livraison CDF', f: (r) => r.cdf_prochaine_livr ?? '' },
+        { h: 'Couvert par CDF', f: (r) => (couvertParCdf(r) ? 'Oui' : '') },
         { h: 'Commentaire', f: (r) => r.commentaire, w: 30 },
       ]
       ws.addRow(cols.map((c) => c.h)).font = { bold: true }
@@ -1508,12 +1529,12 @@ function AnalyseStockAgence() {
                         {(r.sage_min || r.sage_max) ? <div className="text-[10px] text-[#8A8474]">SAGE {fmtNum(r.sage_min)} / {fmtNum(r.sage_max)}</div> : null}
                       </td>
                       <td className={`${td} text-right`}>{r.excedent_valeur > 0 ? <span className="font-semibold text-[#8A5A08]">{fmtEuro(r.excedent_valeur)}<div className="text-[10px] font-normal text-[#8A8474]">{fmtNum(r.excedent_qte)} p.</div></span> : '—'}</td>
-                      <td className={`${td} text-right`}>{r.manque_qte > 0 ? <span className="font-semibold text-red-700">{fmtNum(r.manque_qte)} p.<div className="text-[10px] font-normal text-[#8A8474]">{fmtEuro(r.manque_valeur)}</div></span> : '—'}</td>
+                      <td className={`${td} text-right`}>{r.manque_qte > 0 ? <span className="font-semibold text-red-700">{fmtNum(r.manque_qte)} p.<div className="text-[10px] font-normal text-[#8A8474]">{fmtEuro(r.manque_valeur)}</div></span> : stockeeMinMax(r) && couvertParCdf(r) ? <CouvertCdf r={r} /> : '—'}</td>
                       <td className={`${td} text-right`}>{n0(r.a_sourcer_qte) > 0 ? (
                         <span className="font-semibold text-[#9A4A22]">{fmtNum(r.a_sourcer_qte)} p.
                           <div className={`mt-0.5 inline-block whitespace-nowrap rounded px-1 text-[10px] font-bold ${r.a_sourcer_type === 'TRANSFERT_FMS' ? 'bg-[#E6EFE6] text-[#2F6B33]' : 'bg-[#E8F0FB] text-[#1D4F91]'}`}>{LIBELLE_SOURCER[r.a_sourcer_type || ''] ?? ''}</div>
                           <div className="text-[10px] font-normal text-[#8A8474]">{fmtEuro(r.a_sourcer_valeur)}</div>
-                        </span>) : '—'}</td>
+                        </span>) : !stockeeMinMax(r) && couvertParCdf(r) ? <CouvertCdf r={r} /> : '—'}</td>
                       <td className={`whitespace-nowrap ${tdG} text-right ${mvt === null || mvt >= 12 ? 'font-semibold text-red-700' : mvt >= 6 ? 'text-[#96600F]' : 'text-[#5E5A50]'}`}>{r.dernier_mvt ? fmtDate(r.dernier_mvt) : 'Aucun'}</td>
                       <td className={`${td} text-right`}>{r.ca12 ? fmtEuro(r.ca12) : '—'}</td>
                     </tr>
