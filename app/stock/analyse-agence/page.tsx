@@ -41,6 +41,14 @@
  *  - Fichier MIN / MAX BLG : colonnes Blocage appro, Référence remplaçante, Références remplacées ;
  *    extraction « tous dépôts » (dépôt en 1re colonne) + feuille « MIN MAX par dépôt »
  *    (ID BLG, référence, MIN / MAX de chaque dépôt hors FMS).
+ *
+ * 02/12/2026 (Arnaud) :
+ *  - Bandeau de synthèse au-dessus de la liste (chiffres cliquables = filtres) : réf. proposées en
+ *    MIN / MAX dont source FMS / source fournisseur (nb avec appro proposée), réf. non stockées en
+ *    automatique dont sans vente 12 mois (valeur du stock), réf. sans MIN / MAX à approvisionner
+ *    (stock à terme négatif) dont avec sortie de stock sous 21 jours (cdc_21j, migration 20261202).
+ *  - Feuille « MIN MAX par dépôt » : cases en rouge + colonne des dépôts où un MIN / MAX encore
+ *    présent dans BLG ou SAGE est remis à 0.
  */
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -71,7 +79,7 @@ type Ligne = {
   q_per_cde: number; nb_cde_longues: number
   mu_sem: number; sigma_sem: number; pic_sem: number; p90_sem: number; plafond_pic: number | null; nb_pics: number; cv: number | null
   derniere_sortie: string | null; derniere_reception: string | null; dernier_mvt: string | null
-  encours_cdf: number; cdc_7j: number; cdc_total: number
+  encours_cdf: number; cdc_7j: number; cdc_21j?: number; cdc_total: number
   abc: 'A' | 'B' | 'C' | 'N'; xyz: 'X' | 'Y' | 'Z' | 'N'; l_jours: number; r_jours: number
   decision_calc: Decision; hors_appro: boolean; decision: Decision
   min_calc: number; max_calc: number; smin: number; smax: number; couv_sem: number | null; nb_sem_sup_min: number | null
@@ -201,6 +209,21 @@ function Kpi({ label, value, sub, tone, onClick, actif, title }: {
       <div className="text-[18px] font-bold leading-6 tracking-tight" style={{ color }}>{value}</div>
       {sub && <div className="truncate text-[11px] text-[#8A8474]">{sub}</div>}
     </Tag>
+  )
+}
+
+/** Montant en k€ (synthèse MIN / MAX). */
+function fmtKEuro(v: number): string {
+  return `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: v >= 100000 ? 0 : 1 }).format(v / 1000)} k€`
+}
+
+/** Pastille cliquable de la synthèse MIN / MAX (bandeau sombre au-dessus de la liste). */
+function PastilleSynthese({ actif, onClick, children }: { actif: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <span role="button" tabIndex={0} onClick={onClick} onKeyDown={(e) => { if (e.key === 'Enter') onClick() }}
+      className={`inline-flex cursor-pointer flex-wrap items-center rounded-full px-2.5 py-1 ${actif ? 'bg-white text-[#111820] [&_b]:text-[#111820]' : 'bg-white/10 hover:bg-white/20'}`}>
+      {children}
+    </span>
   )
 }
 
@@ -644,6 +667,38 @@ function ArticleModal({ depotNum, depuis, ligne, delaiImm, depotFige, position, 
 
 type CleTri = 'ref' | 'abc' | 'valeur' | 'qte' | 'dispo' | 'res' | 'q_per_tot' | 'q_per' | 'nb_sem' | 'mu_sem' | 'pic_sem' | 'couv_sem' | 'smin' | 'excedent_valeur' | 'manque_valeur' | 'dernier_mvt' | 'ca12' | 'statut'
 type FiltreRapide = '' | 'SUR_STOCK' | 'A_DESTOCKER' | 'A_STOCKER_SANS_STOCK' | 'SOUS_MIN' | 'SURVEILLER' | 'DORMANT' | 'ECART_FIGE' | 'SURTOUT_CDE'
+  // Synthèse au-dessus de la liste (02/12/2026)
+  | 'MM_FMS' | 'MM_FMS_APPRO' | 'MM_FOURN' | 'MM_FOURN_APPRO' | 'NON_STOCKE' | 'NON_STOCKE_SANS_VENTE' | 'SANS_MM_NEG' | 'SANS_MM_NEG_21J'
+
+/**
+ * Synthèse « MIN / MAX » au-dessus de la liste (02/12/2026, demande d'Arnaud).
+ *  - stockée en MIN / MAX = décision « À stocker » ; source FMS = référence MYSTOCK d'un dépôt agence
+ *    (réappro depuis FMS), sinon source fournisseur ; appro proposée = quantité à approvisionner > 0 ;
+ *  - non stockée en automatique = toute autre décision ; sans vente = 0 sortie sur 12 mois ;
+ *  - sans MIN / MAX à approvisionner = stock à terme (+ transit) négatif ; dont sortie de stock
+ *    sous 21 jours = CDC à livrer au plus tard dans 21 jours (retards compris).
+ */
+const stockeeMinMax = (r: Ligne) => r.decision === 'STOCKER'
+const sourceFms = (r: Ligne, central: boolean) => stockeeMinMax(r) && r.mystock && !central
+const sourceFourn = (r: Ligne, central: boolean) => stockeeMinMax(r) && !(r.mystock && !central)
+const approProposee = (r: Ligne) => n0(r.manque_qte) > 0
+const aTermeNegatif = (r: Ligne) => !stockeeMinMax(r) && n0(r.aterme) + n0(r.transit) < 0
+const FILTRES_SYNTHESE: Record<'MM_FMS' | 'MM_FMS_APPRO' | 'MM_FOURN' | 'MM_FOURN_APPRO' | 'NON_STOCKE' | 'NON_STOCKE_SANS_VENTE' | 'SANS_MM_NEG' | 'SANS_MM_NEG_21J', (r: Ligne, central: boolean) => boolean> = {
+  MM_FMS: (r, c) => sourceFms(r, c),
+  MM_FMS_APPRO: (r, c) => sourceFms(r, c) && approProposee(r),
+  MM_FOURN: (r, c) => sourceFourn(r, c),
+  MM_FOURN_APPRO: (r, c) => sourceFourn(r, c) && approProposee(r),
+  NON_STOCKE: (r) => !stockeeMinMax(r),
+  NON_STOCKE_SANS_VENTE: (r) => !stockeeMinMax(r) && n0(r.q12_brut) <= 0,
+  SANS_MM_NEG: (r) => aTermeNegatif(r),
+  SANS_MM_NEG_21J: (r) => aTermeNegatif(r) && n0(r.cdc_21j) > 0,
+}
+const LIBELLE_SYNTHESE: Record<keyof typeof FILTRES_SYNTHESE, string> = {
+  MM_FMS: 'MIN / MAX — source FMS', MM_FMS_APPRO: 'MIN / MAX FMS — appro proposée',
+  MM_FOURN: 'MIN / MAX — source fournisseur', MM_FOURN_APPRO: 'MIN / MAX fournisseur — appro proposée',
+  NON_STOCKE: 'Non stockées en automatique', NON_STOCKE_SANS_VENTE: 'Non stockées — sans vente 12 mois',
+  SANS_MM_NEG: 'Sans MIN / MAX — stock à terme négatif', SANS_MM_NEG_21J: 'Sans MIN / MAX — négatif, sortie ≤ 21 j',
+}
 
 const CLE_MATRICE = 'cegeclim:analyse-agence:matrice-ouverte'
 
@@ -761,12 +816,30 @@ function AnalyseStockAgence() {
     return k
   }, [rows])
 
+  const synthese = useMemo(() => {
+    const central = !!meta?.central
+    const s = { stocker: 0, fms: 0, fmsAppro: 0, fourn: 0, fournAppro: 0, nonStocke: 0, sansVente: 0, sansVenteValeur: 0, neg: 0, neg21: 0 }
+    rows.forEach((r) => {
+      if (stockeeMinMax(r)) {
+        s.stocker += 1
+        if (sourceFms(r, central)) { s.fms += 1; if (approProposee(r)) s.fmsAppro += 1 }
+        else { s.fourn += 1; if (approProposee(r)) s.fournAppro += 1 }
+      } else {
+        s.nonStocke += 1
+        if (n0(r.q12_brut) <= 0) { s.sansVente += 1; if (r.qte > 0) s.sansVenteValeur += n0(r.valeur) }
+        if (aTermeNegatif(r)) { s.neg += 1; if (n0(r.cdc_21j) > 0) s.neg21 += 1 }
+      }
+    })
+    return s
+  }, [rows, meta?.central])
+
   const filtres = useMemo(() => {
     const t = normaliser(search.trim())
     const list = rows.filter((r) => {
       if (rapide === 'DORMANT') { if (!(r.qte > 0 && n0(r.q12_brut) <= 0)) return false }
       else if (rapide === 'ECART_FIGE') { if (!r.ecart_fige) return false }
       else if (rapide === 'SURTOUT_CDE') { if (!(n0(r.q_per_tot) > 0 && n0(r.q_per_cde) > n0(r.q_per))) return false }
+      else if (rapide in FILTRES_SYNTHESE) { if (!FILTRES_SYNTHESE[rapide as keyof typeof FILTRES_SYNTHESE](r, !!meta?.central)) return false }
       else if (rapide && r.statut !== rapide) return false
       if (decisionF && r.decision !== decisionF) return false
       if (mystockF !== 'tous' && r.mystock !== (mystockF === 'oui')) return false
@@ -793,7 +866,7 @@ function AnalyseStockAgence() {
       const c = typeof va === 'number' && typeof vb === 'number' ? va - vb : String(va).localeCompare(String(vb), 'fr', { numeric: true })
       return c * tri.dir
     })
-  }, [rows, search, rapide, decisionF, mystockF, stockF, fournF, abcXyz, tri])
+  }, [rows, search, rapide, decisionF, mystockF, stockF, fournF, abcXyz, tri, meta?.central])
   useEffect(() => { setNbAffichees(300) }, [filtres.length, tri])
 
   const totaux = useMemo(() => filtres.reduce((t, r) => {
@@ -890,22 +963,37 @@ function AnalyseStockAgence() {
       e.parDepot.set(String(ex.meta.depot_num), r)
       refs.set(r.ref, e)
     }))
+    // Lignes à 0 incluses : toute référence qui a encore un MIN / MAX dans BLG ou SAGE pour un dépôt
+    // (action « Mettre à 0 ») figure avec 0 dans ce dépôt, pour que l'import remette BLG à 0.
+    const aRemettreAZero = (r: LigneMinMax) => r.new_min === 0 && r.new_max === 0 &&
+      (n0(r.blg_min) > 0 || n0(r.blg_max) > 0 || n0(r.sage_min) > 0 || n0(r.sage_max) > 0)
     const ws = wb.addWorksheet('MIN MAX par dépôt')
-    const entete = ws.addRow(['ID BLG', 'Réf. interne', ...exs.flatMap((ex) => [`MIN ${ex.meta.nom}`, `MAX ${ex.meta.nom}`])])
+    const entete = ws.addRow(['ID BLG', 'Réf. interne', ...exs.flatMap((ex) => [`MIN ${ex.meta.nom}`, `MAX ${ex.meta.nom}`]), 'Mis à 0 (MIN / MAX encore dans BLG ou SAGE)'])
     entete.font = { bold: true, color: { argb: 'FFFFFFFF' } }
     entete.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF111820' } }
+    const rouge: ExcelJS.Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFDE2E1' } }
+    let nbZero = 0
     Array.from(refs.entries())
       .sort(([a], [b]) => a.localeCompare(b, 'fr', { numeric: true }))
       .forEach(([, e]) => {
-        ws.addRow([e.blg_id ?? '', e.interne, ...exs.flatMap((ex) => {
+        const zero: string[] = []
+        const row = ws.addRow([e.blg_id ?? '', e.interne, ...exs.flatMap((ex) => {
           const r = e.parDepot.get(String(ex.meta.depot_num))
+          if (r && aRemettreAZero(r)) zero.push(ex.meta.nom)
           return [r ? r.new_min : 0, r ? r.new_max : 0]
-        })])
+        }), zero.join(', ')])
+        exs.forEach((ex, i) => {
+          const r = e.parDepot.get(String(ex.meta.depot_num))
+          if (r && aRemettreAZero(r)) { row.getCell(3 + 2 * i).fill = rouge; row.getCell(4 + 2 * i).fill = rouge }
+        })
+        if (zero.length) nbZero += 1
       })
     ws.getColumn(1).width = 10; ws.getColumn(2).width = 22
     exs.forEach((_, i) => { ws.getColumn(3 + 2 * i).width = 11; ws.getColumn(4 + 2 * i).width = 11 })
+    ws.getColumn(3 + 2 * exs.length).width = 34
     ws.views = [{ state: 'frozen', xSplit: 2, ySplit: 1 }]
-    ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: 2 + 2 * exs.length } }
+    ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: 3 + 2 * exs.length } }
+    return nbZero
   }
 
   async function telechargerClasseur(wb: ExcelJS.Workbook, nom: string) {
@@ -963,7 +1051,7 @@ function AnalyseStockAgence() {
       if (!exs.length) throw new Error('aucun dépôt n’a de MIN / MAX figés')
       const wb = new ExcelJS.Workbook()
       const lignes = feuilleMinMax(wb, exs, true)
-      feuilleMatrice(wb, exs)
+      const nbZero = feuilleMatrice(wb, exs)
 
       const lis = wb.addWorksheet('Lisez-moi')
       lis.getColumn(1).width = 16; lis.getColumn(2).width = 22; lis.getColumn(3).width = 12
@@ -979,7 +1067,7 @@ function AnalyseStockAgence() {
       absents.forEach((a) => { const r = lis.addRow([a.dp.nom_court || a.dp.libelle, 'non extrait', '', a.err || '']); r.font = { color: { argb: 'FFB42318' } } })
       lis.addRow([])
       const r = lis.addRow(['Règle', regleMinMax()]); r.getCell(1).font = { bold: true }
-      lis.addRow(['Feuille « MIN MAX par dépôt »', 'ID BLG, référence interne et nouveaux MIN / MAX de chaque dépôt (hors FMS) ; 0 si la référence n’est pas stockée dans le dépôt.']).getCell(1).font = { bold: true }
+      lis.addRow(['Feuille « MIN MAX par dépôt »', `ID BLG, référence interne et nouveaux MIN / MAX de chaque dépôt (hors FMS) ; 0 si la référence n’est pas stockée dans le dépôt. Les références qui ont encore un MIN / MAX dans BLG ou SAGE et passent à 0 sont incluses (cases en rouge, ${nbZero} réf.) pour que l’import les remette à 0.`]).getCell(1).font = { bold: true }
       lis.addRow(['Extrait le', fmtDateHeure(new Date().toISOString())]).getCell(1).font = { bold: true }
 
       await telechargerClasseur(wb, `minmax_blg_tous_depots_${new Date().toISOString().slice(0, 10)}.xlsx`)
@@ -1035,6 +1123,8 @@ function AnalyseStockAgence() {
 
   const ctl = 'h-8 min-w-0 rounded-md border border-[#E5E1D8] bg-white px-2 text-[12px] font-semibold text-[#3A362E] outline-none focus:border-[#B4761A]'
   const nbFiltres = [search.trim(), rapide, decisionF, fournF, abcXyz].filter(Boolean).length + (mystockF !== 'tous' ? 1 : 0) + (stockF !== 'tous' ? 1 : 0)
+  /** Clic sur un chiffre de la synthèse : filtre la liste (nouveau clic = retire le filtre). */
+  const basculerRapide = (k: FiltreRapide) => { setDecisionF(''); setRapide((v) => (v === k ? '' : k)) }
   const td = 'border-t border-[#EFECE4] px-2 py-1'
   const tdG = `${td} border-l border-l-[#EFECE4]`
   const partImmGlobale = pct(kpis.qImm, kpis.qTot)
@@ -1188,6 +1278,57 @@ function AnalyseStockAgence() {
           )}
         </section>
 
+        {/* Synthèse MIN / MAX (02/12/2026) — chaque chiffre filtre la liste */}
+        {!loading && rows.length > 0 && (
+          <section className="grid gap-2 rounded-xl bg-[#111820] p-3 text-white lg:grid-cols-[1.25fr_1fr_1fr]">
+            <div className="rounded-lg bg-white/5 px-3 py-2">
+              <button type="button" onClick={() => { setRapide(''); setDecisionF(decisionF === 'STOCKER' ? '' : 'STOCKER') }} className="text-left">
+                <span className="text-[26px] font-bold leading-none text-[#7FD18B]">{fmtNum(synthese.stocker)}</span>
+                <span className="ml-2 text-[14px] font-bold">réf. proposées en stockage (MIN / MAX)</span>
+              </button>
+              <div className="mt-1.5 flex flex-wrap gap-1.5 text-[12.5px]">
+                {!meta?.central && (
+                  <PastilleSynthese actif={rapide === 'MM_FMS' || rapide === 'MM_FMS_APPRO'} onClick={() => basculerRapide('MM_FMS')}>
+                    dont <b>{fmtNum(synthese.fms)}</b> source FMS
+                    <span role="button" tabIndex={0} onClick={(e) => { e.stopPropagation(); basculerRapide('MM_FMS_APPRO') }}
+                      className={`ml-1 rounded px-1 ${rapide === 'MM_FMS_APPRO' ? 'bg-[#E8A33D] text-[#111820]' : 'text-[#F2C27A] hover:underline'}`}
+                      title="Références avec une quantité à approvisionner">({fmtNum(synthese.fmsAppro)} appro proposée{synthese.fmsAppro > 1 ? 's' : ''})</span>
+                  </PastilleSynthese>
+                )}
+                <PastilleSynthese actif={rapide === 'MM_FOURN' || rapide === 'MM_FOURN_APPRO'} onClick={() => basculerRapide('MM_FOURN')}>
+                  {meta?.central ? '' : 'dont '}<b>{fmtNum(synthese.fourn)}</b> source fournisseur
+                  <span role="button" tabIndex={0} onClick={(e) => { e.stopPropagation(); basculerRapide('MM_FOURN_APPRO') }}
+                    className={`ml-1 rounded px-1 ${rapide === 'MM_FOURN_APPRO' ? 'bg-[#E8A33D] text-[#111820]' : 'text-[#F2C27A] hover:underline'}`}
+                    title="Références avec une quantité à approvisionner">({fmtNum(synthese.fournAppro)} appro proposée{synthese.fournAppro > 1 ? 's' : ''})</span>
+                </PastilleSynthese>
+              </div>
+            </div>
+            <div className="rounded-lg bg-white/5 px-3 py-2">
+              <button type="button" onClick={() => basculerRapide('NON_STOCKE')} className="text-left">
+                <span className="text-[26px] font-bold leading-none">{fmtNum(synthese.nonStocke)}</span>
+                <span className="ml-2 text-[14px] font-bold">réf. non stockées en automatique</span>
+              </button>
+              <div className="mt-1.5 text-[12.5px]">
+                <PastilleSynthese actif={rapide === 'NON_STOCKE_SANS_VENTE'} onClick={() => basculerRapide('NON_STOCKE_SANS_VENTE')}>
+                  dont <b>{fmtNum(synthese.sansVente)}</b> sans vente sur 12 mois · <b className="text-[#F29C7A]">{fmtKEuro(synthese.sansVenteValeur)}</b> de stock
+                </PastilleSynthese>
+              </div>
+            </div>
+            <div className="rounded-lg bg-white/5 px-3 py-2">
+              <button type="button" onClick={() => basculerRapide('SANS_MM_NEG')} className="text-left">
+                <span className={`text-[26px] font-bold leading-none ${synthese.neg ? 'text-[#F29C7A]' : ''}`}>{fmtNum(synthese.neg)}</span>
+                <span className="ml-2 text-[14px] font-bold">réf. sans MIN / MAX à approvisionner</span>
+              </button>
+              <div className="mt-0.5 text-[11.5px] text-white/60">stock à terme négatif (CDC non couvertes par le stock et les CDF)</div>
+              <div className="mt-1 text-[12.5px]">
+                <PastilleSynthese actif={rapide === 'SANS_MM_NEG_21J'} onClick={() => basculerRapide('SANS_MM_NEG_21J')}>
+                  dont <b className="text-[#F29C7A]">{fmtNum(synthese.neg21)}</b> avec une sortie de stock dans les 21 jours
+                </PastilleSynthese>
+              </div>
+            </div>
+          </section>
+        )}
+
         <section className="rounded-xl border border-[#E5E1D8] bg-white px-3 py-2">
           <div className="grid gap-1.5" style={{ gridTemplateColumns: 'minmax(200px, 2fr) repeat(5, minmax(0, 1fr))' }}>
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Référence, désignation, famille, fournisseur, ID BLG…" className={`${ctl} font-medium`} />
@@ -1201,6 +1342,7 @@ function AnalyseStockAgence() {
               <option value="DORMANT">Dormant (0 sortie 12 mois)</option>
               <option value="SURTOUT_CDE">Vendu surtout sur commande</option>
               {fige && <option value="ECART_FIGE">Écart calcul du jour / figé</option>}
+              {(Object.keys(LIBELLE_SYNTHESE) as (keyof typeof LIBELLE_SYNTHESE)[]).map((k) => <option key={k} value={k}>{LIBELLE_SYNTHESE[k]}</option>)}
             </select>
             <select value={mystockF} onChange={(e) => setMystockF(e.target.value as typeof mystockF)} className={ctl}>
               <option value="tous">MYSTOCK : tous</option><option value="oui">MYSTOCK OUI</option><option value="non">MYSTOCK NON</option>
