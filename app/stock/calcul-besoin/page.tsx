@@ -239,6 +239,7 @@ type ArtRow = {
   date_effet: string | null
   // blocage appro (table appro_article_blocage — export SAGE AR_InterdireCommande / AR_Exclure / VieProduit)
   blocage_appro: boolean | null               // AR_InterdireCommande = 1 → pastille "Blocage appro"
+  blocage_blg?: boolean | null                // tag BLG « Bloqué achat » (purchaseBlocked), ajouté au chargement
   exclure_appro: boolean | null               // AR_Exclure = 1
   vie_produit: string | null                  // FINDEVIE…
   blocage_importe_le: string | null
@@ -431,16 +432,25 @@ function InputFiltre({ value, onChange, placeholder = 'filtre', align = 'left' }
 /** Pastille de qualité SAGE (MARCHANDISE, PV, FRAIS GENERAUX…). */
 /** Pastille "Blocage appro" (AR_InterdireCommande = 1 dans SAGE) + fin de vie / exclusion,
  * affichée partout où une référence article apparaît. */
-function BlocageApproBadge({ article, compact = false }: { article: Pick<ArtRow, 'blocage_appro' | 'exclure_appro' | 'vie_produit'>; compact?: boolean }) {
-  if (!article.blocage_appro && !article.exclure_appro && !article.vie_produit) return null
+/** Blocage appro effectif : SAGE (AR_InterdireCommande) ou tag BLG « Bloqué achat ». */
+function estBloqueAppro(a: Pick<ArtRow, 'blocage_appro' | 'blocage_blg'>): boolean {
+  return !!a.blocage_appro || !!a.blocage_blg
+}
+function sourceBlocageAppro(a: Pick<ArtRow, 'blocage_appro' | 'blocage_blg'>): string {
+  return a.blocage_appro && a.blocage_blg ? 'SAGE + BLG' : a.blocage_appro ? 'SAGE' : a.blocage_blg ? 'BLG' : ''
+}
+
+function BlocageApproBadge({ article, compact = false }: { article: Pick<ArtRow, 'blocage_appro' | 'blocage_blg' | 'exclure_appro' | 'vie_produit'>; compact?: boolean }) {
+  if (!estBloqueAppro(article) && !article.exclure_appro && !article.vie_produit) return null
   const titre = [
     article.blocage_appro ? 'Commande interdite dans SAGE (AR_InterdireCommande = 1) : ne pas réapprovisionner' : null,
+    article.blocage_blg ? 'Tag « Bloqué achat » dans BLG : ne pas réapprovisionner' : null,
     article.exclure_appro ? 'Article exclu (AR_Exclure = 1)' : null,
     article.vie_produit ? `Vie produit : ${article.vie_produit}` : null,
   ].filter(Boolean).join('\n')
   return (
     <span className="inline-flex items-center gap-1" title={titre}>
-      {article.blocage_appro && <span className={`rounded-full bg-red-600 font-bold text-white ${compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-0.5 text-[11px]'}`}>⛔ Blocage appro</span>}
+      {estBloqueAppro(article) && <span className={`rounded-full bg-red-600 font-bold text-white ${compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-0.5 text-[11px]'}`}>⛔ Blocage appro {sourceBlocageAppro(article)}</span>}
       {article.exclure_appro && <span className={`rounded-full bg-red-50 font-bold text-red-700 ${compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-0.5 text-[11px]'}`}>Exclu</span>}
       {article.vie_produit && <span className={`rounded-full bg-orange-100 font-bold text-orange-700 ${compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-0.5 text-[11px]'}`}>{/^fin ?de ?vie$/i.test(article.vie_produit.trim()) ? 'Fin de vie' : article.vie_produit}</span>}
     </span>
@@ -583,7 +593,25 @@ async function lirePages<T>(lire: (from: number, to: number) => PromiseLike<{ da
   return acc
 }
 
+/** Références portant le tag BLG « Bloqué achat » (purchaseBlocked) — lu en direct, < 1 s. */
+async function chargerBlocagesBlg(): Promise<Set<string>> {
+  try {
+    const refs = await lirePages<{ reference_article: string }>(
+      (from, to) => supabase.from('v_controle_article_sage_blg').select('reference_article').eq('blg_achat_interdit_bool', true).order('reference_article').range(from, to),
+    )
+    return new Set(refs.map((r) => String(r.reference_article || '').trim().toUpperCase()))
+  } catch (e) {
+    console.warn('Tags BLG « Bloqué achat » illisibles :', messageErreur(e))
+    return new Set()
+  }
+}
+
 async function chargerArticles(onProgress?: (n: number) => void, source: 'cache' | 'live' = 'cache'): Promise<{ rows: ArtRow[]; donneesDu: string | null }> {
+  const [res, blg] = await Promise.all([chargerArticlesBruts(onProgress, source), chargerBlocagesBlg()])
+  return { ...res, rows: res.rows.map((r) => ({ ...r, blocage_blg: blg.has(String(r.reference_article || '').trim().toUpperCase()) })) }
+}
+
+async function chargerArticlesBruts(onProgress?: (n: number) => void, source: 'cache' | 'live' = 'cache'): Promise<{ rows: ArtRow[]; donneesDu: string | null }> {
   if (source === 'cache') {
     const { data: meta } = await supabase.from('appro_articles_cache_meta').select('refreshed_at, nb').eq('id', 1).maybeSingle()
     const m = meta as { refreshed_at: string | null; nb: number | null } | null
@@ -1857,7 +1885,7 @@ function calculerProposition(a: ArtRow, ctx: ContexteProposition): Proposition {
   const seuilA = Math.round((ssBase + ajoutFrequence + ajoutDelai) * 10) / 10
   const stockMaxA = maxEff > 0 ? maxEff : minEff
   const cibleA = Math.max(stockMaxA, seuilA)
-  const bloque = !!a.blocage_appro || !!a.arret_appro
+  const bloque = estBloqueAppro(a) || !!a.arret_appro
   const strategieExclue = eff.strategie.o === 'article' && eff.strategie.v === 'A la demande'
   const eligible = !!a.pertinent_calcul_besoin && !bloque && !strategieExclue
   let declenche = false, qteProposee = 0
@@ -1915,7 +1943,7 @@ function calculerProposition(a: ArtRow, ctx: ContexteProposition): Proposition {
       : `Déclencheur B : couverture ${couvReception === null ? '—' : fmtNum(couvReception, 1)} ${couvReception !== null && couvReception < couvMin ? '<' : '≥'} min ${fmtNum(couvMin, 1)} mois (${couvSource}) → ${declenche ? 'recompléter à cible ' + fmtNum(couvCible, 1) + ' mois = ' + fmtNum(couvCible * mu, 1) : 'pas de commande'}`,
     besoinFerme ? `Besoin ferme : stock à réception négatif → au moins ${fmtNum(arrondirColisage(-stockReception, colisage))} à commander, même sans conso ni stock min` : null,
     reserveSuivante > 0 ? `Plancher ferme jusqu'à la réception suivante (${fmtDate(dateReceptionSuivante)} = L ${delaiL} j + ${frequenceSuivanteJours} j) : réservé ${fmtNum(reserveSuivante)} − dispo ${fmtNum(stockBase)} − encours ${fmtNum(encoursSuivant)} + SS ${fmtNum(ss, 1)} = ${fmtNum(plancherFerme, 1)}${plancherApplique ? ' → appliqué (supérieur au calcul de la méthode)' : ' (déjà couvert par le calcul de la méthode)'}` : null,
-    bloque ? (a.blocage_appro ? '⛔ Blocage appro SAGE : aucune proposition' : 'Arrêt appro (saisie) : aucune proposition') : strategieExclue ? 'Stratégie « A la demande » sur l\'article : aucune proposition' : !a.pertinent_calcul_besoin ? 'Hors MYSTOCK actif : aucune proposition de réappro (voir colonne « Action dépôts » : transfert ou contremarque)' : null,
+    bloque ? (estBloqueAppro(a) ? `⛔ Blocage appro ${sourceBlocageAppro(a)} : aucune proposition` : 'Arrêt appro (saisie) : aucune proposition') : strategieExclue ? 'Stratégie « A la demande » sur l\'article : aucune proposition' : !a.pertinent_calcul_besoin ? 'Hors MYSTOCK actif : aucune proposition de réappro (voir colonne « Action dépôts » : transfert ou contremarque)' : null,
     `Proposition : ${fmtNum(qteProposee)}${colisage > 1 ? ` (colisage ${fmtNum(colisage)})` : ''}${qteRetenue !== null ? ` · retenue : ${fmtNum(qteRetenue)}` : ''}`,
     reserveApres > 0 ? `Réservé après le ${fmtDate(dateReception)} : ${fmtNum(reserveApres)} (non déduit)` : null,
     encoursApres > 0 ? `Encours livré après le ${fmtDate(dateReception)} : ${fmtNum(encoursApres)} (non compté)` : null,
@@ -2120,7 +2148,7 @@ function ArticleManuelModal({ article, fournisseur, prop, ctxProp, onClose, onSa
       rafraichirCacheArticles([article.reference_article])
       const { data, error: err2 } = await supabase.from('v_appro_controle_article_sage_blg').select('*').eq('reference_article', article.reference_article).maybeSingle()
       if (err2) throw err2
-      if (data) onSaved(data as ArtRow)
+      if (data) onSaved({ ...(data as ArtRow), blocage_blg: article.blocage_blg })
       onClose()
     } catch (e) { setMsg('Erreur : ' + messageErreur(e)) } finally { setSaving(false) }
   }
@@ -2133,7 +2161,7 @@ function ArticleManuelModal({ article, fournisseur, prop, ctxProp, onClose, onSa
           <div>
             <div className="flex flex-wrap items-center gap-2 font-mono text-[12px] font-bold text-[#8A8474]"><span>{article.reference_article}{fournisseur ? ` · ${fournisseur.numero} ${fournisseur.sage_intitule || ''}` : ''}</span><BlocageApproBadge article={article} /></div>
             <div className="text-[15px] font-bold text-[#111820]">{article.sage_designation || '—'}</div>
-            {article.blocage_appro && <div className="mt-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[12px] font-semibold text-red-700">Commande interdite dans SAGE (AR_InterdireCommande) : cette référence ne doit pas être réapprovisionnée.</div>}
+            {estBloqueAppro(article) && <div className="mt-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[12px] font-semibold text-red-700">{article.blocage_appro && article.blocage_blg ? 'Commande interdite dans SAGE (AR_InterdireCommande) et tag « Bloqué achat » dans BLG' : article.blocage_appro ? 'Commande interdite dans SAGE (AR_InterdireCommande)' : 'Tag « Bloqué achat » dans BLG'} : cette référence ne doit pas être réapprovisionnée.</div>}
             <div className="mt-1 text-[12px] text-[#8A8474]">Délais fournisseur : appro {fmtNum(article.delai_appro_jours)} j · sécurité {fmtNum(article.delai_securite_jours)} j. Les valeurs saisies ici priment (jours calendaires) et sont conservées au recalcul. Proposition actuelle : <b>{fmtNum(prop.qteProposee)}</b> (méthode {prop.lettre}, {prop.source}).</div>
           </div>
           <button type="button" onClick={onClose} className="rounded-lg px-2 py-1 text-[13px] font-bold text-[#8A8474] hover:bg-[#F4F3F0]">✕</button>
@@ -3051,7 +3079,7 @@ const COLONNES_ARTICLES: { key: CleColArt; label: string; groupe: GroupeCol; tit
   { key: 'reference', label: 'Référence', groupe: 'Article', title: 'Référence et désignation SAGE — clic : consommations mensuelles, ventes anormales, écrêtage, conso retenue', align: 'left', placeholder: 'réf. ou désignation', val: (a) => a.reference_article },
   { key: 'fourn', label: 'Fourn.', groupe: 'Article', title: 'Fournisseur principal — clic : fiche fournisseur. Filtre sur le n° ou l\'intitulé', align: 'left', placeholder: 'n° ou nom', val: (a) => a.fournisseur_principal },
   { key: 'famille_macro', label: 'Fam. macro', groupe: 'Article', title: 'Famille macro (ref_familles) — famille SAGE en dessous', align: 'left', placeholder: 'R/O…', val: (a, c) => c.familleMacro.get(safeText(a.famille)) || null },
-  { key: 'blocage', label: 'Blocage', groupe: 'Article', title: 'Blocage appro SAGE, exclusion, vie produit, arrêt appro / vente (✎). Filtre : "blocage", "exclu", "fin", "arrêt", "vide"', align: 'left', placeholder: 'blocage', val: (a) => [a.blocage_appro ? 'Blocage appro' : '', a.exclure_appro ? 'Exclu' : '', a.vie_produit || '', a.arret_appro ? 'Arrêt appro' : '', a.arret_vente ? 'Arrêt vente' : '', a.ref_remplacante ? '→ ' + a.ref_remplacante : ''].filter(Boolean).join(' ') },
+  { key: 'blocage', label: 'Blocage', groupe: 'Article', title: 'Blocage appro SAGE, exclusion, vie produit, arrêt appro / vente (✎). Filtre : "blocage", "exclu", "fin", "arrêt", "vide"', align: 'left', placeholder: 'blocage', val: (a) => [estBloqueAppro(a) ? 'Blocage appro ' + sourceBlocageAppro(a) : '', a.exclure_appro ? 'Exclu' : '', a.vie_produit || '', a.arret_appro ? 'Arrêt appro' : '', a.arret_vente ? 'Arrêt vente' : '', a.ref_remplacante ? '→ ' + a.ref_remplacante : ''].filter(Boolean).join(' ') },
   { key: 'strategie', label: 'Stratégie', groupe: 'Paramètres d’appro', title: 'Stratégie d\'appro : celle du fournisseur, surchargeable sur l\'article (en couleur). « A la demande » sur l\'article = aucune proposition.', align: 'left', val: (a, c) => propDe(c, a)?.eff.strategie.v || '' },
   { key: 'methode', label: 'Méth.', groupe: 'Paramètres d’appro', title: 'Méthode A (Min/Max) ou B (couverture cible) — fournisseur, surchargeable sur l\'article. Filtre : "A", "B"', align: 'left', placeholder: 'A / B', val: (a, c) => propDe(c, a)?.lettre ?? '' },
   { key: 'couv_min', label: 'Couv. min', groupe: 'Paramètres d’appro', title: 'Méthode B : couverture à réception (mois) en dessous de laquelle on commande', align: 'right', val: (a, c) => propDe(c, a)?.couvMin ?? null },
@@ -3214,7 +3242,7 @@ const LigneArticle = React.memo(function LigneArticle({ a, p, t, f, incs, colonn
             {a.arret_appro && <span className="rounded-full bg-red-100 px-1.5 py-0.5 text-[9.5px] font-bold text-red-700">Arrêt appro</span>}
             {a.arret_vente && <span className="rounded-full bg-orange-100 px-1.5 py-0.5 text-[9.5px] font-bold text-orange-700">Arrêt vente</span>}
             {a.ref_remplacante && <span className="rounded bg-[#F4F3F0] px-1 font-mono text-[9.5px]" title={`Référence remplaçante${a.date_effet ? ' · effet ' + fmtDate(a.date_effet) : ''}`}>→ {a.ref_remplacante}</span>}
-            {!a.blocage_appro && !a.exclure_appro && !a.vie_produit && !a.arret_appro && !a.arret_vente && !a.ref_remplacante && <span className="text-[#D5D0C4]">—</span>}
+            {!estBloqueAppro(a) && !a.exclure_appro && !a.vie_produit && !a.arret_appro && !a.arret_vente && !a.ref_remplacante && <span className="text-[#D5D0C4]">—</span>}
           </div>
         </td>
       )}
@@ -3614,8 +3642,8 @@ function OngletCalculBesoin({ articles, fournisseurs, paramsFourn, profils, prof
       if (strategieFilter === '__none' ? !!strat : strategieFilter && strat !== strategieFilter) return false
       if (sommeilFilter !== 'tous' && !!a.sage_en_sommeil !== (sommeilFilter === 'oui')) return false
       if (arretApproFilter !== 'tous' && !!a.arret_appro !== (arretApproFilter === 'oui')) return false
-      if (blocageFilter === 'oui' && !a.blocage_appro) return false
-      if (blocageFilter === 'non' && a.blocage_appro) return false
+      if (blocageFilter === 'oui' && !estBloqueAppro(a)) return false
+      if (blocageFilter === 'non' && estBloqueAppro(a)) return false
       if (blocageFilter === 'exclu' && !a.exclure_appro) return false
       if (blocageFilter === 'findevie' && !a.vie_produit) return false
       if (term && !(a.reference_article.toUpperCase().includes(term) || (a.sage_designation || '').toUpperCase().includes(term))) return false
@@ -3690,8 +3718,8 @@ function OngletCalculBesoin({ articles, fournisseurs, paramsFourn, profils, prof
     return {
       total: baseFiltree.length, mystock: pert.length,
       arretAppro: baseFiltree.filter((a) => a.arret_appro).length,
-      blocageAppro: baseFiltree.filter((a) => a.blocage_appro).length,
-      blocageMystock: baseFiltree.filter((a) => a.blocage_appro && a.pertinent_calcul_besoin).length,
+      blocageAppro: baseFiltree.filter((a) => estBloqueAppro(a)).length,
+      blocageMystock: baseFiltree.filter((a) => estBloqueAppro(a) && a.pertinent_calcul_besoin).length,
       avecConso: pert.filter((a) => Number(a.conso_horizon) > 0).length,
       sansConso: pert.filter((a) => !(Number(a.conso_horizon) > 0)).length,
       minBlg: pert.filter((a) => Number(a.blg_stock_min_fms) > 0).length,
@@ -3854,7 +3882,7 @@ function OngletCalculBesoin({ articles, fournisseurs, paramsFourn, profils, prof
         { h: 'Fournisseur', f: (a) => a.fournisseur_principal }, { h: 'Intitulé fournisseur', f: (a) => (a.fournisseur_principal ? fournMap.get(a.fournisseur_principal)?.sage_intitule : null) },
         { h: 'Qualité fournisseur', f: (a) => (a.fournisseur_principal ? fournMap.get(a.fournisseur_principal)?.sage_qualite : null) },
         { h: 'Incohérences', f: (a) => (incoherencesParRef.get(a.reference_article) || []).map((k) => LABEL_INCOHERENCE_ARTICLE[k]?.label || k).join(' ; ') },
-        { h: 'Blocage appro (SAGE)', f: (a) => (a.blocage_appro ? 'Oui' : 'Non') }, { h: 'Exclu (AR_Exclure)', f: (a) => (a.exclure_appro ? 'Oui' : 'Non') }, { h: 'Vie produit', f: (a) => a.vie_produit },
+        { h: 'Blocage appro (SAGE)', f: (a) => (a.blocage_appro ? 'Oui' : 'Non') }, { h: 'Bloqué achat (BLG)', f: (a) => (a.blocage_blg ? 'Oui' : 'Non') }, { h: 'Exclu (AR_Exclure)', f: (a) => (a.exclure_appro ? 'Oui' : 'Non') }, { h: 'Vie produit', f: (a) => a.vie_produit },
         { h: 'Arrêt appro', f: (a) => (a.arret_appro ? 'Oui' : 'Non') }, { h: 'Arrêt vente', f: (a) => (a.arret_vente ? 'Oui' : 'Non') }, { h: 'Réf. remplaçante', f: (a) => a.ref_remplacante },
         { h: 'MYSTOCK', f: (a) => a.mystock }, { h: 'En sommeil', f: (a) => (a.sage_en_sommeil ? 'Oui' : 'Non') },
         { h: 'Stratégie', f: (a) => P(a)?.eff.strategie.v }, { h: 'Stratégie (origine)', f: (a) => P(a)?.eff.strategie.o },
