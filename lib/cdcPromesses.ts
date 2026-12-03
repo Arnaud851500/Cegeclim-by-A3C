@@ -249,6 +249,10 @@ export async function fetchPromessesInterdites(): Promise<PromesseLigne[]> {
     const { data, error } = await supabase
       .from('v_cdc_promesses_interdites')
       .select('*')
+      // (2026-12-03) Même périmètre que le compteur get_cdc_promesses_alerte :
+      // un utilisateur restreint à des collaborateurs ne voit que les CDC dont
+      // il est le représentant (le RLS seul laissait passer toute son agence).
+      .eq('dans_mon_portefeuille', true)
       .order('date_creation', { ascending: false })
       .order('numero_document', { ascending: true })
       .order('reference_article', { ascending: true })
