@@ -1,0 +1,723 @@
+// ============================================================================
+// lib/transport.ts — Organisation du transport (03/12/2026)
+// ----------------------------------------------------------------------------
+// Outils partagés par l'écran /logistique/transport et le portail /transporteur :
+//   - types des BL BLG (RPC get_transport_bl) et des tournées ;
+//   - lecture du commentaire interne : « consigne de livraison » d'un côté,
+//     « dimensionnement des palettes » de l'autre ;
+//   - métrage plancher (palettes déclarées, sinon estimation volume / poids) ;
+//   - construction des tournées (porteur hayon : métrage, poids, volume,
+//     km max, temps de route max) et sortie en affrètement du client qui
+//     pénalise le plus la tournée par rapport au prix de l'affrètement ;
+//   - exports PDF (jsPDF) et Excel (ExcelJS) d'une tournée validée.
+// Les distances sont d'abord estimées (vol d'oiseau × coefficient de détour,
+// vitesse moyenne), puis recalculées par Google Maps (route /api/transport/
+// itineraire) avec ordre de passage optimisé.
+// ============================================================================
+
+export type BlTransport = {
+  movement_id: number
+  bl_reference: string
+  status_fk: number | null
+  statut_libelle: string
+  a_organiser: boolean
+  statut_couleur: string | null
+  created_at: string
+  date_livraison_prevue_bl: string | null
+  date_forcee: string | null
+  date_ligne_requise: string | null
+  date_cdc_requise: string | null
+  date_transport_planifiee: string | null
+  demi_journee: string | null
+  date_enlevement: string | null
+  date_cible: string | null
+  transporteur_blg: string | null
+  numero_client: string | null
+  client_nom: string | null
+  livraison_nom: string | null
+  adresse: string | null
+  adresse_rue: string | null
+  code_postal: string | null
+  ville: string | null
+  lat: number | null
+  lng: number | null
+  adresse_differente: boolean
+  poids_kg: number
+  volume_m3: number
+  nb_lignes: number
+  nb_colis: number
+  refs_dim_corrigees: string | null
+  cdc_refs: string | null
+  tags: string[]
+  agence: string | null
+  representant: string | null
+  contact_nom: string | null
+  contact_tel: string | null
+  commentaire_interne: string | null
+  commentaire_public: string | null
+  emetteur: string | null
+  tournee_code: string | null
+  tournee_id: string | null
+  tournee_statut: string | null
+  tournee_type: string | null
+  tournee_date: string | null
+  rdv_date: string | null
+  rdv_heure_debut: string | null
+  rdv_heure_fin: string | null
+}
+
+export type ParamsTransport = {
+  km_max: number
+  duree_route_max_min: number
+  temps_arret_min: number
+  plancher_longueur_m: number
+  plancher_largeur_m: number
+  charge_utile_kg: number
+  volume_utile_m3: number
+  palette_volume_m3: number
+  palette_kg_max: number
+  vitesse_moyenne_kmh: number
+  coef_detour: number
+  coef_temps_poids_lourd: number
+  cout_tournee_km: number
+  cout_tournee_fixe: number
+  affretement_fixe: number
+  affretement_km: number
+  affretement_palette: number
+  nb_porteurs_max: number
+  jours_historique: number
+}
+
+export const PARAMS_DEFAUT: ParamsTransport = {
+  km_max: 500,
+  duree_route_max_min: 345,
+  temps_arret_min: 20,
+  plancher_longueur_m: 7.2,
+  plancher_largeur_m: 2.45,
+  charge_utile_kg: 9000,
+  volume_utile_m3: 40,
+  palette_volume_m3: 1.2,
+  palette_kg_max: 600,
+  vitesse_moyenne_kmh: 80,
+  coef_detour: 1.25,
+  coef_temps_poids_lourd: 1.15,
+  cout_tournee_km: 1.15,
+  cout_tournee_fixe: 350,
+  affretement_fixe: 60,
+  affretement_km: 0.9,
+  affretement_palette: 35,
+  nb_porteurs_max: 1,
+  jours_historique: 60,
+}
+
+export type LatLng = { lat: number; lng: number }
+
+// ---------------------------------------------------------------- Dates ----
+export function isoJour(d: Date) {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const j = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${j}`
+}
+export function fmtDate(v: string | null | undefined) {
+  if (!v) return ''
+  const s = String(v).slice(0, 10)
+  const [y, m, d] = s.split('-')
+  return y && m && d ? `${d}/${m}/${y}` : s
+}
+export function fmtHeure(v: string | null | undefined) {
+  return v ? String(v).slice(0, 5) : ''
+}
+export function fmtNb(v: number | null | undefined, dec = 0) {
+  if (v === null || v === undefined || Number.isNaN(v)) return ''
+  return Number(v).toLocaleString('fr-FR', { minimumFractionDigits: dec, maximumFractionDigits: dec })
+}
+export function fmtDuree(min: number | null | undefined) {
+  if (min === null || min === undefined || Number.isNaN(min)) return ''
+  const h = Math.floor(min / 60)
+  const m = Math.round(min - h * 60)
+  return `${h}h${String(m).padStart(2, '0')}`
+}
+
+// ------------------------------------------------- Commentaire interne ----
+export type PaletteDeclaree = { nb: number; longueur_cm: number; largeur_cm: number; hauteur_cm: number | null }
+export type CommentaireLu = {
+  consigne: string
+  dimensionnement: string
+  palettes: PaletteDeclaree[]
+}
+
+const RE_DIM = /(palette|\bpal\b|\bpals?\.|colis|carton|\bht\b|hauteur|gerbable|\d{2,3}\s*[x×*]\s*\d{2,3}|\bkg\b|\bm3\b|m³)/i
+
+/**
+ * Sépare le commentaire interne BLG en consigne de livraison et dimensionnement.
+ * Ex. « 1 palette de 120x80 / A livrer au pied du portail » →
+ *   dimensionnement « 1 palette de 120x80 », consigne « A livrer au pied du portail ».
+ * Les segments sont découpés sur « / », retours à la ligne et « ; ».
+ */
+export function lireCommentaire(texte: string | null | undefined): CommentaireLu {
+  const brut = String(texte || '').replace(/\r/g, '').trim()
+  if (!brut) return { consigne: '', dimensionnement: '', palettes: [] }
+  const segments = brut
+    .split(/\s*(?:\/(?!\d)|\n|;)\s*/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  const dims: string[] = []
+  const consignes: string[] = []
+  segments.forEach((s) => (RE_DIM.test(s) ? dims : consignes).push(s))
+  const dimensionnement = dims.join(' / ')
+  return { consigne: consignes.join(' / '), dimensionnement, palettes: lirePalettes(dimensionnement) }
+}
+
+/** « 2 palettes de 120x80 h 150 + 1 pal 120x100 » → [{2,120,80,150},{1,120,100,null}] */
+export function lirePalettes(texte: string): PaletteDeclaree[] {
+  const res: PaletteDeclaree[] = []
+  if (!texte) return res
+  const re = /(\d+)?\s*(?:palettes?|pal\.?|pals)\s*(?:de\s*|en\s*|:\s*)?(?:(\d{2,3})\s*[x×*]\s*(\d{2,3})(?:\s*[x×*]\s*(\d{2,3}))?)?(?:\s*(?:h|ht|hauteur)\s*:?\s*(\d{2,3}))?/gi
+  let m: RegExpExecArray | null
+  let trouve = false
+  while ((m = re.exec(texte))) {
+    trouve = true
+    const nb = m[1] ? Number(m[1]) : 1
+    const l = m[2] ? Number(m[2]) : 120
+    const w = m[3] ? Number(m[3]) : 80
+    const h = m[4] ? Number(m[4]) : m[5] ? Number(m[5]) : null
+    if (nb > 0 && nb < 60) res.push({ nb, longueur_cm: Math.max(l, w), largeur_cm: Math.min(l, w), hauteur_cm: h })
+  }
+  if (!trouve) {
+    const reDim = /(\d{2,3})\s*[x×*]\s*(\d{2,3})/g
+    while ((m = reDim.exec(texte))) {
+      const l = Number(m[1]), w = Number(m[2])
+      res.push({ nb: 1, longueur_cm: Math.max(l, w), largeur_cm: Math.min(l, w), hauteur_cm: null })
+    }
+  }
+  return res
+}
+
+// ------------------------------------------------------------ Métrage -----
+export type Chargement = {
+  palettes: number
+  metrage: number
+  source: 'declare' | 'estime'
+}
+
+/**
+ * Métrage plancher occupé (mètres linéaires d'un porteur de largeur utile L) :
+ *   - palettes déclarées dans le commentaire : Σ surface au sol / largeur utile ;
+ *   - sinon estimation : nb palettes 120×80 = max(volume / volume palette,
+ *     poids / poids palette), arrondi au quart (petits colis = ¼ de palette).
+ */
+export function chargement(bl: Pick<BlTransport, 'volume_m3' | 'poids_kg' | 'commentaire_interne'>, p: ParamsTransport): Chargement {
+  const lu = lireCommentaire(bl.commentaire_interne)
+  if (lu.palettes.length) {
+    let surface = 0
+    let nb = 0
+    lu.palettes.forEach((x) => {
+      surface += x.nb * (x.longueur_cm / 100) * (x.largeur_cm / 100)
+      nb += x.nb
+    })
+    return { palettes: nb, metrage: round(surface / p.plancher_largeur_m, 2), source: 'declare' }
+  }
+  const parVol = (Number(bl.volume_m3) || 0) / p.palette_volume_m3
+  const parPoids = (Number(bl.poids_kg) || 0) / p.palette_kg_max
+  const brut = Math.max(parVol, parPoids)
+  const nb = brut <= 0 ? 0.25 : Math.max(0.25, Math.ceil(brut * 4) / 4)
+  return { palettes: nb, metrage: round((nb * 0.96) / p.plancher_largeur_m, 2), source: 'estime' }
+}
+
+export function round(v: number, dec = 0) {
+  const f = 10 ** dec
+  return Math.round(v * f) / f
+}
+
+// ---------------------------------------------------------- Distances -----
+export function haversineKm(a: LatLng, b: LatLng) {
+  const R = 6371
+  const dLat = ((b.lat - a.lat) * Math.PI) / 180
+  const dLng = ((b.lng - a.lng) * Math.PI) / 180
+  const s = Math.sin(dLat / 2) ** 2 + Math.cos((a.lat * Math.PI) / 180) * Math.cos((b.lat * Math.PI) / 180) * Math.sin(dLng / 2) ** 2
+  return 2 * R * Math.asin(Math.sqrt(s))
+}
+export function routeKm(a: LatLng, b: LatLng, p: ParamsTransport) {
+  return haversineKm(a, b) * p.coef_detour
+}
+export function routeMin(km: number, p: ParamsTransport) {
+  return (km / p.vitesse_moyenne_kmh) * 60
+}
+
+export function prixAffretement(arret: ArretPlan, depot: LatLng, p: ParamsTransport) {
+  const km = arret.lat != null && arret.lng != null ? routeKm(depot, { lat: arret.lat, lng: arret.lng }, p) : 0
+  return round(p.affretement_fixe + km * p.affretement_km + arret.palettes * p.affretement_palette, 0)
+}
+
+// ------------------------------------------------------------ Tournées ----
+export type ArretPlan = {
+  movement_id: number
+  bl: BlTransport
+  lat: number | null
+  lng: number | null
+  poids_kg: number
+  volume_m3: number
+  palettes: number
+  metrage: number
+  source_metrage: 'declare' | 'estime'
+  consigne: string
+  dimensionnement: string
+  km_depuis_prec?: number
+  min_depuis_prec?: number
+  // affrètement
+  prix_affretement?: number
+  cout_dans_tournee?: number
+  gain_affretement?: number
+  raison_affretement?: string
+}
+
+export type TourneePlan = {
+  cle: string
+  groupe: string
+  date_livraison: string
+  arrets: ArretPlan[]
+  km: number
+  duree_route_min: number
+  metrage: number
+  poids_kg: number
+  volume_m3: number
+  palettes: number
+  calcul_source: 'estimation' | 'google'
+  polyline?: string | null
+  alertes: string[]
+  cout_estime: number
+}
+
+export type GroupePlan = {
+  cle: string
+  groupe: string
+  date_livraison: string
+  tournees: TourneePlan[]
+  affretements: ArretPlan[]
+  non_geocodes: ArretPlan[]
+}
+
+export function versArret(bl: BlTransport, p: ParamsTransport): ArretPlan {
+  const ch = chargement(bl, p)
+  const lu = lireCommentaire(bl.commentaire_interne)
+  return {
+    movement_id: bl.movement_id,
+    bl,
+    lat: bl.lat,
+    lng: bl.lng,
+    poids_kg: Number(bl.poids_kg) || 0,
+    volume_m3: Number(bl.volume_m3) || 0,
+    palettes: ch.palettes,
+    metrage: ch.metrage,
+    source_metrage: ch.source,
+    consigne: lu.consigne,
+    dimensionnement: lu.dimensionnement,
+  }
+}
+
+function pt(a: ArretPlan): LatLng {
+  return { lat: a.lat as number, lng: a.lng as number }
+}
+
+/** Ordre de passage : plus proche voisin depuis le dépôt puis amélioration 2-opt. */
+export function ordonner(arrets: ArretPlan[], depot: LatLng): ArretPlan[] {
+  if (arrets.length <= 2) {
+    return [...arrets].sort((a, b) => haversineKm(depot, pt(a)) - haversineKm(depot, pt(b)))
+  }
+  const reste = [...arrets]
+  const ordre: ArretPlan[] = []
+  let cur = depot
+  while (reste.length) {
+    let best = 0
+    let bestD = Infinity
+    reste.forEach((a, i) => {
+      const d = haversineKm(cur, pt(a))
+      if (d < bestD) { bestD = d; best = i }
+    })
+    const [a] = reste.splice(best, 1)
+    ordre.push(a)
+    cur = pt(a)
+  }
+  // 2-opt sur le circuit dépôt → … → dépôt
+  const pts = (o: ArretPlan[]) => [depot, ...o.map(pt), depot]
+  const longueur = (o: ArretPlan[]) => {
+    const p2 = pts(o)
+    let s = 0
+    for (let i = 0; i < p2.length - 1; i += 1) s += haversineKm(p2[i], p2[i + 1])
+    return s
+  }
+  let amelioration = true
+  let o = ordre
+  let best = longueur(o)
+  let garde = 0
+  while (amelioration && garde < 50) {
+    amelioration = false
+    garde += 1
+    for (let i = 0; i < o.length - 1; i += 1) {
+      for (let k = i + 1; k < o.length; k += 1) {
+        const cand = [...o.slice(0, i), ...o.slice(i, k + 1).reverse(), ...o.slice(k + 1)]
+        const l = longueur(cand)
+        if (l + 1e-6 < best) { o = cand; best = l; amelioration = true }
+      }
+    }
+  }
+  return o
+}
+
+/** Recalcule km / temps / charge d'une tournée sur estimation (vol d'oiseau × coef). */
+export function evaluer(t: Omit<TourneePlan, 'km' | 'duree_route_min' | 'metrage' | 'poids_kg' | 'volume_m3' | 'palettes' | 'alertes' | 'cout_estime' | 'calcul_source'> & Partial<TourneePlan>, depot: LatLng, p: ParamsTransport): TourneePlan {
+  let km = 0
+  let cur = depot
+  const arrets = t.arrets.map((a) => {
+    const d = routeKm(cur, pt(a), p)
+    km += d
+    cur = pt(a)
+    return { ...a, km_depuis_prec: round(d, 1), min_depuis_prec: round(routeMin(d, p), 0) }
+  })
+  if (arrets.length) km += routeKm(cur, depot, p)
+  const res: TourneePlan = {
+    cle: t.cle,
+    groupe: t.groupe,
+    date_livraison: t.date_livraison,
+    arrets,
+    km: round(km, 0),
+    duree_route_min: round(routeMin(km, p), 0),
+    metrage: round(arrets.reduce((s, a) => s + a.metrage, 0), 2),
+    poids_kg: round(arrets.reduce((s, a) => s + a.poids_kg, 0), 0),
+    volume_m3: round(arrets.reduce((s, a) => s + a.volume_m3, 0), 2),
+    palettes: round(arrets.reduce((s, a) => s + a.palettes, 0), 2),
+    calcul_source: 'estimation',
+    polyline: null,
+    alertes: [],
+    cout_estime: 0,
+  }
+  res.alertes = alertesTournee(res, p)
+  res.cout_estime = round(p.cout_tournee_fixe + res.km * p.cout_tournee_km, 0)
+  return res
+}
+
+export function alertesTournee(t: Pick<TourneePlan, 'km' | 'duree_route_min' | 'metrage' | 'poids_kg' | 'volume_m3'>, p: ParamsTransport) {
+  const a: string[] = []
+  if (t.metrage > p.plancher_longueur_m) a.push(`Métrage ${fmtNb(t.metrage, 2)} m > ${fmtNb(p.plancher_longueur_m, 1)} m`)
+  if (t.poids_kg > p.charge_utile_kg) a.push(`Poids ${fmtNb(t.poids_kg)} kg > ${fmtNb(p.charge_utile_kg)} kg`)
+  if (t.volume_m3 > p.volume_utile_m3) a.push(`Volume ${fmtNb(t.volume_m3, 1)} m³ > ${fmtNb(p.volume_utile_m3)} m³`)
+  if (t.km > p.km_max) a.push(`${fmtNb(t.km)} km > ${fmtNb(p.km_max)} km`)
+  if (t.duree_route_min > p.duree_route_max_min) a.push(`Route ${fmtDuree(t.duree_route_min)} > ${fmtDuree(p.duree_route_max_min)}`)
+  return a
+}
+
+/**
+ * Pénalité d'un arrêt dans la tournée = km évités s'il sort × coût au km
+ * + part du coût fixe du porteur au prorata de son métrage.
+ * Gain à l'affréter = pénalité − prix de l'affrètement.
+ */
+export function scoresSortie(t: TourneePlan, depot: LatLng, p: ParamsTransport) {
+  const pts = [depot, ...t.arrets.map(pt), depot]
+  return t.arrets.map((a, i) => {
+    const prev = pts[i]
+    const next = pts[i + 2]
+    const kmEvites = routeKm(prev, pt(a), p) + routeKm(pt(a), next, p) - routeKm(prev, next, p)
+    const partFixe = (a.metrage / p.plancher_longueur_m) * p.cout_tournee_fixe
+    const cout = kmEvites * p.cout_tournee_km + partFixe
+    const prix = prixAffretement(a, depot, p)
+    return { index: i, kmEvites: round(kmEvites, 1), cout: round(cout, 0), prix, gain: round(cout - prix, 0) }
+  })
+}
+
+/**
+ * Client à sortir en affrètement quand la tournée dépasse une limite :
+ * pénalité ciblée sur la (les) limite(s) dépassée(s) — km évités si la
+ * distance ou le temps de route dépasse, part du porteur (métrage, poids ou
+ * volume, le plus contraignant) si la charge dépasse — rapportée au prix de
+ * son affrètement. On sort celui dont le rapport pénalité / prix est le plus fort.
+ */
+export function choisirSortie(t: TourneePlan, depot: LatLng, p: ParamsTransport) {
+  const sc = scoresSortie(t, depot, p)
+  const depKm = t.km > p.km_max || t.duree_route_min > p.duree_route_max_min
+  const depCharge = t.metrage > p.plancher_longueur_m || t.poids_kg > p.charge_utile_kg || t.volume_m3 > p.volume_utile_m3
+  let best = sc[0]
+  let bestRatio = -Infinity
+  sc.forEach((s) => {
+    const a = t.arrets[s.index]
+    let pen = 0
+    if (depKm) pen += s.kmEvites * p.cout_tournee_km
+    if (depCharge) pen += Math.max(a.metrage / p.plancher_longueur_m, a.poids_kg / p.charge_utile_kg, a.volume_m3 / p.volume_utile_m3) * p.cout_tournee_fixe
+    if (!depKm && !depCharge) pen = s.cout
+    const ratio = pen / Math.max(1, s.prix)
+    if (ratio > bestRatio) { bestRatio = ratio; best = s }
+  })
+  return best
+}
+
+/** Découpe angulaire (balayage autour du dépôt) en k paquets équilibrés au métrage. */
+function balayage(arrets: ArretPlan[], depot: LatLng, k: number): ArretPlan[][] {
+  if (k <= 1) return [arrets]
+  const tri = [...arrets].sort((a, b) => Math.atan2(a.lat! - depot.lat, a.lng! - depot.lng) - Math.atan2(b.lat! - depot.lat, b.lng! - depot.lng))
+  const total = tri.reduce((s, a) => s + a.metrage, 0)
+  const cible = total / k
+  const res: ArretPlan[][] = [[]]
+  let cumul = 0
+  tri.forEach((a) => {
+    if (cumul >= cible * res.length && res.length < k) res.push([])
+    res[res.length - 1].push(a)
+    cumul += a.metrage
+  })
+  return res.filter((g) => g.length)
+}
+
+/**
+ * Proposition pour un groupe (tag × date de livraison) :
+ *   1. k porteurs = min(nb max, métrage total / plancher arrondi au-dessus) ;
+ *   2. balayage angulaire, ordre de passage plus proche voisin + 2-opt ;
+ *   3. tant qu'une tournée dépasse une limite (métrage, poids, volume, km,
+ *      temps de route), on sort en affrètement le client dont le gain
+ *      (pénalité dans la tournée − prix d'affrètement) est le plus élevé.
+ *   Un BL qui dépasse à lui seul la capacité d'un porteur part en affrètement.
+ */
+export function proposerGroupe(cle: string, groupe: string, date: string, bls: BlTransport[], depot: LatLng, p: ParamsTransport): GroupePlan {
+  const arrets = bls.map((b) => versArret(b, p))
+  const nonGeo = arrets.filter((a) => a.lat == null || a.lng == null)
+  const geo = arrets.filter((a) => a.lat != null && a.lng != null)
+  const affretements: ArretPlan[] = []
+  const horsGabarit = geo.filter((a) => a.metrage > p.plancher_longueur_m || a.poids_kg > p.charge_utile_kg || a.volume_m3 > p.volume_utile_m3)
+  horsGabarit.forEach((a) => affretements.push({ ...a, prix_affretement: prixAffretement(a, depot, p), raison_affretement: 'Dépasse à lui seul la capacité d’un porteur' }))
+  const candidats = geo.filter((a) => !horsGabarit.includes(a))
+
+  const totalMetrage = candidats.reduce((s, a) => s + a.metrage, 0)
+  const k = Math.max(1, Math.min(Math.max(1, Math.floor(p.nb_porteurs_max)), Math.ceil(totalMetrage / p.plancher_longueur_m) || 1))
+  const paquets = balayage(candidats, depot, k)
+
+  const tournees: TourneePlan[] = []
+  paquets.forEach((paquet, idx) => {
+    let t = evaluer({ cle: `${cle}#${idx + 1}`, groupe, date_livraison: date, arrets: ordonner(paquet, depot) }, depot, p)
+    let garde = 0
+    while (t.alertes.length && t.arrets.length > 0 && garde < 200) {
+      garde += 1
+      const pire = choisirSortie(t, depot, p)
+      const a = t.arrets[pire.index]
+      affretements.push({
+        ...a,
+        prix_affretement: pire.prix,
+        cout_dans_tournee: pire.cout,
+        gain_affretement: pire.gain,
+        raison_affretement: `Pénalise la tournée de ${fmtNb(pire.cout)} € (${fmtNb(pire.kmEvites)} km + ${fmtNb(a.metrage, 2)} m) pour ${fmtNb(pire.prix)} € d’affrètement — ${t.alertes.join(', ')}`,
+      })
+      const reste = t.arrets.filter((_, i) => i !== pire.index)
+      t = evaluer({ ...t, arrets: ordonner(reste, depot) }, depot, p)
+    }
+    if (t.arrets.length) tournees.push(t)
+  })
+
+  return { cle, groupe, date_livraison: date, tournees, affretements, non_geocodes: nonGeo }
+}
+
+export type RegroupementCle = 'tag' | 'agence' | 'departement' | 'aucun'
+
+export function cleGroupe(bl: BlTransport, mode: RegroupementCle) {
+  if (mode === 'aucun') return 'Tous les BL'
+  if (mode === 'agence') return bl.agence || 'Sans agence'
+  if (mode === 'departement') return bl.code_postal ? `Dépt ${String(bl.code_postal).slice(0, 2)}` : 'Sans CP'
+  return bl.tags && bl.tags.length ? [...bl.tags].sort().join(' + ') : 'Sans tag'
+}
+
+// --------------------------------------------------------- Polyline -------
+export function decoderPolyline(str: string | null | undefined): [number, number][] {
+  if (!str) return []
+  let index = 0, lat = 0, lng = 0
+  const coords: [number, number][] = []
+  while (index < str.length) {
+    let b, shift = 0, result = 0
+    do { b = str.charCodeAt(index++) - 63; result |= (b & 0x1f) << shift; shift += 5 } while (b >= 0x20)
+    lat += result & 1 ? ~(result >> 1) : result >> 1
+    shift = 0; result = 0
+    do { b = str.charCodeAt(index++) - 63; result |= (b & 0x1f) << shift; shift += 5 } while (b >= 0x20)
+    lng += result & 1 ? ~(result >> 1) : result >> 1
+    coords.push([lat / 1e5, lng / 1e5])
+  }
+  return coords
+}
+
+// ---------------------------------------------------------- Exports -------
+export type TourneeExport = {
+  code: string
+  type: string
+  date_livraison: string
+  tag: string | null
+  statut?: string | null
+  transporteur?: string | null
+  km: number | null
+  duree_route_min: number | null
+  metrage: number | null
+  poids_kg: number | null
+  volume_m3: number | null
+  palettes: number | null
+  commentaire?: string | null
+  depot_libelle?: string
+  depot_adresse?: string
+  arrets: {
+    ordre: number
+    bl_reference: string | null
+    cdc_references: string | null
+    numero_client: string | null
+    client_nom: string | null
+    adresse: string | null
+    code_postal: string | null
+    ville: string | null
+    adresse_differente?: boolean | null
+    poids_kg: number | null
+    volume_m3: number | null
+    palettes: number | null
+    metrage: number | null
+    consigne_livraison: string | null
+    dimensionnement: string | null
+    contact_nom: string | null
+    contact_tel: string | null
+    date_demandee: string | null
+    km_depuis_prec?: number | null
+    rdv_date?: string | null
+    rdv_heure_debut?: string | null
+    rdv_heure_fin?: string | null
+  }[]
+}
+
+function titreType(t: string) {
+  return t === 'affretement' ? 'Affrètement' : 'Tournée'
+}
+
+export async function exporterPdf(t: TourneeExport) {
+  const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' })
+  const W = doc.internal.pageSize.getWidth()
+  doc.setFillColor(11, 18, 32)
+  doc.rect(0, 0, W, 22, 'F')
+  doc.setTextColor(245, 243, 236)
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(16)
+  doc.text(`${titreType(t.type)} ${t.code}`, 10, 10)
+  doc.setFontSize(10)
+  doc.setFont('helvetica', 'normal')
+  doc.text(`CEGECLIM — départ ${t.depot_libelle || 'FMS'} — livraison du ${fmtDate(t.date_livraison)}${t.tag ? ` — ${t.tag}` : ''}`, 10, 17)
+  doc.text(`Édité le ${new Date().toLocaleString('fr-FR')}`, W - 10, 17, { align: 'right' })
+
+  doc.setTextColor(17, 24, 32)
+  doc.setFontSize(10)
+  const lignes = [
+    `Transporteur : ${t.transporteur || 'à affecter'}`,
+    `Enlèvement : ${t.depot_adresse || ''}`,
+    `${t.arrets.length} client(s) — ${fmtNb(t.km)} km — route ${fmtDuree(t.duree_route_min)} — ${fmtNb(t.metrage, 2)} m de plancher — ${fmtNb(t.palettes, 2)} pal. — ${fmtNb(t.poids_kg)} kg — ${fmtNb(t.volume_m3, 2)} m³`,
+  ]
+  if (t.commentaire) lignes.push(`Commentaire : ${t.commentaire}`)
+  lignes.forEach((l, i) => doc.text(l, 10, 30 + i * 5))
+
+  autoTable(doc, {
+    startY: 30 + lignes.length * 5 + 2,
+    head: [['#', 'BL / CDC', 'Client', 'Adresse de livraison', 'Contact', 'Chargement', 'Consigne de livraison', 'Date demandée', 'RDV']],
+    body: t.arrets.map((a) => [
+      String(a.ordre),
+      `${a.bl_reference || ''}\n${a.cdc_references || ''}`,
+      `${a.client_nom || ''}\n${a.numero_client || ''}`,
+      `${a.adresse || ''}${a.adresse_differente ? '\n(adresse différente du client)' : ''}`,
+      `${a.contact_nom || ''}\n${a.contact_tel || ''}`,
+      `${fmtNb(a.palettes, 2)} pal. · ${fmtNb(a.metrage, 2)} m\n${fmtNb(a.poids_kg)} kg · ${fmtNb(a.volume_m3, 2)} m³${a.dimensionnement ? `\n${a.dimensionnement}` : ''}`,
+      a.consigne_livraison || '',
+      fmtDate(a.date_demandee),
+      a.rdv_date ? `${fmtDate(a.rdv_date)} ${fmtHeure(a.rdv_heure_debut)}${a.rdv_heure_fin ? `–${fmtHeure(a.rdv_heure_fin)}` : ''}` : '',
+    ]),
+    styles: { fontSize: 8, cellPadding: 1.6, valign: 'top' },
+    headStyles: { fillColor: [166, 161, 129], textColor: [11, 18, 32], fontStyle: 'bold' },
+    columnStyles: { 0: { cellWidth: 7 }, 1: { cellWidth: 26 }, 2: { cellWidth: 36 }, 3: { cellWidth: 52 }, 4: { cellWidth: 30 }, 5: { cellWidth: 34 }, 6: { cellWidth: 46 }, 7: { cellWidth: 20 }, 8: { cellWidth: 24 } },
+    alternateRowStyles: { fillColor: [245, 243, 236] },
+  })
+  const pages = doc.getNumberOfPages()
+  for (let i = 1; i <= pages; i += 1) {
+    doc.setPage(i)
+    doc.setFontSize(8)
+    doc.setTextColor(120)
+    doc.text(`${t.code} — page ${i}/${pages}`, W - 10, doc.internal.pageSize.getHeight() - 5, { align: 'right' })
+  }
+  doc.save(`${t.code}.pdf`)
+}
+
+export async function exporterExcel(t: TourneeExport) {
+  const { default: ExcelJS } = await import('exceljs')
+  const wb = new ExcelJS.Workbook()
+  wb.creator = 'Compagnon CEGECLIM'
+  const ws = wb.addWorksheet(t.code.slice(0, 31), { pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 } })
+  const marine = 'FF0B1220'
+  const sauge = 'FFA6A181'
+  const creme = 'FFF5F3EC'
+
+  ws.mergeCells('A1:P1')
+  ws.getCell('A1').value = `${titreType(t.type)} ${t.code} — livraison du ${fmtDate(t.date_livraison)}${t.tag ? ` — ${t.tag}` : ''}`
+  ws.getCell('A1').font = { bold: true, size: 14, color: { argb: creme } }
+  ws.getCell('A1').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: marine } }
+  ws.getRow(1).height = 24
+  const infos: [string, string | number | null][] = [
+    ['Transporteur', t.transporteur || 'à affecter'],
+    ['Départ / enlèvement', `${t.depot_libelle || 'FMS'} — ${t.depot_adresse || ''}`],
+    ['Clients', t.arrets.length],
+    ['Distance (km)', t.km],
+    ['Temps de route', fmtDuree(t.duree_route_min)],
+    ['Métrage plancher (m)', t.metrage],
+    ['Palettes', t.palettes],
+    ['Poids (kg)', t.poids_kg],
+    ['Volume (m³)', t.volume_m3],
+    ['Commentaire', t.commentaire || ''],
+  ]
+  infos.forEach(([k, v], i) => {
+    const r = ws.getRow(3 + i)
+    r.getCell(1).value = k
+    r.getCell(1).font = { bold: true }
+    r.getCell(2).value = v as never
+    ws.mergeCells(3 + i, 2, 3 + i, 8)
+  })
+  const debut = 3 + infos.length + 1
+  const entetes = ['Ordre', 'BL', 'CDC', 'N° client', 'Client', 'Adresse', 'CP', 'Ville', 'Adresse différente', 'Contact', 'Téléphone', 'Palettes', 'Métrage (m)', 'Poids (kg)', 'Volume (m³)', 'Dimensionnement', 'Consigne de livraison', 'Date demandée', 'Km depuis préc.', 'RDV date', 'RDV début', 'RDV fin']
+  const h = ws.getRow(debut)
+  entetes.forEach((e, i) => {
+    const c = h.getCell(i + 1)
+    c.value = e
+    c.font = { bold: true, color: { argb: marine } }
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: sauge } }
+    c.alignment = { vertical: 'middle', wrapText: true }
+    c.border = { bottom: { style: 'thin' } }
+  })
+  h.height = 30
+  t.arrets.forEach((a, i) => {
+    const r = ws.getRow(debut + 1 + i)
+    const vals = [a.ordre, a.bl_reference, a.cdc_references, a.numero_client, a.client_nom, a.adresse, a.code_postal, a.ville, a.adresse_differente ? 'Oui' : 'Non', a.contact_nom, a.contact_tel, a.palettes, a.metrage, a.poids_kg, a.volume_m3, a.dimensionnement, a.consigne_livraison, a.date_demandee ? new Date(`${String(a.date_demandee).slice(0, 10)}T12:00:00`) : null, a.km_depuis_prec ?? null, a.rdv_date ? new Date(`${String(a.rdv_date).slice(0, 10)}T12:00:00`) : null, fmtHeure(a.rdv_heure_debut), fmtHeure(a.rdv_heure_fin)]
+    vals.forEach((v, j) => {
+      const c = r.getCell(j + 1)
+      c.value = (v ?? '') as never
+      c.alignment = { vertical: 'top', wrapText: true }
+      if (i % 2 === 1) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: creme } }
+    })
+    r.getCell(18).numFmt = 'dd/mm/yyyy'
+    r.getCell(20).numFmt = 'dd/mm/yyyy'
+    ;[12, 13, 15].forEach((j) => { r.getCell(j).numFmt = '0.00' })
+    r.getCell(14).numFmt = '#,##0'
+  })
+  const largeurs = [7, 12, 14, 11, 26, 36, 8, 18, 10, 20, 16, 9, 10, 10, 10, 24, 34, 12, 10, 12, 9, 9]
+  largeurs.forEach((w, i) => { ws.getColumn(i + 1).width = w })
+  ws.views = [{ state: 'frozen', ySplit: debut }]
+  ws.autoFilter = { from: { row: debut, column: 1 }, to: { row: debut, column: entetes.length } }
+  const buf = await wb.xlsx.writeBuffer()
+  const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+  const url = URL.createObjectURL(blob)
+  const lien = document.createElement('a')
+  lien.href = url
+  lien.download = `${t.code}.xlsx`
+  lien.click()
+  setTimeout(() => URL.revokeObjectURL(url), 2000)
+}
+
+export const STATUTS_TOURNEE: Record<string, { label: string; bg: string; fg: string }> = {
+  validee: { label: 'Validée', bg: '#E7E4D8', fg: '#3E3B2E' },
+  envoyee: { label: 'Envoyée au transporteur', bg: '#DCE7F5', fg: '#1D4E89' },
+  acceptee: { label: 'Acceptée — RDV en cours', bg: '#E9E0F4', fg: '#5A3F86' },
+  refusee: { label: 'Refusée par le transporteur', bg: '#F6DCD0', fg: '#8B3A1C' },
+  rdv_complets: { label: 'RDV complets', bg: '#DDEFD3', fg: '#3D6B21' },
+  realisee: { label: 'Réalisée', bg: '#D6E8E2', fg: '#1F5A46' },
+  annulee: { label: 'Annulée', bg: '#EEEEEE', fg: '#777777' },
+}
