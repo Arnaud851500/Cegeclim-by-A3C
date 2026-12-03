@@ -12,6 +12,11 @@
  *  - écart restant → décision « validé » avec le motif en commentaire, sinon pas de décision ;
  *  - quantité vide + « Retirer la correction » → retour au dernier comptage, écart à décider ;
  *  - refusé si le dépôt est validé ou si la référence est en cours de recomptage.
+ *
+ * 03/12/2026 : « ＋ Ajouter une référence » (RPC inv_pilotage_ajouter_reference, migration 20261203) :
+ * référence SAGE absente de la liste, ajoutée hors liste ; avec quantité finale + motif → correction
+ * finale immédiate ; sans quantité pendant un 2e / 3e comptage → comptée par l'agence dans le comptage
+ * en cours. En analyse, la quantité est obligatoire ; pendant le 1er comptage, l'agence l'ajoute elle-même.
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react'
@@ -46,6 +51,11 @@ export default function CorrectionsFinales({ depot, onFermer, onEnregistre }: Pr
   const [occupe, setOccupe] = useState(false)
   const [erreur, setErreur] = useState<string | null>(null)
   const [info, setInfo] = useState<string | null>(null)
+  // Ajout d'une référence absente de la liste (03/12/2026)
+  const [ajoutOuvert, setAjoutOuvert] = useState(false)
+  const [ajoutRef, setAjoutRef] = useState('')
+  const [ajoutQte, setAjoutQte] = useState('')
+  const [ajoutMotif, setAjoutMotif] = useState('')
   const refRecherche = useRef<HTMLInputElement>(null)
   const refQte = useRef<HTMLInputElement>(null)
 
@@ -75,6 +85,29 @@ export default function CorrectionsFinales({ depot, onFermer, onEnregistre }: Pr
     setQte(l.qcorr !== null && l.qcorr !== undefined ? String(l.qcorr).replace('.', ',') : '')
     setMotif(l.com_corr || '')
     setErreur(null)
+  }
+
+  const ajoutPossible = depot.statut === 'analyse' || (depot.statut === 'comptage' && depot.comptage_courant > 1)
+
+  async function ajouterReference() {
+    const ref = ajoutRef.trim().toUpperCase()
+    if (!ref) { setErreur('Saisissez la référence à ajouter.'); return }
+    const v = parseQte(ajoutQte)
+    if (Number.isNaN(v)) { setErreur('Quantité invalide.'); return }
+    if (depot.statut === 'analyse' && v === null) { setErreur('Saisissez la quantité finale de la référence ajoutée.'); return }
+    if (v !== null && !ajoutMotif.trim()) { setErreur('Indiquez le motif de l’ajout.'); return }
+    setOccupe(true); setErreur(null); setInfo(null)
+    const { error } = await supabase.rpc('inv_pilotage_ajouter_reference', {
+      p_inv_depot_id: depot.id, p_reference: ref, p_qte: v, p_commentaire: v === null ? null : ajoutMotif.trim(),
+    })
+    setOccupe(false)
+    if (error) { setErreur(messageErreur(error)); return }
+    setInfo(v === null
+      ? `${ref} ajoutée à la liste : l’agence la compte dans le ${depot.comptage_courant}e comptage en cours.`
+      : `${ref} ajoutée avec une quantité finale de ${fmtQte(v)}.`)
+    setAjoutRef(''); setAjoutQte(''); setAjoutMotif(''); setAjoutOuvert(false)
+    setRecherche(ref)
+    await onEnregistre()
   }
 
   async function enregistrer(l: LignePilotage, retirer = false) {
@@ -124,7 +157,36 @@ export default function CorrectionsFinales({ depot, onFermer, onEnregistre }: Pr
               className={`h-9 px-2.5 text-[12px] font-bold ${seulementCorrigees ? 'bg-[#111820] text-white' : 'bg-white text-[#3A362E]'}`}>Corrigées ({nbCorrigees})</button>
           </div>
           <span className="text-[12px] text-[#8A8474]">{lignes.length} référence(s){lignes.length > MAX_LIGNES ? ` · ${MAX_LIGNES} premières affichées, affinez la recherche` : ''}</span>
+          {ajoutPossible && (
+            <button type="button" className={`${btn} ml-auto border-[#CFC3E6] text-[#7A5EA8]`} onClick={() => { setAjoutOuvert((v) => !v); setErreur(null) }}>
+              ＋ Ajouter une référence
+            </button>
+          )}
         </div>
+
+        {ajoutOuvert && ajoutPossible && (
+          <form className="flex flex-wrap items-end gap-2 border-b border-[#EFECE4] bg-[#F5F2FB] px-5 py-3" onSubmit={(e) => { e.preventDefault(); void ajouterReference() }}>
+            <label className="text-[11px] font-bold uppercase tracking-wide text-[#8A8474]">Référence CEGECLIM
+              <input value={ajoutRef} onChange={(e) => setAjoutRef(e.target.value)} autoFocus placeholder="Réf. SAGE"
+                className={`${ctl} mt-1 block w-48 font-bold uppercase`} />
+            </label>
+            <label className="text-[11px] font-bold uppercase tracking-wide text-[#8A8474]">Quantité finale{depot.statut === 'analyse' ? '' : ' (facultative)'}
+              <input value={ajoutQte} onChange={(e) => setAjoutQte(e.target.value)} inputMode="decimal"
+                className={`${ctl} mt-1 block w-28 text-right font-bold`} />
+            </label>
+            <label className="min-w-[260px] flex-1 text-[11px] font-bold uppercase tracking-wide text-[#8A8474]">Motif {depot.statut === 'analyse' ? '(obligatoire)' : '(obligatoire avec une quantité)'}
+              <input value={ajoutMotif} onChange={(e) => setAjoutMotif(e.target.value)} maxLength={300} placeholder="Ex. : référence oubliée, trouvée en réserve"
+                className={`${ctl} mt-1 block w-full font-normal normal-case`} />
+            </label>
+            <button type="submit" className={btnNoir} disabled={occupe}>{occupe ? '…' : 'Ajouter'}</button>
+            <button type="button" className={btn} disabled={occupe} onClick={() => setAjoutOuvert(false)}>Annuler</button>
+            <p className="w-full text-[11.5px] text-[#5E5A44]">
+              {depot.statut === 'analyse'
+                ? 'La référence est ajoutée hors liste avec sa quantité finale (stock théorique = stock SAGE actuel du dépôt).'
+                : `Sans quantité, l’agence la compte dans le ${depot.comptage_courant}e comptage en cours ; avec une quantité, elle est directement retenue.`}
+            </p>
+          </form>
+        )}
 
         {bloque && (
           <div className="mx-5 mt-3 rounded-lg border border-[#F0D4A6] bg-[#FDF3E3] px-3 py-2 text-[12.5px] font-semibold text-[#96600F]">
