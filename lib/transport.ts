@@ -283,7 +283,7 @@ export type TourneePlan = {
   poids_kg: number
   volume_m3: number
   palettes: number
-  calcul_source: 'estimation' | 'google'
+  calcul_source: 'estimation' | 'google' | 'osrm'
   polyline?: string | null
   alertes: string[]
   cout_estime: number

@@ -187,7 +187,9 @@ function OrganisationTransport() {
     if (s.data) setStatuts(s.data as StatutRow[])
     if (d.data) setDepots(d.data as { code: string; titre: string }[])
     if (t.data) setTransporteurs(t.data as Transporteur[])
-    setPeutOrganiser(droit.data === true)
+    // Une erreur (fonction absente, réseau…) n'est pas un refus d'accès : on l'affiche.
+    if (droit.error) setErreur(`Contrôle d’accès impossible : ${droit.error.message}`)
+    else setPeutOrganiser(droit.data === true)
   }, [])
 
   const chargerBl = useCallback(async () => {
@@ -292,7 +294,7 @@ function OrganisationTransport() {
     const nouv = new Map(geo)
     for (let i = 0; i < manquants.length; i += 100) {
       const lot = manquants.slice(i, i + 100)
-      const res = await fetch('/api/transport/geocode', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ adresses: lot.map((r) => ({ cle: String(r.movement_id), adresse: r.adresse })) }) })
+      const res = await fetch('/api/transport/geocode', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ adresses: lot.map((r) => ({ cle: String(r.movement_id), adresse: r.adresse, code_postal: r.code_postal })) }) })
       const json = await res.json().catch(() => null) as { resultats?: { cle: string; lat: number | null; lng: number | null }[]; erreurs?: string[]; error?: string } | null
       if (!res.ok) throw new Error(json?.error || `Géocodage HTTP ${res.status}`)
       if (json?.erreurs?.length) setMessage(`Géocodage : ${json.erreurs.join(' · ')}`)
@@ -301,7 +303,7 @@ function OrganisationTransport() {
     setGeo(nouv)
     let d = depotPt
     if (!d && meta?.depot_adresse) {
-      const res = await fetch('/api/transport/geocode', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ adresses: [{ cle: 'depot', adresse: meta.depot_adresse }] }) })
+      const res = await fetch('/api/transport/geocode', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ adresses: [{ cle: 'depot', adresse: meta.depot_adresse, code_postal: (meta.depot_adresse.match(/\b\d{5}\b/g) || []).pop() || null }] }) })
       const json = await res.json().catch(() => null) as { resultats?: { lat: number | null; lng: number | null }[] } | null
       const g = json?.resultats?.[0]
       if (g && g.lat != null && g.lng != null) { d = { lat: g.lat, lng: g.lng }; setDepotPt(d) }
@@ -317,7 +319,7 @@ function OrganisationTransport() {
     setErreur(null)
     try {
       const { geo: g, depot: d } = await geocoderAdresses(base)
-      if (!d) throw new Error('Adresse du dépôt non géocodée : impossible de calculer les tournées.')
+      if (!d) throw new Error(`Adresse du dépôt non géocodée (${meta?.depot_adresse || 'adresse inconnue'}) : impossible de calculer les tournées.`)
       const enrichis = base.map((r) => {
         const p = g.get(r.movement_id)
         return p && (r.lat == null || r.lng == null) ? { ...r, lat: p.lat, lng: p.lng } : r
@@ -335,7 +337,7 @@ function OrganisationTransport() {
         .map(([cle, v]) => proposerGroupe(cle, v.groupe, v.date, v.bls, d, params))
       setGroupes(res)
       setOnglet('propositions')
-      setMessage(`${res.length} groupe(s) tag × date, ${res.reduce((s, x) => s + x.tournees.length, 0)} tournée(s), ${res.reduce((s, x) => s + x.affretements.length, 0)} BL proposé(s) en affrètement (estimation : cliquez « Calculer avec Google Maps » sur chaque tournée).`)
+      setMessage(`${res.length} groupe(s) tag × date, ${res.reduce((s, x) => s + x.tournees.length, 0)} tournée(s), ${res.reduce((s, x) => s + x.affretements.length, 0)} BL proposé(s) en affrètement (estimation : cliquez « Calculer l’itinéraire routier » sur chaque tournée).`)
     } catch (e) {
       setErreur(e instanceof Error ? e.message : String(e))
     } finally {
@@ -399,7 +401,7 @@ function OrganisationTransport() {
     const t = g?.tournees.find((x) => x.cle === tCle)
     if (!t || !depotPt) return null
     const arrets = arretsForces || t.arrets
-    setCalculEnCours(`Google Maps : ${t.groupe} ${fmtDate(t.date_livraison)}…`)
+    setCalculEnCours(`Itinéraire routier : ${t.groupe} ${fmtDate(t.date_livraison)}…`)
     try {
       const res = await fetch('/api/transport/itineraire', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ origine: depotPt, arrets: arrets.map((a) => ({ lat: a.lat, lng: a.lng })), optimiser: true }) })
       const json = await res.json().catch(() => null) as { success?: boolean; error?: string; ordre?: number[]; legs?: { km: number; min: number }[]; km?: number; min?: number; polyline?: string | null; source?: string } | null
@@ -411,7 +413,7 @@ function OrganisationTransport() {
         arrets: ordonnes,
         km: round(json.km || 0, 0),
         duree_route_min: round((json.min || 0) * params.coef_temps_poids_lourd, 0),
-        calcul_source: 'google',
+        calcul_source: json.source === 'osrm' ? 'osrm' : 'google',
         polyline: json.polyline || null,
       }
       maj.alertes = alertesTournee(maj, params)
@@ -419,7 +421,7 @@ function OrganisationTransport() {
       majGroupe(gCle, (gg) => ({ ...gg, tournees: gg.tournees.map((x) => (x.cle === tCle ? maj : x)) }))
       return maj
     } catch (e) {
-      setErreur(`Google Maps indisponible (${e instanceof Error ? e.message : String(e)}) : l’estimation est conservée.`)
+      setErreur(`Itinéraire routier indisponible (${e instanceof Error ? e.message : String(e)}) : l’estimation est conservée.`)
       return null
     } finally {
       setCalculEnCours(null)
@@ -802,7 +804,7 @@ function OrganisationTransport() {
             <div className="rounded-lg bg-white p-3 shadow-sm">
               <div className="mb-2 text-[12px] text-[#6B6656]">
                 Limites : {fmtNb(params.km_max)} km · {fmtDuree(params.duree_route_max_min)} de route · porteur hayon {fmtNb(params.plancher_longueur_m, 1)} m × {fmtNb(params.plancher_largeur_m, 2)} m, {fmtNb(params.charge_utile_kg)} kg, {fmtNb(params.volume_utile_m3)} m³ · {fmtNb(params.nb_porteurs_max)} porteur(s) max par groupe et date.
-                Trait plein = itinéraire Google, pointillé = estimation. Points orange = affrètement.
+                Trait plein = itinéraire routier (Google ou OSRM), pointillé = estimation. Points orange = affrètement.
               </div>
               <Carte depot={depotPt} couches={couchesCarte} />
             </div>
@@ -821,10 +823,10 @@ function OrganisationTransport() {
                   <div key={t.cle} className="mb-3 rounded-md border border-[#E3DFD3] p-2" style={{ borderLeft: `5px solid ${COULEURS[ti % COULEURS.length]}` }}>
                     <div className="flex flex-wrap items-center gap-3">
                       <b>Tournée {ti + 1}</b>
-                      <Badge bg={t.calcul_source === 'google' ? '#DDEFD3' : '#FFF1D6'} fg={t.calcul_source === 'google' ? '#3D6B21' : '#7A5410'}>{t.calcul_source === 'google' ? 'Google Maps' : 'Estimation'}</Badge>
+                      <Badge bg={t.calcul_source !== 'estimation' ? '#DDEFD3' : '#FFF1D6'} fg={t.calcul_source !== 'estimation' ? '#3D6B21' : '#7A5410'}>{t.calcul_source === 'google' ? 'Google Maps' : t.calcul_source === 'osrm' ? 'Itinéraire OSRM' : 'Estimation'}</Badge>
                       <span className="text-[12px]">{t.arrets.length} clients · coût porteur ≈ {fmtNb(t.cout_estime)} €</span>
                       <div className="ml-auto flex gap-2">
-                        <button onClick={() => void calculGoogle(g.cle, t.cle)} className="rounded border border-[#2F6FB0] px-2 py-1 text-[11.5px] text-[#2F6FB0]">🗺 Calculer avec Google Maps</button>
+                        <button onClick={() => void calculGoogle(g.cle, t.cle)} className="rounded border border-[#2F6FB0] px-2 py-1 text-[11.5px] text-[#2F6FB0]">🗺 Calculer l’itinéraire routier</button>
                         {t.alertes.length > 0 && <button onClick={() => void resoudreGoogle(g.cle, t.cle)} className="rounded border border-[#C1683C] px-2 py-1 text-[11.5px] text-[#C1683C]">Sortir le client le plus pénalisant</button>}
                       </div>
                     </div>
