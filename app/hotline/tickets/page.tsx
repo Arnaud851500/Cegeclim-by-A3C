@@ -20,7 +20,7 @@
  * ticket résolu verrouillé + « Dupliquer », export CSV, tickets de test.
  */
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { supabase } from '@/lib/supabaseClient'
@@ -50,7 +50,10 @@ import {
   demanderRappel,
   redescendre,
   escalader,
-  chargerMonEnvironnement,
+  chargerFiliereParDefaut,
+  estRechercheTelephone,
+  motifTelephone,
+  telContient,
   marqueSoleil,
   libelleEquipementSoleil,
   styleSeverite,
@@ -86,8 +89,9 @@ type FiltreStatut = 'ACTIFS' | Statut | 'TOUS'
 
 /** (13/11/2026) Colonnes triables de la liste. */
 type ColTri = 'statut' | 'numero' | 'opened_at' | 'filiere' | 'client' | 'description' | 'chantier' | 'niveau' | 'assigne' | 'duree'
-const RANG_STATUT: Record<string, number> = { OUVERT: 0, EN_COURS: 1, ATTENTE_CLIENT: 2, ESCALADE: 3, RESOLU: 4, CLOS: 4 }
-const STATUTS_ACTIFS: Statut[] = ['OUVERT', 'EN_COURS', 'ATTENTE_CLIENT', 'ESCALADE']
+// (04/12/2026) « Pour traitement » : non résolu, toujours en fin de liste.
+const RANG_STATUT: Record<string, number> = { OUVERT: 0, EN_COURS: 1, ATTENTE_CLIENT: 2, ESCALADE: 3, RESOLU: 4, CLOS: 4, POUR_TRAITEMENT: 5 }
+const STATUTS_ACTIFS: Statut[] = ['OUVERT', 'EN_COURS', 'ATTENTE_CLIENT', 'ESCALADE', 'POUR_TRAITEMENT']
 
 function telecharger(nom: string, contenu: string) {
   const url = URL.createObjectURL(new Blob([contenu], { type: 'text/csv;charset=utf-8' }))
@@ -116,13 +120,18 @@ function HotlineTickets() {
   const [erreur, setErreur] = useState<string | null>(null)
   const [filiere, setFiliere] = useState<Filiere | 'TOUTES'>('TOUTES')
   // (13/11/2026) Filtre par défaut sur l'environnement hotline de l'utilisateur (modifiable).
+  // (04/12/2026) À défaut d'environnement renseigné sur le profil, filière très
+  // majoritaire de ses tickets des 90 derniers jours (ex. hotliner Thermie).
+  const filiereDefautAppliquee = useRef(false)
   useEffect(() => {
-    chargerMonEnvironnement()
-      .then((env) => {
-        if (env.filiere) setFiliere((f) => (f === 'TOUTES' ? env.filiere! : f))
+    if (!email || filiereDefautAppliquee.current) return
+    filiereDefautAppliquee.current = true
+    chargerFiliereParDefaut(email)
+      .then((f) => {
+        if (f) setFiliere((cur) => (cur === 'TOUTES' ? f : cur))
       })
       .catch(() => undefined)
-  }, [])
+  }, [email])
   const [statut, setStatut] = useState<FiltreStatut>('ACTIFS')
   const [niveau, setNiveau] = useState<number | 0>(0)
   const [mesTickets, setMesTickets] = useState(false)
@@ -147,8 +156,20 @@ function HotlineTickets() {
   const [du, setDu] = useState('')
   const [au, setAu] = useState('')
 
-  const charger = useCallback(async () => {
-    setLoading(true)
+  // (04/12/2026) Recherche libre : interrogée en base (tous statuts, tout
+  // l'historique, au-delà des 10 000 tickets chargés), 400 ms après la frappe.
+  const [rechercheServeur, setRechercheServeur] = useState('')
+  useEffect(() => {
+    const h = window.setTimeout(() => setRechercheServeur(recherche.trim()), 400)
+    return () => window.clearTimeout(h)
+  }, [recherche])
+  const rechercheActive = Boolean(rechercheServeur)
+
+  // (04/12/2026) Dernière mise à jour de la liste (actualisation auto + bouton).
+  const [majLe, setMajLe] = useState<Date | null>(null)
+
+  const charger = useCallback(async (silencieux = false) => {
+    if (!silencieux) setLoading(true)
     try {
       // Jusqu'à 10 000 tickets, lus par pages de 1 000 (plafond de l'API).
       const MAX = 10_000
@@ -159,7 +180,20 @@ function HotlineTickets() {
       for (let debut = 0; debut < MAX; debut += PAGE) {
         let query = supabase.from('hotline_tickets').select('*').order('opened_at', { ascending: false }).order('id').range(debut, debut + PAGE - 1)
         if (filiere !== 'TOUTES') query = query.eq('filiere', filiere)
-        if (statut === 'ACTIFS') query = query.in('statut', STATUTS_ACTIFS)
+        // (04/12/2026) Recherche libre : tous statuts, le filtre de statut est ignoré.
+        if (rechercheServeur) {
+          const terme = rechercheServeur.replace(/["\\*%,()]/g, ' ').replace(/\s+/g, ' ').trim()
+          const conditions = terme
+            ? ['numero', 'intitule_tiers', 'numero_tiers', 'contact_nom', 'chantier', 'numero_serie', 'serie_ge', 'modele_ge', 'reference_article', 'code_defaut', 'telephone_appelant', 'description'].map(
+                (col) => `${col}.ilike."*${terme}*"`,
+              )
+            : []
+          if (estRechercheTelephone(rechercheServeur)) {
+            const motif = motifTelephone(rechercheServeur)
+            if (motif) conditions.push(`telephone_appelant.ilike."${motif}"`)
+          }
+          if (conditions.length) query = query.or(conditions.join(','))
+        } else if (statut === 'ACTIFS') query = query.in('statut', STATUTS_ACTIFS)
         else if (statut !== 'TOUS') query = query.eq('statut', statut)
         if (niveau) query = query.eq('niveau', niveau)
         if (mesTickets && email) query = query.eq('assigne_a', email)
@@ -179,15 +213,32 @@ function HotlineTickets() {
         if (lot.length < PAGE) break
       }
       setTickets(tous)
+      setMajLe(new Date())
     } catch (e) {
-      setErreur(messageErreur(e))
+      // Actualisation automatique : une coupure réseau ponctuelle ne s'affiche pas.
+      if (!silencieux) setErreur(messageErreur(e))
     } finally {
-      setLoading(false)
+      if (!silencieux) setLoading(false)
     }
-  }, [filiere, statut, niveau, mesTickets, mesRappels, email, du, au, classifF, natureF, gammeF])
+  }, [filiere, statut, niveau, mesTickets, mesRappels, email, du, au, classifF, natureF, gammeF, rechercheServeur])
 
   useEffect(() => {
     void charger()
+  }, [charger])
+
+  // (04/12/2026) Actualisation automatique toutes les 60 s, filtres et sélection
+  // conservés, sans écran de chargement ; suspendue quand l'onglet est masqué et
+  // relancée dès qu'il redevient visible.
+  useEffect(() => {
+    const tic = () => {
+      if (document.visibilityState === 'visible') void charger(true)
+    }
+    const h = window.setInterval(tic, 60_000)
+    document.addEventListener('visibilitychange', tic)
+    return () => {
+      window.clearInterval(h)
+      document.removeEventListener('visibilitychange', tic)
+    }
   }, [charger])
 
   // Tri par clic sur l'en-tête (2e clic = ordre inverse, 3e = ordre par défaut).
@@ -198,12 +249,17 @@ function HotlineTickets() {
 
   const filtres = useMemo(() => {
     const q = recherche.trim().toLowerCase()
+    // (04/12/2026) N° de téléphone : comparé sur les chiffres seuls (points,
+    // barres, espaces, +33, saisie partielle acceptés).
+    const tel = estRechercheTelephone(q)
     const liste = !q
       ? tickets
-      : tickets.filter((t) =>
-          [t.numero, t.intitule_tiers, t.numero_tiers, t.contact_nom, t.chantier, t.numero_serie, t.serie_ge, t.modele_ge, t.reference_article, t.code_defaut, t.telephone_appelant, t.description]
-            .filter(Boolean)
-            .some((v) => String(v).toLowerCase().includes(q)),
+      : tickets.filter(
+          (t) =>
+            (tel && telContient(t.telephone_appelant, q)) ||
+            [t.numero, t.intitule_tiers, t.numero_tiers, t.contact_nom, t.chantier, t.numero_serie, t.serie_ge, t.modele_ge, t.reference_article, t.code_defaut, t.telephone_appelant, t.description]
+              .filter(Boolean)
+              .some((v) => String(v).toLowerCase().includes(q)),
         )
     // (20/11/2026) Tri par défaut : nombre de « le client rappelle » décroissant,
     // puis Non pris / En cours / Attente client (escaladés et résolus ensuite),
@@ -211,6 +267,8 @@ function HotlineTickets() {
     if (!tri)
       return [...liste].sort(
         (a, b) =>
+          // (04/12/2026) « Pour traitement » toujours en fin de liste, même avec des rappels client.
+          Number(a.statut === 'POUR_TRAITEMENT') - Number(b.statut === 'POUR_TRAITEMENT') ||
           (b.nb_rappels_client || 0) - (a.nb_rappels_client || 0) ||
           (RANG_STATUT[a.statut] ?? 9) - (RANG_STATUT[b.statut] ?? 9) ||
           String(b.opened_at).localeCompare(String(a.opened_at)),
@@ -371,6 +429,20 @@ function HotlineTickets() {
           📞 <span className="text-[14px] font-bold">{compteurs.rappels}</span> rappel{compteurs.rappels > 1 ? 's' : ''} pour moi
           {mesRappels ? <span className="font-normal">· filtre actif ✕</span> : null}
         </button>
+        {/* (04/12/2026) Actualisation : automatique toutes les 60 s, ou à la demande, filtres conservés. */}
+        <button
+          type="button"
+          onClick={() => void charger(true).then(() => undefined)}
+          title="Recharge les tickets en gardant les filtres, la recherche et le ticket ouvert (actualisation automatique toutes les 60 s)"
+          className="inline-flex items-center gap-1.5 rounded-full border border-[#D8D3C8] bg-white px-3 py-1 text-[12px] font-semibold text-slate-700 hover:border-[#B4761A]"
+        >
+          ↻ Actualiser
+          {majLe ? (
+            <span className="font-normal text-slate-500">
+              · à jour {majLe.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+            </span>
+          ) : null}
+        </button>
       </div>
 
       <div className="mt-3 border-y border-[#E2DFD8] bg-[#F4F3F0]">
@@ -382,7 +454,13 @@ function HotlineTickets() {
               </button>
             ))}
           </div>
-          <select value={statut} onChange={(e) => setStatut(e.target.value as FiltreStatut)} className="h-8 shrink-0 rounded-lg border border-[#D8D3C8] bg-white px-2 text-[13px]">
+          <select
+            value={rechercheActive ? 'TOUS' : statut}
+            onChange={(e) => setStatut(e.target.value as FiltreStatut)}
+            disabled={rechercheActive}
+            title={rechercheActive ? 'Recherche libre en cours : elle porte sur tous les statuts (le filtre revient à l’effacement de la recherche)' : undefined}
+            className="h-8 shrink-0 rounded-lg border border-[#D8D3C8] bg-white px-2 text-[13px] disabled:bg-[#F4F3F0] disabled:text-slate-500"
+          >
             <option value="ACTIFS">Non résolus</option>
             {(Object.keys(STATUTS) as Statut[]).map((s) => (
               <option key={s} value={s}>
@@ -457,9 +535,15 @@ function HotlineTickets() {
           <input
             value={recherche}
             onChange={(e) => setRecherche(e.target.value)}
-            placeholder="N° ticket, client, chantier, n° de série…"
+            placeholder="Recherche libre sur tous les statuts : n° ticket, client, chantier, n° de série, téléphone (06 12…, 06.12…, +33…, partiel)…"
+            title="La recherche libre porte sur tous les statuts et tout l’historique. Téléphone : points, barres, espaces, +33 ou numéro partiel acceptés."
             className="h-9 min-w-[200px] flex-1 rounded-lg border border-[#D8D3C8] bg-white px-2.5 text-[13px] outline-none focus:border-[#B4761A]"
           />
+          {recherche ? (
+            <button type="button" onClick={() => setRecherche('')} title="Effacer la recherche (le filtre de statut reprend)" className="shrink-0 text-[12px] font-semibold text-slate-500 underline">
+              Effacer
+            </button>
+          ) : null}
         </div>
         <div className="mx-auto flex w-full max-w-[1760px] flex-wrap items-center gap-2 px-4 pb-2 md:px-8">
           <span className="text-[11px] font-bold uppercase tracking-[0.06em] text-slate-500">Classification</span>
@@ -618,7 +702,7 @@ function HotlineTickets() {
               id={selectedId}
               collaborateurs={collaborateurs}
               onClose={() => ouvrir(null)}
-              onChange={charger}
+              onChange={() => void charger(true)}
               onSupprime={() => {
                 ouvrir(null)
                 void charger()

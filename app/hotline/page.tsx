@@ -127,6 +127,7 @@ import {
   signalerConsultation,
   messagerieTelephonique,
   mettreEnAttenteClient,
+  basculerPourTraitement,
   dupliquerTicket,
   relancerRappel,
   transfererTicket,
@@ -233,6 +234,43 @@ function patchSoleil(f: Formulaire) {
     batterie_serie: pv ? f.batterie_serie.trim() || null : null,
     severite: pv ? f.severite || null : null,
   }
+}
+
+/** (04/12/2026) Champs de la colonne de gauche (pavé bleu) écrits sur le ticket. */
+function patchInfos(f: Formulaire, t: Ticket) {
+  const filiere = f.filiere || t.filiere
+  return {
+    filiere,
+    gamme: filiere === 'THERMIQUE' ? f.gamme : null,
+    motif: f.motif,
+    numero_tiers: f.numero_tiers || null,
+    intitule_tiers: f.intitule_tiers || null,
+    contact_nom: f.contact_nom || null,
+    contact_email: f.contact_email.trim() || null,
+    chantier: f.chantier || null,
+    numero_serie: f.numero_serie || null,
+    reference_article: f.reference_article || null,
+    modele_ge: f.modele_ge.trim() || null,
+    serie_ge: f.serie_ge.trim() || null,
+    nature: f.nature || null,
+    code_defaut: f.code_defaut.trim() || null,
+    date_mes: f.date_mes || null,
+    description: f.description || null,
+    ...patchSoleil({ ...f, filiere }),
+  }
+}
+
+/** (04/12/2026) Vrai si la colonne de gauche diffère du ticket enregistré
+ * (champs du ticket + « Client à rappeler par »). */
+function infosDifferentes(f: Formulaire, t: Ticket | null): boolean {
+  if (!t) return false
+  const norm = (v: unknown) => (v === null || v === undefined ? '' : String(v).trim())
+  const p = patchInfos(f, t) as Record<string, unknown>
+  const r = t as unknown as Record<string, unknown>
+  // Gamme non portée par le ticket mais déduite du parcours : pas une modification.
+  if (!r.gamme && p.gamme) p.gamme = null
+  if (Object.keys(p).some((k) => norm(p[k]) !== norm(r[k]))) return true
+  return norm(f.rappel_par) !== norm(t.rappel_par)
 }
 
 type Reprise = { date: string; action: ActionReprise | ''; precision: string; pour: string }
@@ -628,7 +666,8 @@ function HotlineConsole() {
         }
         // Reprise = prise en charge par la personne qui ouvre la console
         // (« en attente client » reste en attente jusqu'à la prochaine action).
-        const statut = t.statut === 'ATTENTE_CLIENT' ? t.statut : ('EN_COURS' as const)
+        // (04/12/2026) « Pour traitement » est aussi conservé : on ne le lève qu'à la main.
+        const statut = t.statut === 'ATTENTE_CLIENT' || t.statut === 'POUR_TRAITEMENT' ? t.statut : ('EN_COURS' as const)
         const qui = String(email || '').split('@')[0]
         // (20/11/2026) La reprise remet à zéro le compteur « le client rappelle ».
         await majTicket(t.id, { assigne_a: email || t.assigne_a, statut, nb_rappels_client: 0 })
@@ -976,36 +1015,32 @@ function HotlineConsole() {
     }
   }
 
+  // (04/12/2026) Écriture de la colonne de gauche sur le ticket, sans gestion
+  // de busy : appelée par « Mettre à jour le ticket » et, si la colonne a été
+  // modifiée, par « Sauvegarder état », « Marquer résolu », l'escalade et les
+  // actions rapides (avant : les modifications de gauche étaient perdues).
+  async function ecrireInfos(t: Ticket) {
+    const infos = patchInfos(form, t)
+    await majTicket(t.id, {
+      ...infos,
+      ...patchClassif(classifForm),
+      arbre_id: arbreId || null,
+    })
+    await ajouterEtape(t.id, 'IDENTIFICATION', 'Informations du ticket mises à jour')
+    if ((form.description || '').trim() !== (t.description || '').trim()) await noteRapide(t.id, form.description, true)
+    if ((form.rappel_par || null) !== (t.rappel_par || null)) {
+      await demanderRappel(t.id, form.rappel_par ? { email: form.rappel_par, nom: nomCollaborateur(form.rappel_par, collaborateurs) } : null)
+    }
+    const maj: Ticket = { ...t, ...(infos as Partial<Ticket>), ...(patchClassif(classifForm) as Partial<Ticket>), rappel_par: form.rappel_par || null }
+    setTicket(maj)
+    return maj
+  }
+
   async function enregistrerInfos() {
     if (!ticket) return
     setBusy(true)
     try {
-      await majTicket(ticket.id, {
-        filiere: form.filiere || ticket.filiere,
-        gamme: (form.filiere || ticket.filiere) === 'THERMIQUE' ? form.gamme : null,
-        motif: form.motif,
-        numero_tiers: form.numero_tiers || null,
-        intitule_tiers: form.intitule_tiers || null,
-        contact_nom: form.contact_nom || null,
-        contact_email: form.contact_email.trim() || null,
-        chantier: form.chantier || null,
-        numero_serie: form.numero_serie || null,
-        reference_article: form.reference_article || null,
-        modele_ge: form.modele_ge.trim() || null,
-        serie_ge: form.serie_ge.trim() || null,
-        nature: form.nature || null,
-        code_defaut: form.code_defaut.trim() || null,
-        date_mes: form.date_mes || null,
-        description: form.description || null,
-        ...patchClassif(classifForm),
-        ...patchSoleil({ ...form, filiere: form.filiere || ticket.filiere }),
-        arbre_id: arbreId || null,
-      })
-      await ajouterEtape(ticket.id, 'IDENTIFICATION', 'Informations du ticket mises à jour')
-      if ((form.description || '').trim() !== (ticket.description || '').trim()) await noteRapide(ticket.id, form.description, true)
-      if ((form.rappel_par || null) !== (ticket.rappel_par || null)) {
-        await demanderRappel(ticket.id, form.rappel_par ? { email: form.rappel_par, nom: nomCollaborateur(form.rappel_par, collaborateurs) } : null)
-      }
+      await ecrireInfos(ticket)
       await rafraichirEtapes(ticket.id)
     } catch (e) {
       setErreur(messageErreur(e))
@@ -1080,6 +1115,8 @@ function HotlineConsole() {
     }
     setBusy(true)
     try {
+      // (04/12/2026) Colonne de gauche modifiée : enregistrée d'abord.
+      const tk = infosModifiees ? await ecrireInfos(ticket) : ticket
       // Les commentaires en cours de saisie sont enregistrés avant l'action.
       if (commentaire.trim()) await ajouterEtape(ticket.id, 'COMMENTAIRE', commentaire.trim())
       if (commentaireInterne.trim()) await ajouterEtape(ticket.id, 'COMMENTAIRE_INTERNE', commentaireInterne.trim())
@@ -1089,7 +1126,7 @@ function HotlineConsole() {
       }
       if (nom === 'commentaire' && ticket.filiere === 'PV' && transfertVers && transfertVers !== ticket.assigne_a) {
         await transfererTicket(ticket, { email: transfertVers, nom: nomCollaborateur(transfertVers, collaborateurs) })
-        setTicket({ ...ticket, assigne_a: transfertVers, statut: ticket.statut === 'OUVERT' ? 'EN_COURS' : ticket.statut })
+        setTicket({ ...tk, assigne_a: transfertVers, statut: tk.statut === 'OUVERT' ? 'EN_COURS' : tk.statut })
         setTransfertVers('')
       }
       if (nom === 'commentaire' && ticket.filiere === 'PV' && repriseSaisie) {
@@ -1118,7 +1155,7 @@ function HotlineConsole() {
   }
 
   // (13/11/2026) Actions rapides : messagerie téléphonique, attente client, duplication.
-  async function actionRapide(nom: 'messagerie' | 'attente' | 'dupliquer') {
+  async function actionRapide(nom: 'messagerie' | 'attente' | 'dupliquer' | 'pour_traitement') {
     if (!ticket) return
     setBusy(true)
     try {
@@ -1127,15 +1164,22 @@ function HotlineConsole() {
         window.location.assign(`/hotline?ticket=${t.id}`)
         return
       }
+      const tk = infosModifiees ? await ecrireInfos(ticket) : ticket
       if (commentaire.trim()) await ajouterEtape(ticket.id, 'COMMENTAIRE', commentaire.trim())
       if (commentaireInterne.trim()) await ajouterEtape(ticket.id, 'COMMENTAIRE_INTERNE', commentaireInterne.trim())
       if (nom === 'messagerie') {
         await messagerieTelephonique(ticket)
         // La demande de rappel est levée (le rappel a été tenté).
-        setTicket({ ...ticket, rappel_par: null, statut: ticket.statut !== 'ESCALADE' ? 'ATTENTE_CLIENT' : ticket.statut })
+        setTicket({ ...tk, rappel_par: null, statut: tk.statut !== 'ESCALADE' ? 'ATTENTE_CLIENT' : tk.statut })
         patch({ rappel_par: '' })
+      } else if (nom === 'pour_traitement') {
+        const activer = tk.statut !== 'POUR_TRAITEMENT'
+        await basculerPourTraitement(ticket.id, activer)
+        setTicket({ ...tk, statut: activer ? 'POUR_TRAITEMENT' : 'EN_COURS' })
+      } else {
+        await mettreEnAttenteClient(ticket.id)
+        setTicket({ ...tk, statut: 'ATTENTE_CLIENT' })
       }
-      else await mettreEnAttenteClient(ticket.id)
       setCommentaire('')
       setCommentaireInterne('')
       await rafraichirEtapes(ticket.id)
@@ -1153,6 +1197,7 @@ function HotlineConsole() {
     if (!ticket) return
     try {
       await majTicket(ticket.id, { pv_marque: marque, pv_equipement: equipement || null })
+      setTicket((t) => (t ? { ...t, pv_marque: marque, pv_equipement: equipement || null } : t))
       const m = marqueSoleil(marque)
       await ajouterEtape(ticket.id, 'IDENTIFICATION', m ? `Onduleur ${m.label}${equipement ? ` › ${libelleEquipementSoleil(marque, equipement)}` : ''}` : 'Marque de l’onduleur retirée')
       await rafraichirEtapes(ticket.id)
@@ -1166,6 +1211,7 @@ function HotlineConsole() {
     if (!ticket || !fenetreNiveau) return
     setBusy(true)
     try {
+      if (infosModifiees) await ecrireInfos(ticket)
       if (commentaireInterne.trim()) await ajouterEtape(ticket.id, 'COMMENTAIRE_INTERNE', commentaireInterne.trim())
       if (fenetreNiveau === 'escalade') {
         await majTicket(ticket.id, patchClassif(classifForm))
@@ -1203,16 +1249,12 @@ function HotlineConsole() {
   }
 
   // Hi-Parts : la pièce choisie est ajoutée au motif de l'appel (et au ticket s'il est ouvert).
+  // (04/12/2026) La pièce choisie dans Hi-Parts n'est plus ajoutée au motif de
+  // l'appel (colonne de gauche) : elle est reprise dans le Commentaire de la
+  // partie centrale, complétable puis enregistré par « Sauvegarder état ».
+  // Ticket pas encore créé : le commentaire attend la création du ticket.
   async function ajouterPieceHiParts(texte: string) {
-    const base = form.description.trim()
-    const description = base ? `${base}\n${texte}` : texte
-    patch({ description })
-    if (ticket) {
-      await majTicket(ticket.id, { description })
-      setTicket((t) => (t ? { ...t, description } : t))
-      await ajouterEtape(ticket.id, 'COMMENTAIRE', texte)
-      await rafraichirEtapes(ticket.id)
-    }
+    setCommentaire((c) => (c.trim() ? `${c.trimEnd()}\n${texte}` : texte))
   }
 
   async function preparerMessage(v: { to: string; subject: string; text: string; mode: 'auto' | 'eml' }) {
@@ -1304,7 +1346,8 @@ function HotlineConsole() {
   const verrouille = Boolean(ticket && estResolu(ticket))
   // « Sauvegarder état » actif dès qu'on tape un commentaire (ou qu'on change l'issue / la reprise).
   const classifModifiee = Boolean(ticket && ticket.filiere === 'THERMIQUE' && JSON.stringify(patchClassif(classifForm)) !== JSON.stringify(patchClassif(valeursDepuisTicket(ticket))))
-  const etatModifie = Boolean(commentaire.trim() || commentaireInterne.trim() || classifModifiee || (ticket?.filiere === 'PV' && (repriseSaisie || Boolean(transfertVers))))
+  const infosModifiees = infosDifferentes(form, ticket)
+  const etatModifie = Boolean(infosModifiees || commentaire.trim() || commentaireInterne.trim() || classifModifiee || (ticket?.filiere === 'PV' && (repriseSaisie || Boolean(transfertVers))))
   const diagnosticActif = parametres.diagnostic_guide_actif
 
   // (18/11/2026) Colonne centrale : blocs nommés pour les ordonner selon la filière.
@@ -1389,10 +1432,10 @@ function HotlineConsole() {
                     type="button"
                     onClick={() => action('commentaire')}
                     disabled={busy || !etatModifie}
-                    title={ticket.filiere === 'PV' ? 'Enregistre le commentaire et, le cas échéant, transfère le ticket' : 'Enregistre le commentaire, le commentaire interne et l’issue dans l’historique du ticket'}
+                    title={ticket.filiere === 'PV' ? 'Enregistre les informations de gauche, le commentaire et, le cas échéant, transfère le ticket' : 'Enregistre les informations de gauche, le commentaire, le commentaire interne et l’issue dans l’historique du ticket'}
                     className="h-10 w-full rounded-lg bg-[#0B1220] text-[14px] font-bold text-white hover:bg-[#1C2A44] disabled:bg-[#D8D3C8] disabled:text-slate-500"
                   >
-                    💾 Sauvegarder état
+                    💾 Sauvegarder état{infosModifiees ? ' (infos de gauche incluses)' : ''}
                   </button>
                   <div className="flex flex-wrap gap-2">
                     <button type="button" onClick={() => setFenetreNiveau('escalade')} disabled={busy || ticket.niveau >= 3} className="rounded-lg bg-[#C1683C] px-3 py-2 text-[13px] font-semibold text-white disabled:opacity-40">
@@ -1414,6 +1457,16 @@ function HotlineConsole() {
                         ⏳ En attente client
                       </button>
                     ) : null}
+                    {/* (04/12/2026) Statut « Pour traitement » : manuel, ticket rangé en fin de liste. */}
+                    <button
+                      type="button"
+                      onClick={() => void actionRapide('pour_traitement')}
+                      disabled={busy}
+                      title={ticket.statut === 'POUR_TRAITEMENT' ? 'Retirer « Pour traitement » : le ticket repasse En cours' : 'Le ticket reste ouvert mais part en fin de liste (couleur bleu-gris)'}
+                      className={`rounded-lg border px-3 py-2 text-[13px] font-semibold disabled:opacity-40 ${ticket.statut === 'POUR_TRAITEMENT' ? 'border-[#1E5A73] bg-[#1E5A73] text-white' : 'border-[#8DBFD0] bg-[#EDF6F9] text-[#1E5A73]'}`}
+                    >
+                      🗂 {ticket.statut === 'POUR_TRAITEMENT' ? 'Pour traitement ✓ (retirer)' : 'Pour traitement'}
+                    </button>
                   </div>
                   {ticket.filiere === 'THERMIQUE' ? (
                     <ClassificationTicket

@@ -410,7 +410,7 @@ export default function VueHiParts({
               </div>
             ) : (
               <div className="border-b border-[#EFEDE8] p-4 text-[13px] text-slate-600">
-                Cliquer un <span className="font-semibold">repère</span> sur le dessin ou une pièce dans la liste, puis « Ajouter au ticket » : la référence, la désignation et le prix public sont ajoutés au motif de l’appel.
+                Cliquer un <span className="font-semibold">repère</span> sur le dessin ou une pièce dans la liste, puis « Ajouter au ticket » : la référence, la désignation et le prix public sont repris dans le Commentaire de la partie centrale (à enregistrer par « Sauvegarder état »).
               </div>
             )}
 

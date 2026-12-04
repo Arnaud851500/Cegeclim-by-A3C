@@ -18,7 +18,8 @@ import { supabase } from '@/lib/supabaseClient'
 export type Filiere = 'PV' | 'THERMIQUE'
 export type Motif = 'MISE_EN_SERVICE' | 'EXPLOITATION'
 /** (12/11/2026) Plus d'état « Clos » : un ticket résolu est clos. */
-export type Statut = 'OUVERT' | 'EN_COURS' | 'ATTENTE_CLIENT' | 'ESCALADE' | 'RESOLU'
+/** (04/12/2026) POUR_TRAITEMENT : posé à la main depuis la console, non résolu, en fin de liste. */
+export type Statut = 'OUVERT' | 'EN_COURS' | 'ATTENTE_CLIENT' | 'ESCALADE' | 'POUR_TRAITEMENT' | 'RESOLU'
 export type TypeEtape =
   | 'OUVERTURE'
   | 'IDENTIFICATION'
@@ -87,6 +88,7 @@ export const STATUTS: Record<Statut, { label: string; tone: string; bg: string; 
   EN_COURS: { label: 'En cours', tone: '#2F6B3A', bg: '#DDF0E0', row: '#EEF8F0' },
   ATTENTE_CLIENT: { label: 'Attente client', tone: '#9A4D06', bg: '#FDE6CC', row: '#FEF3E6' },
   ESCALADE: { label: 'Escaladé', tone: '#5B3A9E', bg: '#ECE5F8', row: '#F5F1FC' },
+  POUR_TRAITEMENT: { label: 'Pour traitement', tone: '#1E5A73', bg: '#D6EBF2', row: '#EDF6F9' },
   RESOLU: { label: 'Résolu', tone: '#5F6670', bg: '#ECEEF1', row: '#FFFFFF' },
 }
 
@@ -383,6 +385,48 @@ export function issueRequise(t: Pick<Ticket, 'filiere' | 'source'>) {
 export function telCle(value: string | null | undefined) {
   const digits = String(value || '').replace(/\D/g, '')
   return digits.length >= 9 ? digits.slice(-9) : ''
+}
+
+/**
+ * (04/12/2026) N° de téléphone réduit à ses chiffres, au format national :
+ * « +33 6 82… », « 0033… », « (06) 82… », « 06.82.99… », « 06/82… » → « 0682… ».
+ * Un n° à 9 chiffres sans 0 initial (« 6 82 99 43 12 ») reçoit son 0.
+ */
+export function telChiffres(value: string | null | undefined) {
+  let d = String(value || '').replace(/\D/g, '')
+  if (d.startsWith('0033')) d = `0${d.slice(4)}`
+  else if (d.startsWith('33') && d.length === 11) d = `0${d.slice(2)}`
+  else if (d.length === 9 && !d.startsWith('0')) d = `0${d}`
+  return d
+}
+
+/** (04/12/2026) Saisie qui ressemble à un n° de téléphone (chiffres et séparateurs, au moins 4 chiffres). */
+export function estRechercheTelephone(q: string) {
+  return /^[\d\s./\-+()]+$/.test(q.trim()) && q.replace(/\D/g, '').length >= 4
+}
+
+/** (04/12/2026) Un n° (complet ou partiel) contient-il la saisie, quels que soient les séparateurs ? */
+export function telContient(valeur: string | null | undefined, saisie: string) {
+  const v = telChiffres(valeur)
+  if (!v) return false
+  const brut = saisie.replace(/\D/g, '')
+  if (!brut) return false
+  // Saisie complète normalisée (+33…, 0033…) ou partielle telle quelle (« 82 99 43 »).
+  return v.includes(telChiffres(saisie)) || v.includes(brut)
+}
+
+/**
+ * (04/12/2026) Motif ILIKE (syntaxe PostgREST, * = joker) pour retrouver un n°
+ * côté base quel que soit son format : « 06 82 99 » → « *6*8*2*9*9* » (le 0
+ * national et l'indicatif sont retirés, la base peut porter +33). Le résultat
+ * est ensuite affiné par telContient.
+ */
+export function motifTelephone(saisie: string) {
+  let d = saisie.replace(/\D/g, '')
+  if (d.startsWith('0033')) d = d.slice(4)
+  else if (d.startsWith('33') && d.length === 11) d = d.slice(2)
+  else if (d.startsWith('0')) d = d.slice(1)
+  return d ? `*${d.split('').join('*')}*` : ''
 }
 
 export function fmtTel(value: string | null | undefined) {
@@ -859,6 +903,23 @@ export const COMPTES_IMPORT_HISTORIQUE = ['valancha@gmail.com', 'a.valanchauskas
 export async function mettreEnAttenteClient(ticketId: string, precision?: string) {
   await majTicket(ticketId, { statut: 'ATTENTE_CLIENT' })
   await ajouterEtape(ticketId, 'COMMENTAIRE', `En attente du client${precision ? ` : ${precision}` : ''}`, { details: { attente_client: true } })
+}
+
+/**
+ * (04/12/2026) Statut « Pour traitement » posé (ou retiré) à la main depuis la
+ * console : le ticket reste non résolu mais part en fin de liste.
+ * Nécessite la migration 20261204a_hotline_statut_pour_traitement.sql.
+ */
+export async function basculerPourTraitement(ticketId: string, activer: boolean) {
+  try {
+    await majTicket(ticketId, { statut: activer ? 'POUR_TRAITEMENT' : 'EN_COURS' })
+  } catch (e) {
+    if (/statut_check|check constraint/i.test(messageErreur(e))) {
+      throw new Error('Le statut « Pour traitement » n’est pas encore activé en base (migration 20261204a à appliquer).')
+    }
+    throw e
+  }
+  await ajouterEtape(ticketId, 'COMMENTAIRE', activer ? '🗂 Ticket passé « Pour traitement »' : 'Ticket repris : « Pour traitement » levé, retour En cours')
 }
 
 /** Journalisation rapide : appel tombé sur la messagerie (hotliner et heure enregistrés). */
@@ -1559,6 +1620,29 @@ export async function chargerMonEnvironnement(): Promise<{ filiere: Filiere | nu
   if (error) return { filiere: null, niveau: null }
   const v = (data || {}) as { filiere?: Filiere | null; niveau?: number | null }
   return { filiere: v.filiere || null, niveau: v.niveau ?? null }
+}
+
+/**
+ * (04/12/2026) Filière par défaut des onglets du ticketing : celle du profil
+ * (Autorisation › Environnement hotline) ; à défaut, la filière très
+ * majoritaire (au moins 80 %, au moins 5 tickets) des tickets assignés à
+ * l'utilisateur ces 90 derniers jours.
+ */
+export async function chargerFiliereParDefaut(utilisateur: string | null | undefined): Promise<Filiere | null> {
+  const env = await chargerMonEnvironnement()
+  if (env.filiere) return env.filiere
+  if (!utilisateur) return null
+  const { data, error } = await supabase
+    .from('hotline_tickets')
+    .select('filiere')
+    .eq('assigne_a', utilisateur)
+    .gt('opened_at', new Date(Date.now() - 90 * 86_400_000).toISOString())
+    .limit(1000)
+  if (error || !data?.length) return null
+  const compte = new Map<Filiere, number>()
+  for (const r of data as Array<{ filiere: Filiere | null }>) if (r.filiere) compte.set(r.filiere, (compte.get(r.filiere) || 0) + 1)
+  const [top] = [...compte.entries()].sort((a, b) => b[1] - a[1])
+  return top && data.length >= 5 && top[1] >= 0.8 * data.length ? top[0] : null
 }
 
 /**
