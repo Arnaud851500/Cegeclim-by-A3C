@@ -310,3 +310,110 @@ export async function supprimerIntervenant(id: string) {
   const { error } = await supabase.from('demarrage_intervenants').delete().eq('id', id)
   if (error) throw error
 }
+
+// ----------------------------------------------------------------------------
+// Monitoring quotidien (04/12/2026) — RPC demarrage_monitoring, table
+// demarrage_meteo (migration 20261204d_demarrage_blg_monitoring.sql).
+// Écran : app/demarrage-blg/monitoring/page.tsx.
+// ----------------------------------------------------------------------------
+export type Flux = {
+  bl_nb: number
+  bl_ht: number
+  cdc_nb: number
+  cdc_ht: number
+  devis_nb: number
+  devis_ht: number
+  /** HT des lignes retenues pour la marge (prix d'achat plausible). */
+  devis_ht_marge?: number
+  devis_marge: number
+  devis_marge_neg: number
+  /** Lignes de devis au prix d'achat aberrant (> 3 × prix net), exclues de la marge. */
+  devis_pr_aberrant?: number
+  trf_demandes: number
+  trf_realises: number
+  rec_nb: number
+}
+
+export type Meteo = { note: number | null; commentaire: string; auteur: string; updated_at: string }
+
+export type LigneAgence = {
+  agence: string
+  j: Flux | null
+  veille: Flux | null
+  n1: Flux | null
+  tickets: { ouverts_jour: number; non_resolus: number; bloquants: number; formation: number }
+  meteo: Meteo | null
+}
+
+export type Monitoring = {
+  jour: string
+  veille: string
+  n1: string
+  synchro: string | null
+  synthese: Meteo | null
+  agences: LigneAgence[]
+}
+
+export const AGENCE_ENTREPRISE = '__ENTREPRISE__'
+
+export const METEOS: Array<{ note: number; icone: string; libelle: string }> = [
+  { note: 4, icone: '☀️', libelle: 'Ça roule' },
+  { note: 3, icone: '🌤️', libelle: 'Quelques accrocs' },
+  { note: 2, icone: '🌧️', libelle: 'Difficile' },
+  { note: 1, icone: '⛈️', libelle: 'Ça bloque' },
+]
+
+export async function chargerMonitoring(jour?: string | null): Promise<Monitoring> {
+  const { data, error } = await supabase.rpc('demarrage_monitoring', { p_jour: jour || null })
+  if (error) throw error
+  return data as Monitoring
+}
+
+export async function enregistrerMeteo(jour: string, agence: string, note: number | null, commentaire: string) {
+  const { error } = await supabase
+    .from('demarrage_meteo')
+    .upsert({ jour, agence, note, commentaire: commentaire.trim() }, { onConflict: 'jour,agence' })
+  if (error) throw error
+}
+
+export type Voyant = 'rouge' | 'orange' | 'vert' | 'gris'
+
+/** Voyant d'une agence : croise flux BLG, tickets et météo (règles affichées à l'écran). */
+export function voyantAgence(l: LigneAgence): { voyant: Voyant; raisons: string[] } {
+  const j = l.j
+  const n1 = l.n1
+  const rouge: string[] = []
+  const orange: string[] = []
+  if (l.tickets.bloquants > 0) rouge.push(`${l.tickets.bloquants} ticket(s) bloquant(s)`)
+  if (l.meteo?.note === 1) rouge.push('météo : ça bloque')
+  if ((j?.bl_nb || 0) === 0 && (n1?.bl_nb || 0) >= 3) rouge.push('aucun BL (N-1 : ' + n1!.bl_nb + ')')
+  if (l.tickets.non_resolus >= 3) orange.push(`${l.tickets.non_resolus} tickets non résolus`)
+  if (l.tickets.formation >= 2) orange.push(`${l.tickets.formation} tickets « je ne sais pas faire » → formation`)
+  if (l.meteo?.note === 2) orange.push('météo : difficile')
+  if ((n1?.bl_ht || 0) > 0 && (j?.bl_ht || 0) > 0 && (j?.bl_ht || 0) < 0.5 * (n1?.bl_ht || 0)) orange.push('CA livré < 50 % de N-1')
+  if ((j?.devis_marge_neg || 0) > 0) orange.push(`${j!.devis_marge_neg} devis à marge ≤ 0`)
+  if (rouge.length) return { voyant: 'rouge', raisons: [...rouge, ...orange] }
+  if (orange.length) return { voyant: 'orange', raisons: orange }
+  const actif = (j?.bl_nb || 0) + (j?.cdc_nb || 0) + (j?.devis_nb || 0) + (j?.rec_nb || 0) > 0
+  if (!actif && !(n1?.bl_nb || 0) && !l.tickets.non_resolus) return { voyant: 'gris', raisons: ['pas d’activité'] }
+  return { voyant: 'vert', raisons: [] }
+}
+
+export function sommeFlux(lignes: Array<Flux | null>): Flux {
+  const z: Flux = {
+    bl_nb: 0, bl_ht: 0, cdc_nb: 0, cdc_ht: 0, devis_nb: 0, devis_ht: 0, devis_ht_marge: 0, devis_marge: 0,
+    devis_marge_neg: 0, devis_pr_aberrant: 0, trf_demandes: 0, trf_realises: 0, rec_nb: 0,
+  }
+  for (const f of lignes) {
+    if (!f) continue
+    for (const k of Object.keys(z) as Array<keyof Flux>) z[k] = (z[k] || 0) + Number(f[k] || 0)
+  }
+  return z
+}
+
+/** Taux de marge des devis : sur les lignes au prix d'achat plausible quand l'info existe. */
+export function tauxMarge(f: Flux | null): number | null {
+  if (!f) return null
+  const base = f.devis_ht_marge ?? f.devis_ht
+  return base > 0 ? f.devis_marge / base : null
+}

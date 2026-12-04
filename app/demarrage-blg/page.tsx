@@ -19,6 +19,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type React from 'react'
+import Link from 'next/link'
 import { useAccess } from '@/components/AccessContext'
 import {
   ORGANISATIONS,
@@ -162,6 +163,11 @@ export default function DemarrageBlgPage() {
               <BoutonOnglet actif={onglet === 'parametres'} onClick={() => setOnglet('parametres')}>
                 Paramètres
               </BoutonOnglet>
+            )}
+            {support && (
+              <Link href="/demarrage-blg/monitoring" className="rounded-full bg-[#EFECE4] px-4 py-2 text-sm font-medium text-[#0B1220]">
+                📊 Monitoring du démarrage
+              </Link>
             )}
           </nav>
         </div>
