@@ -182,7 +182,7 @@ export default function CorrectionsFinales({ depot, onFermer, onEnregistre }: Pr
             <button type="button" className={btn} disabled={occupe} onClick={() => setAjoutOuvert(false)}>Annuler</button>
             <p className="w-full text-[11.5px] text-[#5E5A44]">
               {depot.statut === 'analyse'
-                ? 'La référence est ajoutée hors liste avec sa quantité finale (stock théorique = stock SAGE actuel du dépôt).'
+                ? 'La référence est ajoutée hors liste avec sa quantité finale ; stock théorique 0 (absente de la liste à la photo de l’inventaire), l’écart apparaît dans les écarts du dépôt.'
                 : `Sans quantité, l’agence la compte dans le ${depot.comptage_courant}e comptage en cours ; avec une quantité, elle est directement retenue.`}
             </p>
           </form>
