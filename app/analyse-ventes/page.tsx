@@ -18,6 +18,12 @@
 //      « Mesures » (quantité, CA HT, nombre de clients…), Top N, sous-totaux,
 //      part du CA ;
 //   4. des filtres complémentaires (agence, famille, marque, autres dates…).
+// 04/12/2026 (demande d'Arnaud) : source « Flux de documents » (CDC reconstituées :
+// expédié à la date du BL + reste à livrer à la date de livraison prévue, un BL
+// sans CDC formant sa propre CDC), case « Comparer à la même période N-1 »
+// (dimension « Période comparée »), dimension « Mois (sans l'année) », et trois
+// présentations du résultat : tableau, tableau croisé (ex. année en ligne, mois en
+// colonnes, évolution N / N-1) et graphe en barres ou en courbes.
 // Le résultat s'affiche en arborescence repliable avec sous-totaux, se trie
 // d'un clic et s'exporte sur Excel (groupes en plan, critères en tête).
 //
@@ -28,6 +34,7 @@
 // ============================================================================
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { supabase } from '@/lib/supabaseClient'
 
 // ── Types ───────────────────────────────────────────────────────────────────
@@ -67,6 +74,7 @@ type Filtre = {
   valeur: string
   valeur2: string
   valeurs: string[]
+  comparer_n1?: boolean
 }
 
 type Colonne = { code: string; libelle: string; type: TypeChamp }
@@ -94,6 +102,15 @@ type Definition = {
   top: number | null
   sous_totaux: boolean
   part_ca: boolean
+  affichage?: Affichage
+}
+
+/** Présentation du résultat (enregistrée avec l'analyse). */
+type Affichage = {
+  mode: 'tableau' | 'croise' | 'graphe'
+  colonne: string | null // dimension en colonnes (croisé) ou en abscisse (graphe)
+  mesure: string | null
+  graphe?: 'barres' | 'courbes'
 }
 
 type Modele = {
@@ -533,6 +550,144 @@ function construireLignes(
   return sortie
 }
 
+// ── Tableau croisé et graphe ────────────────────────────────────────────────
+
+/** Mesures qui s'additionnent (les taux, prix moyens et comptages distincts ne s'additionnent pas). */
+function mesureAdditive(c: Colonne) {
+  if (c.type === 'pourcent') return false
+  if (c.code === 'nb_lignes') return true
+  if (c.code.startsWith('nb_') || c.code === 'pu_moyen' || c.code === 'delai_moyen') return false
+  return c.type === 'montant' || c.type === 'nombre'
+}
+
+/** Palette catégorielle validée (ordre fixe, jamais recyclée) ; au-delà de 8 séries : « Autres ». */
+const PALETTE = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647']
+const GRIS_AUTRES = '#9c9c9c'
+
+type Croise = {
+  colonnes: string[]
+  lignes: { cle: string; libelle: string; valeurs: (number | null)[]; total: number | null }[]
+  totauxColonnes: (number | null)[]
+  total: number | null
+  additive: boolean
+  evolution: { libelle: string; valeurs: (number | null)[]; total: number | null } | null
+  libelleLignes: string
+  libelleColonne: string
+  mesure: Colonne
+}
+
+function construireCroise(res: Resultat, colonne: string, mesure: string): Croise | null {
+  const iCol = res.dimensions.findIndex((d) => d.code === colonne)
+  const iMes = res.mesures.findIndex((m) => m.code === mesure)
+  if (iCol < 0 || iMes < 0) return null
+  const n = res.dimensions.length
+  const mes = res.mesures[iMes]
+  const additive = mesureAdditive(mes)
+  const autres = res.dimensions.map((_, i) => i).filter((i) => i !== iCol)
+  const libelleDe = (v: unknown, i: number) => formatCellule(v, res.dimensions[i].type) || '(vide)'
+  const colSet = new Set<string>()
+  const lignesMap = new Map<string, { cle: string; libelle: string; cellules: Map<string, number> }>()
+  for (const l of res.lignes) {
+    const c = libelleDe(l[iCol], iCol)
+    colSet.add(c)
+    const cle = autres.map((i) => libelleDe(l[i], i)).join(' · ') || 'Total'
+    if (!lignesMap.has(cle)) lignesMap.set(cle, { cle, libelle: cle, cellules: new Map() })
+    const v = l[n + iMes]
+    if (v != null) {
+      const cell = lignesMap.get(cle)!.cellules
+      cell.set(c, (cell.get(c) ?? 0) + Number(v))
+    }
+  }
+  const tri = (a: string, b: string) => a.localeCompare(b, 'fr', { numeric: true })
+  const colonnes = Array.from(colSet).sort(tri)
+  const somme = (xs: (number | null)[]) => (xs.some((x) => x != null) ? xs.reduce<number>((s, x) => s + (x ?? 0), 0) : null)
+  const lignes = Array.from(lignesMap.values())
+    .sort((a, b) => tri(a.cle, b.cle))
+    .map((l) => {
+      const valeurs = colonnes.map((c) => (l.cellules.has(c) ? l.cellules.get(c)! : null))
+      return { cle: l.cle, libelle: l.libelle, valeurs, total: additive ? somme(valeurs) : null }
+    })
+  // « N-1 » avant « N » pour lire la comparaison dans l'ordre chronologique
+  if (autres.length === 1 && res.dimensions[autres[0]].code === 'periode_comparee') lignes.sort((a, b) => (a.cle === 'N-1' ? -1 : b.cle === 'N-1' ? 1 : 0))
+  const totauxColonnes = additive ? colonnes.map((_, j) => somme(lignes.map((l) => l.valeurs[j]))) : colonnes.map(() => null)
+  const total = res.total ? Number(res.total[iMes]) : additive ? somme(totauxColonnes) : null
+
+  // Évolution : lignes = une seule dimension « Période comparée » ou « Année », deux valeurs ou plus
+  let evolution: Croise['evolution'] = null
+  if (autres.length === 1 && ['periode_comparee', 'annee'].includes(res.dimensions[autres[0]].code) && lignes.length >= 2) {
+    const a = lignes[lignes.length - 2]
+    const b = lignes[lignes.length - 1]
+    const ev = (x: number | null, y: number | null) => (x == null || y == null || x === 0 ? null : ((y - x) / Math.abs(x)) * 100)
+    evolution = { libelle: `Évolution ${b.libelle} / ${a.libelle}`, valeurs: colonnes.map((_, j) => ev(a.valeurs[j], b.valeurs[j])), total: ev(a.total, b.total) }
+  }
+  return {
+    colonnes,
+    lignes,
+    totauxColonnes,
+    total,
+    additive,
+    evolution,
+    libelleLignes: autres.map((i) => res.dimensions[i].libelle).join(' · ') || 'Total',
+    libelleColonne: res.dimensions[iCol].libelle,
+    mesure: mes,
+  }
+}
+
+/** Données du graphe : une entrée par valeur de l'axe, une série par ligne du croisé (8 au plus + « Autres »). */
+function donneesGraphe(cr: Croise) {
+  const poids = (l: Croise['lignes'][number]) => l.valeurs.reduce<number>((s, v) => s + Math.abs(v ?? 0), 0)
+  const classees = [...cr.lignes].sort((a, b) => poids(b) - poids(a))
+  const gardees = new Set(classees.slice(0, classees.length > 8 ? 7 : 8).map((l) => l.cle))
+  // La couleur suit la série (ordre alphabétique / chronologique), pas son rang
+  const series = cr.lignes.filter((l) => gardees.has(l.cle)).map((l, i) => ({ cle: l.cle, couleur: PALETTE[i] }))
+  const reste = cr.lignes.filter((l) => !gardees.has(l.cle))
+  const avecAutres = reste.length > 0 && cr.additive
+  if (avecAutres) series.push({ cle: `Autres (${reste.length})`, couleur: GRIS_AUTRES })
+  const points = cr.colonnes.map((c, j) => {
+    const p: Record<string, string | number | null> = { x: c }
+    for (const l of cr.lignes) if (gardees.has(l.cle)) p[l.cle] = l.valeurs[j]
+    if (avecAutres) p[`Autres (${reste.length})`] = reste.reduce<number>((s, l) => s + (l.valeurs[j] ?? 0), 0)
+    return p
+  })
+  return { series, points, masquees: avecAutres ? 0 : reste.length }
+}
+
+async function exporterCroise(params: { titre: string; source: Source; cr: Croise; criteres: string[] }) {
+  const { cr } = params
+  const ExcelJS = (await import('exceljs')).default
+  const wb = new ExcelJS.Workbook()
+  wb.creator = 'Compagnon CEGECLIM — Analyse des ventes & devis'
+  const ws = wb.addWorksheet('Tableau croisé')
+  ws.addRow([params.titre]).font = { bold: true, size: 14 }
+  ws.addRow([`${params.source.libelle} — ${cr.mesure.libelle} — extrait le ${new Date().toLocaleString('fr-FR')}`]).font = { italic: true, color: { argb: 'FF64748B' } }
+  for (const c of params.criteres) ws.addRow([c])
+  ws.addRow([])
+  const entete = ws.addRow([`${cr.libelleLignes} \\ ${cr.libelleColonne}`, ...cr.colonnes, ...(cr.additive ? ['Total'] : [])])
+  entete.font = { bold: true, color: { argb: 'FFFFFFFF' } }
+  entete.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF245A9E' } }
+  const fmt = cr.mesure.type === 'montant' ? '#,##0.00' : cr.mesure.type === 'pourcent' ? '0.0' : '#,##0.##'
+  const ajouter = (libelle: string, vals: (number | null)[], total: number | null, format: string, gras = false) => {
+    const r = ws.addRow([libelle, ...vals, ...(cr.additive ? [total] : [])])
+    for (let i = 2; i <= vals.length + 2; i++) r.getCell(i).numFmt = format
+    if (gras) r.font = { bold: true }
+  }
+  for (const l of cr.lignes) ajouter(l.libelle, l.valeurs, l.total, fmt)
+  if (cr.additive && cr.lignes.length > 1) ajouter('Total', cr.totauxColonnes, cr.total, fmt, true)
+  if (cr.evolution) ajouter(`${cr.evolution.libelle} (%)`, cr.evolution.valeurs, cr.evolution.total, '+0.0;-0.0;0.0', true)
+  ws.getColumn(1).width = Math.min(60, Math.max(18, ...cr.lignes.map((l) => l.libelle.length + 2)))
+  for (let i = 2; i <= cr.colonnes.length + 2; i++) ws.getColumn(i).width = 14
+  const buf = await wb.xlsx.writeBuffer()
+  const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  const d = new Date()
+  const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  a.href = url
+  a.download = `Analyse_croise_${params.titre.replace(/[^A-Za-z0-9À-ÿ]+/g, '_').slice(0, 50)}_${stamp}.xlsx`
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
 // ── Export Excel ────────────────────────────────────────────────────────────
 
 async function exporterExcel(params: {
@@ -640,6 +795,8 @@ export default function AnalyseVentesPage() {
   // Définition de l'analyse
   const [clients, setClients] = useState<string[]>([])
   const [periode, setPeriode] = useState<{ operateur: 'periode' | 'entre'; valeur: string; valeur2: string }>({ operateur: 'periode', valeur: 'annee_en_cours', valeur2: '' })
+  const [comparerN1, setComparerN1] = useState(false) // lire aussi la même période un an plus tôt
+  const [affichage, setAffichage] = useState<Affichage>({ mode: 'tableau', colonne: null, mesure: null, graphe: 'barres' })
   const [horsStat, setHorsStat] = useState(true) // exclure les articles hors statistique
   const [dimensions, setDimensions] = useState<string[]>([])
   const [mesures, setMesures] = useState<string[]>([])
@@ -714,6 +871,7 @@ export default function AnalyseVentesPage() {
     setMesures((m) => {
       const g = garder(m)
       if (g.length) return g
+      if (s.code === 'flux') return ['quantite', 'qte_expediee', 'qte_a_livrer']
       return s.famille === 'devis' ? ['nb_devis', 'montant_ht', 'montant_transforme', 'taux_transfo_60j'] : ['quantite', 'montant_ht']
     })
     setFiltres((fs) => fs.filter((f) => s.champs.some((x) => x.code === f.champ)))
@@ -743,8 +901,9 @@ export default function AnalyseVentesPage() {
   /** Filtres envoyés au serveur : période + clients + hors statistique + filtres complémentaires. */
   const filtresComplets = useCallback((): Omit<Filtre, 'id'>[] => {
     const liste: Omit<Filtre, 'id'>[] = []
-    if (periode.operateur === 'periode' && periode.valeur) liste.push({ champ: 'date_ref', operateur: 'periode', valeur: periode.valeur, valeur2: '', valeurs: [] })
-    if (periode.operateur === 'entre' && periode.valeur && periode.valeur2) liste.push({ champ: 'date_ref', operateur: 'entre', valeur: periode.valeur, valeur2: periode.valeur2, valeurs: [] })
+    const n1 = comparerN1 ? { comparer_n1: true } : {}
+    if (periode.operateur === 'periode' && periode.valeur) liste.push({ champ: 'date_ref', operateur: 'periode', valeur: periode.valeur, valeur2: '', valeurs: [], ...n1 })
+    if (periode.operateur === 'entre' && periode.valeur && periode.valeur2) liste.push({ champ: 'date_ref', operateur: 'entre', valeur: periode.valeur, valeur2: periode.valeur2, valeurs: [], ...n1 })
     if (clients.length) liste.push({ champ: 'code_client', operateur: 'parmi', valeur: '', valeur2: '', valeurs: clients })
     if (horsStat) liste.push({ champ: 'hors_statistique', operateur: 'est', valeur: 'Non', valeur2: '', valeurs: [] })
     // Un filtre dont le champ n'existe plus dans le catalogue (page ouverte avant une mise à jour,
@@ -755,7 +914,7 @@ export default function AnalyseVentesPage() {
       liste.push({ champ: f.champ, operateur: f.operateur, valeur: f.valeur, valeur2: f.valeur2, valeurs })
     }
     return liste
-  }, [periode, clients, horsStat, filtres, champParCode])
+  }, [periode, comparerN1, clients, horsStat, filtres, champParCode])
 
   const signature = JSON.stringify({ sourceCode, dimensions, mesures, top, sousTotaux, f: filtresComplets() })
 
@@ -809,6 +968,8 @@ export default function AnalyseVentesPage() {
     const fs = d.filtres ?? []
     const per = fs.find((f) => f.champ === 'date_ref')
     setPeriode(per ? { operateur: per.operateur === 'entre' ? 'entre' : 'periode', valeur: per.valeur ?? '', valeur2: per.valeur2 ?? '' } : { operateur: 'periode', valeur: '', valeur2: '' })
+    setComparerN1(!!per?.comparer_n1)
+    setAffichage(d.affichage ?? { mode: 'tableau', colonne: null, mesure: null, graphe: 'barres' })
     const cl = fs.find((f) => f.champ === 'code_client')
     // Les modèles partagés ne fixent pas de client : on garde ceux déjà choisis
     if (cl && cl.valeurs?.length) setClients(cl.valeurs)
@@ -832,6 +993,7 @@ export default function AnalyseVentesPage() {
     top,
     sous_totaux: sousTotaux,
     part_ca: partCa,
+    affichage,
   })
 
   const enregistrerModele = async (commeNouveau: boolean) => {
@@ -876,13 +1038,13 @@ export default function AnalyseVentesPage() {
 
   const criteres = useMemo(() => {
     if (!source) return []
-    const l: string[] = [`${source.date_libelle} : ${libellePeriode}`]
+    const l: string[] = [`${source.date_libelle} : ${libellePeriode}${comparerN1 ? ' + même période N-1' : ''}`]
     l.push(clients.length ? `Clients : ${clients.join(', ')}` : 'Clients : tous (périmètre de l’utilisateur)')
     if (horsStat) l.push('Articles hors statistique exclus')
     for (const f of filtres.filter((x) => champParCode.has(x.champ) && filtreComplet(x))) l.push(decrireFiltre(f, champParCode.get(f.champ)))
     if (top) l.push(`Top ${top}`)
     return l
-  }, [source, libellePeriode, clients, horsStat, filtres, champParCode, top])
+  }, [source, libellePeriode, comparerN1, clients, horsStat, filtres, champParCode, top])
 
   const titreAnalyse = modeleActif?.nom ?? (source ? `${source.libelle} par ${dimensions.map((d) => champParCode.get(d)?.libelle ?? d).join(' › ') || 'total'}` : '')
 
@@ -915,6 +1077,25 @@ export default function AnalyseVentesPage() {
     setRepliees(s)
   }
 
+  // Présentation croisée / graphe : colonne et mesure effectives
+  const colonneEff = useMemo(() => {
+    if (!resultat?.executee || resultat.dimensions.length === 0) return null
+    const codes = resultat.dimensions.map((d) => d.code)
+    if (affichage.colonne && codes.includes(affichage.colonne)) return affichage.colonne
+    return ['mois_num', 'mois', 'annee'].find((c) => codes.includes(c)) ?? codes[codes.length - 1]
+  }, [resultat, affichage.colonne])
+  const mesureEff = useMemo(() => {
+    if (!resultat?.executee || resultat.mesures.length === 0) return null
+    const codes = resultat.mesures.map((m) => m.code)
+    return affichage.mesure && codes.includes(affichage.mesure) ? affichage.mesure : codes[0]
+  }, [resultat, affichage.mesure])
+  const croise = useMemo(
+    () => (resultat?.executee && colonneEff && mesureEff && affichage.mode !== 'tableau' ? construireCroise(resultat, colonneEff, mesureEff) : null),
+    [resultat, colonneEff, mesureEff, affichage.mode],
+  )
+  const graphe = useMemo(() => (croise ? donneesGraphe(croise) : null), [croise])
+  const presentationPossible = !!resultat?.executee && resultat.dimensions.length > 0 && resultat.mesures.length > 0
+
   // ── Rendu ──
   if (erreurCatalogue) {
     return (
@@ -943,8 +1124,8 @@ export default function AnalyseVentesPage() {
               <div className="text-sm font-black uppercase tracking-wide text-[#245A9E]">Mon activité</div>
               <h1 className="mt-1 text-3xl font-black">Analyse des ventes &amp; devis</h1>
               <p className="mt-2 max-w-3xl text-sm text-slate-600">
-                Choisissez ce que vous analysez (factures, BL, commandes ou devis), le ou les clients et la période, puis le niveau de lecture : famille macro, famille,
-                article, mois… Le résultat se trie, se replie et s&apos;exporte sur Excel.
+                Choisissez ce que vous analysez (factures, BL, commandes, flux de documents ou devis), le ou les clients et la période, puis le niveau de lecture : famille
+                macro, famille, article, mois… Le résultat se lit en tableau, en tableau croisé ou en graphe, et s&apos;exporte sur Excel.
                 {catalogue?.droits.perimetre_limite && ' Seuls les clients de votre périmètre sont pris en compte.'}
               </p>
             </div>
@@ -1032,8 +1213,8 @@ export default function AnalyseVentesPage() {
         {catalogue && (
           <>
             {/* Étape 1 */}
-            <Etape numero={1} titre="Qu'analysez-vous ?" aide="Le choix fixe la date de lecture : date de facture, du BL, de la commande ou du devis.">
-              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+            <Etape numero={1} titre="Qu'analysez-vous ?" aide="Le choix fixe la date de lecture : date de facture, du BL, de la commande, d'expédition ou de livraison prévue (flux), ou du devis.">
+              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
                 {catalogue.sources.map((s) => (
                   <button
                     key={s.code}
@@ -1086,6 +1267,23 @@ export default function AnalyseVentesPage() {
                           </>
                         )}
                       </div>
+                      <label className="flex items-start gap-2 text-sm text-slate-700">
+                        <input
+                          type="checkbox"
+                          className="mt-1"
+                          checked={comparerN1}
+                          onChange={(e) => {
+                            setComparerN1(e.target.checked)
+                            // La dimension « Période comparée » sépare N et N-1 : on la propose en tête
+                            if (e.target.checked && source.champs.some((c) => c.code === 'periode_comparee')) setDimensions((d) => (d.includes('periode_comparee') ? d : ['periode_comparee', ...d]))
+                            if (!e.target.checked) setDimensions((d) => d.filter((x) => x !== 'periode_comparee'))
+                          }}
+                        />
+                        <span>
+                          Comparer à la même période un an plus tôt (N-1)
+                          <span className="block text-xs text-slate-500">La période choisie et la même période N-1 sont lues ensemble ; « Période comparée (N / N-1) » les distingue, même à cheval sur deux années.</span>
+                        </span>
+                      </label>
                       <label className="flex items-center gap-2 text-sm text-slate-700">
                         <input type="checkbox" checked={horsStat} onChange={(e) => setHorsStat(e.target.checked)} />
                         Exclure les articles hors statistique (port, prestations…)
@@ -1335,7 +1533,7 @@ export default function AnalyseVentesPage() {
                   )}
                   {resultatPerime && <div className="rounded-lg bg-blue-50 px-3 py-1.5 text-xs text-blue-800">Les choix ont changé : relancez l&apos;analyse pour mettre à jour.</div>}
                   <div className="ml-auto flex flex-wrap items-center gap-2">
-                    {resultat.sous_totaux.length > 0 && (
+                    {affichage.mode === 'tableau' && resultat.sous_totaux.length > 0 && (
                       <div className="flex items-center gap-1 text-xs">
                         <span className="text-slate-500">Afficher :</span>
                         {resultat.dimensions.slice(0, -1).map((d, i) => (
@@ -1351,7 +1549,9 @@ export default function AnalyseVentesPage() {
                     <button
                       disabled={!resultat.total && lignes.length === 0}
                       onClick={() =>
-                        exporterExcel({
+                        affichage.mode !== 'tableau' && croise
+                          ? exporterCroise({ titre: titreAnalyse, source, cr: croise, criteres })
+                          : exporterExcel({
                           titre: titreAnalyse,
                           source,
                           res: resultat,
@@ -1368,6 +1568,162 @@ export default function AnalyseVentesPage() {
                   </div>
                 </div>
 
+                {presentationPossible && (
+                  <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 bg-slate-50 px-4 py-2 text-sm">
+                    <span className="text-xs font-black uppercase tracking-wide text-slate-500">Présentation</span>
+                    <div className="flex overflow-hidden rounded-lg border border-slate-300 bg-white">
+                      {(
+                        [
+                          ['tableau', '☰ Tableau'],
+                          ['croise', '▦ Tableau croisé'],
+                          ['graphe', '📊 Graphe'],
+                        ] as const
+                      ).map(([m, lib]) => (
+                        <button key={m} onClick={() => setAffichage((a) => ({ ...a, mode: m }))} className={`px-3 py-1 text-xs font-bold ${affichage.mode === m ? 'bg-[#245A9E] text-white' : 'hover:bg-slate-100'}`}>
+                          {lib}
+                        </button>
+                      ))}
+                    </div>
+                    {affichage.mode !== 'tableau' && (
+                      <>
+                        <label className="flex items-center gap-1.5 text-xs text-slate-600">
+                          {affichage.mode === 'croise' ? 'En colonnes' : 'En abscisse'}
+                          <select value={colonneEff ?? ''} onChange={(e) => setAffichage((a) => ({ ...a, colonne: e.target.value }))} className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-xs">
+                            {resultat.dimensions.map((d) => (
+                              <option key={d.code} value={d.code}>
+                                {d.libelle}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="flex items-center gap-1.5 text-xs text-slate-600">
+                          Mesure
+                          <select value={mesureEff ?? ''} onChange={(e) => setAffichage((a) => ({ ...a, mesure: e.target.value }))} className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-xs">
+                            {resultat.mesures.map((m) => (
+                              <option key={m.code} value={m.code}>
+                                {m.libelle}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        {affichage.mode === 'graphe' && (
+                          <div className="flex overflow-hidden rounded-lg border border-slate-300 bg-white">
+                            {(
+                              [
+                                ['barres', 'Barres'],
+                                ['courbes', 'Courbes'],
+                              ] as const
+                            ).map(([g, lib]) => (
+                              <button key={g} onClick={() => setAffichage((a) => ({ ...a, graphe: g }))} className={`px-2.5 py-1 text-xs font-bold ${(affichage.graphe ?? 'barres') === g ? 'bg-slate-700 text-white' : 'hover:bg-slate-100'}`}>
+                                {lib}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        <span className="text-xs text-slate-500">
+                          Lignes / séries : {croise?.libelleLignes ?? '—'}
+                          {resultat.dimensions.length === 1 && ' (ajoutez un 2ᵉ regroupement, ex. Année ou Période comparée, pour comparer)'}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {affichage.mode === 'croise' && croise && (
+                  <div className="max-h-[70vh] overflow-auto">
+                    <table className="min-w-full border-separate border-spacing-0 text-sm">
+                      <thead className="sticky top-0 z-10 bg-slate-100">
+                        <tr>
+                          <th className="sticky left-0 z-20 whitespace-nowrap border-b border-slate-200 bg-slate-100 px-3 py-2 text-left text-xs font-black uppercase tracking-wide text-slate-600">
+                            {croise.libelleLignes} \ {croise.libelleColonne}
+                          </th>
+                          {croise.colonnes.map((c) => (
+                            <th key={c} className="whitespace-nowrap border-b border-slate-200 px-3 py-2 text-right text-xs font-black uppercase tracking-wide text-slate-600">
+                              {c}
+                            </th>
+                          ))}
+                          {croise.additive && <th className="whitespace-nowrap border-b border-slate-200 px-3 py-2 text-right text-xs font-black uppercase tracking-wide text-slate-700">Total</th>}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {croise.lignes.slice(0, 2000).map((l) => (
+                          <tr key={l.cle} className="odd:bg-white even:bg-slate-50/60 hover:bg-blue-50/50">
+                            <td className="sticky left-0 whitespace-nowrap border-b border-slate-100 bg-inherit px-3 py-1.5 font-semibold">{l.libelle}</td>
+                            {l.valeurs.map((v, j) => (
+                              <td key={j} className="whitespace-nowrap border-b border-slate-100 px-3 py-1.5 text-right tabular-nums">
+                                {formatCellule(v, croise.mesure.type)}
+                              </td>
+                            ))}
+                            {croise.additive && <td className="whitespace-nowrap border-b border-slate-100 px-3 py-1.5 text-right font-bold tabular-nums">{formatCellule(l.total, croise.mesure.type)}</td>}
+                          </tr>
+                        ))}
+                        {croise.evolution && (
+                          <tr className="bg-[#EFF4FA] font-bold">
+                            <td className="sticky left-0 whitespace-nowrap border-b border-slate-200 bg-[#EFF4FA] px-3 py-1.5">{croise.evolution.libelle}</td>
+                            {[...croise.evolution.valeurs, ...(croise.additive ? [croise.evolution.total] : [])].map((v, j) => (
+                              <td key={j} className="whitespace-nowrap border-b border-slate-200 px-3 py-1.5 text-right tabular-nums text-slate-800">
+                                {v == null ? '' : `${v > 0 ? '▲ +' : v < 0 ? '▼ ' : ''}${fmtPct.format(v)} %`}
+                              </td>
+                            ))}
+                          </tr>
+                        )}
+                      </tbody>
+                      {croise.additive && croise.lignes.length > 1 && (
+                        <tfoot className="sticky bottom-0 bg-slate-200 font-black">
+                          <tr>
+                            <td className="sticky left-0 whitespace-nowrap border-t border-slate-300 bg-slate-200 px-3 py-2">Total</td>
+                            {croise.totauxColonnes.map((v, j) => (
+                              <td key={j} className="whitespace-nowrap border-t border-slate-300 px-3 py-2 text-right tabular-nums">
+                                {formatCellule(v, croise.mesure.type)}
+                              </td>
+                            ))}
+                            <td className="whitespace-nowrap border-t border-slate-300 px-3 py-2 text-right tabular-nums">{formatCellule(croise.total, croise.mesure.type)}</td>
+                          </tr>
+                        </tfoot>
+                      )}
+                    </table>
+                    {!croise.additive && <div className="p-3 text-xs text-slate-500">{croise.mesure.libelle} ne s&apos;additionne pas : pas de totaux de lignes ni de colonnes.</div>}
+                  </div>
+                )}
+
+                {affichage.mode === 'graphe' && croise && graphe && (
+                  <div className="p-4">
+                    <div className="mb-2 text-sm font-bold text-slate-700">
+                      {croise.mesure.libelle} par {croise.libelleColonne.toLowerCase()}
+                      {croise.libelleLignes !== 'Total' && <span className="font-normal text-slate-500"> — séries : {croise.libelleLignes}</span>}
+                    </div>
+                    <div className="h-[460px] w-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        {(affichage.graphe ?? 'barres') === 'barres' ? (
+                          <BarChart data={graphe.points} margin={{ top: 8, right: 16, bottom: 8, left: 8 }} barGap={2} barCategoryGap="20%">
+                            <CartesianGrid vertical={false} stroke="#e5e7eb" />
+                            <XAxis dataKey="x" tick={{ fontSize: 11, fill: '#475569' }} tickLine={false} axisLine={{ stroke: '#cbd5e1' }} interval={0} angle={croise.colonnes.length > 12 ? -35 : 0} textAnchor={croise.colonnes.length > 12 ? 'end' : 'middle'} height={croise.colonnes.length > 12 ? 70 : 30} />
+                            <YAxis tick={{ fontSize: 11, fill: '#475569' }} tickLine={false} axisLine={false} tickFormatter={(v: number) => fmtNombre.format(v)} width={80} />
+                            <Tooltip cursor={{ fill: 'rgba(36,90,158,0.06)' }} formatter={(v) => formatCellule(v, croise.mesure.type)} />
+                            {graphe.series.length > 1 && <Legend wrapperStyle={{ fontSize: 12 }} />}
+                            {graphe.series.map((se) => (
+                              <Bar key={se.cle} dataKey={se.cle} name={se.cle} fill={se.couleur} radius={[4, 4, 0, 0]} maxBarSize={48} />
+                            ))}
+                          </BarChart>
+                        ) : (
+                          <LineChart data={graphe.points} margin={{ top: 8, right: 16, bottom: 8, left: 8 }}>
+                            <CartesianGrid vertical={false} stroke="#e5e7eb" />
+                            <XAxis dataKey="x" tick={{ fontSize: 11, fill: '#475569' }} tickLine={false} axisLine={{ stroke: '#cbd5e1' }} interval={0} angle={croise.colonnes.length > 12 ? -35 : 0} textAnchor={croise.colonnes.length > 12 ? 'end' : 'middle'} height={croise.colonnes.length > 12 ? 70 : 30} />
+                            <YAxis tick={{ fontSize: 11, fill: '#475569' }} tickLine={false} axisLine={false} tickFormatter={(v: number) => fmtNombre.format(v)} width={80} />
+                            <Tooltip formatter={(v) => formatCellule(v, croise.mesure.type)} />
+                            {graphe.series.length > 1 && <Legend wrapperStyle={{ fontSize: 12 }} />}
+                            {graphe.series.map((se) => (
+                              <Line key={se.cle} type="monotone" dataKey={se.cle} name={se.cle} stroke={se.couleur} strokeWidth={2} dot={{ r: 4 }} activeDot={{ r: 6 }} connectNulls />
+                            ))}
+                          </LineChart>
+                        )}
+                      </ResponsiveContainer>
+                    </div>
+                    {graphe.masquees > 0 && <div className="mt-2 text-xs text-slate-500">Les 8 séries les plus importantes sont tracées ({graphe.masquees} autres masquées) ; le tableau croisé les montre toutes.</div>}
+                  </div>
+                )}
+
+                {affichage.mode === 'tableau' && (
                 <div className="max-h-[70vh] overflow-auto">
                   <table className="min-w-full border-separate border-spacing-0 text-sm">
                     <thead className="sticky top-0 z-10 bg-slate-100">
@@ -1465,6 +1821,7 @@ export default function AnalyseVentesPage() {
                     </div>
                   )}
                 </div>
+                )}
               </section>
             )}
           </>
