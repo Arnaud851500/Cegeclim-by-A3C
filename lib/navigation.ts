@@ -58,6 +58,9 @@
 // bloc Projet BLG (can_projetblg). Migration 20261029d_portefeuille_blg_sage.sql.
 // ÉVOLUTION (2026-11-16) : « Requêteur » (/admin/requeteur, can_autorisation) ajouté au bloc Admin —
 // requêtes métier à la volée avec alerte de requête lourde et export Excel (migration 20261116c_requeteur_metier.sql).
+// ÉVOLUTION (2026-12-04) : « Démarrage BLG – tickets » (/demarrage-blg) ajouté au bloc Projet BLG,
+// ouvert à tout utilisateur connecté (pas d'accessKey) ; le support démarrage (can_projetblg,
+// admins, intervenants déclarés) traite les tickets. Migration 20261204c_demarrage_blg_tickets.sql.
 // ÉVOLUTION (2026-11-15) : « Flux de données » (/admin/flux-donnees, can_autorisation) ajouté au bloc Admin —
 // schéma en couches sources → Supabase → Vercel avec état des synchronisations (migration 20261115a_admin_flux_donnees.sql).
 // ÉVOLUTION (2026-11-01) : « Inventaire – pilotage achats » (/stock/inventaire, can_appro) et
@@ -323,6 +326,7 @@ export const NAV_BLOCS: NavBloc[] = [
       { label: 'Fournisseurs SAGE – BLG', path: '/controle-sage-blg/fournisseur-sage-blg', activeLabel: 'Contrôle cohérence Fournisseur SAGE-BLG', accessKey: 'can_projetblg', description: 'Contrôle de cohérence fournisseurs et articles entre SAGE et BLG.' },
       { label: 'Rapprochement SAGE-BLG', path: '/controle-sage-blg/rapprochement-sage-blg', activeLabel: 'Rapprochement Sage-BLG, CDC, CDF, Stocks', accessKey: 'can_projetblg', description: 'Contrôle de cohérence SAGE-BLG CDC, CDF, Stock' },
       { label: 'Portefeuille BLG – SAGE', path: '/controle-sage-blg/portefeuille-blg-sage', activeLabel: 'Portefeuille BLG ↔ SAGE', accessKey: 'can_projetblg', description: 'Ventes (CDC) et achats (CDF) : commandes BLG ouvertes, terminées encore ouvertes dans SAGE et archivées × situation dans SAGE, plus les commandes SAGE absentes de BLG et les PL / BL / BR sans CDC — cases à corriger chaque jour, listes et export.' },
+      { label: 'Démarrage BLG – tickets', path: '/demarrage-blg', activeLabel: 'Démarrage BLG — tickets', description: 'Signaler un blocage ou une demande au démarrage de BLG (photo, capture, PDF), suivre ses tickets ; le support démarrage les prend en charge et les résout.' },
       { label: 'Flux des CDC SAGE', path: '/controle-sage-blg/flux-cdc-sage', activeLabel: 'Flux des CDC SAGE (suppressions / modifications)', accessKey: 'can_projetblg', description: 'Suppressions et modifications des commandes clients SAGE, datées à chaque import, et leur répercussion dans BLG.' },
       
     ],
@@ -411,7 +415,9 @@ export function isPathAllowed(pathname: string, rights: AccessRights) {
 export function hasStandardMenuAccess(rights: AccessRights) {
   return NAV_BLOCS
     .filter((bloc) => bloc.id !== 'financement')
-    .some((bloc) => bloc.pages.some((page) => isPageAllowed(page, rights)))
+    // (04/12/2026) Les écrans ouverts à tous (sans accessKey, ex. Démarrage BLG)
+    // ne comptent pas : un profil « aides financières » pur reste isolé.
+    .some((bloc) => bloc.pages.some((page) => Boolean(page.accessKey) && isPageAllowed(page, rights)))
 }
 
 export function pageTitleFor(page: NavPage) {
