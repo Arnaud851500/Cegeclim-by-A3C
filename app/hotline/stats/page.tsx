@@ -178,7 +178,7 @@ export default function HotlineStatsPage() {
                 { label: '1re action (médiane)', value: fmtHeures(stats.delai_premiere_action_h?.mediane), sub: `moy. ${fmtHeures(stats.delai_premiere_action_h?.moyenne)}` },
                 { label: 'Résolution (médiane)', value: fmtHeures(stats.delai_resolution_h?.mediane), sub: `moy. ${fmtHeures(stats.delai_resolution_h?.moyenne)}` },
                 { label: 'Résolus au niveau 1', value: stats.taux_resolution_n1 === null ? '—' : `${String(stats.taux_resolution_n1).replace('.', ',')} %` },
-                { label: 'Escaladés N2 / N3', value: String((stats.par_niveau['2'] || 0) + (stats.par_niveau['3'] || 0)) },
+                { label: 'Escaladés (Itinérant, Technicien, Philippe V., Gilarno)', value: String((stats.par_niveau['2'] || 0) + (stats.par_niveau['3'] || 0)) },
               ].map((k) => (
                 <div key={k.label} className="rounded-xl border border-[#E2DFD8] bg-white px-4 py-3">
                   <div className="text-[11px] font-semibold uppercase tracking-[0.05em] text-slate-500">{k.label}</div>

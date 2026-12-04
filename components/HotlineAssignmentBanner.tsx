@@ -23,6 +23,7 @@ import type React from 'react'
 import { createPortal } from 'react-dom'
 import { usePathname, useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabaseClient'
+import { libelleNiveau } from '@/lib/hotline'
 
 type AlerteHotline = {
   id: string
@@ -47,8 +48,8 @@ function titre(a: AlerteHotline) {
   const qui = a.auteur_nom || 'Quelqu’un'
   if (a.type === 'RAPPEL') return `📞 ${qui} vous demande de rappeler un client — ticket ${a.numero}`
   if (a.type === 'TRANSFERT') return `☀️ ${qui} vous a transféré le ticket ${a.numero}`
-  if (a.type === 'REDESCENTE') return `↩️ ${qui} vous a renvoyé le ticket ${a.numero} (niveau ${a.niveau ?? 1})`
-  return `🎧 ${qui} vous a escaladé le ticket ${a.numero} (niveau ${a.niveau ?? 2})`
+  if (a.type === 'REDESCENTE') return `↩️ ${qui} vous a renvoyé le ticket ${a.numero} (${libelleNiveau(a.niveau ?? 1, a.filiere)})`
+  return `🎧 ${qui} vous a escaladé le ticket ${a.numero} (${libelleNiveau(a.niveau ?? 2, a.filiere)})`
 }
 
 function detail(a: AlerteHotline, max: number) {

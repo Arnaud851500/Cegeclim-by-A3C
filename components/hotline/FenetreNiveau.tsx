@@ -12,7 +12,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react'
-import type { Collaborateurs, Destinataire } from '@/lib/hotline'
+import { libelleNiveau, type Collaborateurs, type Destinataire } from '@/lib/hotline'
 
 export default function FenetreNiveau({
   mode,
@@ -52,7 +52,7 @@ export default function FenetreNiveau({
 
   const choisi = candidats.find((c) => c.email === email) || null
   const valide = !obligatoire || Boolean(choisi)
-  const titre = mode === 'escalade' ? `Escalader au niveau ${cible}` : `Redescendre le ticket au niveau ${cible}`
+  const titre = mode === 'escalade' ? `Escalader vers ${libelleNiveau(cible, filiere)}` : `Redescendre le ticket vers ${libelleNiveau(cible, filiere)}`
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(6,10,18,0.55)] p-4" onClick={onFermer}>
@@ -65,7 +65,7 @@ export default function FenetreNiveau({
         </div>
         <div className="space-y-3 p-5">
           <label className="block text-[11px] font-semibold text-slate-500">
-            {mode === 'escalade' ? `Collaborateur N${cible}${obligatoire ? ' (obligatoire)' : ''}` : `Collaborateur N${cible} (facultatif)`}
+            {mode === 'escalade' ? `Collaborateur ${libelleNiveau(cible, filiere)}${obligatoire ? ' (obligatoire)' : ''}` : `Collaborateur ${libelleNiveau(cible, filiere)} (facultatif)`}
             <select
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -93,7 +93,7 @@ export default function FenetreNiveau({
           ) : null}
           {!candidats.length ? (
             <p className="rounded-lg border border-[#EBD8AE] bg-[#FDF7EA] px-3 py-2 text-[12px] text-[#6B470E]">
-              Aucun collaborateur n’a la fonction hotline N{cible}. Elle se déclare dans Autorisations › Utilisateurs › Hotline.
+              Aucun collaborateur n’a la fonction hotline {libelleNiveau(cible, filiere)} (N{cible}). Elle se déclare dans Autorisations › Utilisateurs › Hotline.
             </p>
           ) : null}
           <label className="block text-[11px] font-semibold text-slate-500">
@@ -116,7 +116,7 @@ export default function FenetreNiveau({
             onClick={() => onValider({ destinataire: choisi ? { email: choisi.email, nom: choisi.nom } : null, motif: motif.trim() })}
             className={`rounded-lg px-4 py-2 text-[13px] font-bold text-white disabled:opacity-40 ${mode === 'escalade' ? 'bg-[#C1683C]' : 'bg-[#1E4E8C]'}`}
           >
-            {busy ? '…' : mode === 'escalade' ? `Escalader au N${cible}` : `Redescendre au N${cible}`}
+            {busy ? '…' : mode === 'escalade' ? `Escalader vers ${libelleNiveau(cible, filiere)}` : `Redescendre vers ${libelleNiveau(cible, filiere)}`}
           </button>
         </div>
       </div>

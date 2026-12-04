@@ -62,6 +62,7 @@ import {
   fmtTel,
   issueRequise,
   libelleFiliere,
+  libelleNiveau,
   libelleGamme,
   libelleMotif,
   libelleNature,
@@ -395,7 +396,7 @@ function HotlineTickets() {
     <div className="min-h-screen bg-[#F4F3F0] pb-16">
       <HotlineHeader
         titre="Tickets"
-        sousTitre="Suivi des tickets ouverts, escalades niveau 2 / niveau 3 et historique"
+        sousTitre={`Suivi des tickets ouverts, escalades ${libelleNiveau(2, filiere === 'TOUTES' ? null : filiere)} / ${libelleNiveau(3, filiere === 'TOUTES' ? null : filiere)} et historique`}
         actions={
           <>
             <button
@@ -471,9 +472,9 @@ function HotlineTickets() {
           </select>
           <select value={niveau} onChange={(e) => setNiveau(Number(e.target.value))} className="h-8 rounded-lg border border-[#D8D3C8] bg-white px-2 text-[13px]">
             <option value={0}>Tous niveaux</option>
-            <option value={1}>Niveau 1</option>
-            <option value={2}>Niveau 2</option>
-            <option value={3}>Niveau 3</option>
+            <option value={1}>{libelleNiveau(1, filiere === 'TOUTES' ? null : filiere)}</option>
+            <option value={2}>{libelleNiveau(2, filiere === 'TOUTES' ? null : filiere)}</option>
+            <option value={3}>{libelleNiveau(3, filiere === 'TOUTES' ? null : filiere)}</option>
           </select>
           <label className="flex shrink-0 items-center gap-1.5 text-[12px] text-slate-600">
             <input type="checkbox" checked={mesTickets} onChange={(e) => setMesTickets(e.target.checked)} className="h-3.5 w-3.5 accent-[#B4761A]" />
@@ -685,7 +686,7 @@ function HotlineTickets() {
                         <td className={`px-3 py-1.5 text-slate-600 ${selectedId ? '' : 'max-w-[220px]'}`}>
                           <div className="line-clamp-2">{[t.chantier, t.numero_serie].filter(Boolean).join(' · ') || '—'}</div>
                         </td>
-                        <td className="px-3 py-1.5 text-center font-semibold">N{t.niveau}</td>
+                        <td className="px-3 py-1.5 text-center font-semibold">{libelleNiveau(t.niveau, t.filiere)}</td>
                         <td className={`px-3 py-1.5 text-[12px] text-slate-500 ${compact}`}>{t.assigne_a ? nomCollaborateur(t.assigne_a, collaborateurs) : '—'}</td>
                         <td className={`px-3 py-1.5 text-right text-slate-600 ${compact}`}>{fmtDuree(t.opened_at, t.resolved_at || t.closed_at || new Date().toISOString())}</td>
                       </tr>
@@ -839,7 +840,7 @@ function FicheTicket({
       <div className="flex items-start justify-between gap-2 border-b border-[#EFEDE8] px-4 py-3">
         <div>
           <div className="flex items-center gap-2 text-[16px] font-bold text-slate-900">
-            {ticket.numero} <Pastille {...styleStatut(ticket.statut)} /> <span className="text-[13px] text-slate-500">N{ticket.niveau}</span>
+            {ticket.numero} <Pastille {...styleStatut(ticket.statut)} /> <span className="text-[13px] text-slate-500">{libelleNiveau(ticket.niveau, ticket.filiere)}</span>
             {ticket.est_test ? <span className="rounded bg-[#5F6670] px-1.5 py-px text-[10px] font-bold text-white">TICKET TEST</span> : null}
           </div>
           <div className="text-[12px] text-slate-500">
@@ -994,11 +995,11 @@ function FicheTicket({
           {actif ? (
             <>
               <button type="button" disabled={busy || ticket.niveau >= 3} onClick={() => setFenetreNiveau('escalade')} className={`${bouton} bg-[#C1683C] text-white`}>
-                Escalader N{Math.min(3, ticket.niveau + 1)}
+                Escalader vers {libelleNiveau(Math.min(3, ticket.niveau + 1), ticket.filiere)}
               </button>
               {ticket.niveau >= 2 ? (
                 <button type="button" disabled={busy} onClick={() => setFenetreNiveau('redescente')} className={`${bouton} bg-[#1E4E8C] text-white`}>
-                  Redescendre N{ticket.niveau - 1}
+                  Redescendre vers {libelleNiveau(ticket.niveau - 1, ticket.filiere)}
                 </button>
               ) : null}
               <button

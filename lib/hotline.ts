@@ -482,6 +482,26 @@ export function libelleFiliere(value: string | null | undefined) {
   return FILIERES.find((f) => f.value === value)?.label || String(value || '—')
 }
 
+/**
+ * (04/12/2026) Libellés des niveaux d'escalade, par filière (choix d'Arnaud) :
+ *  - Thermie : N1 Hotliner, N2 Itinérant, N3 Philippe V.
+ *  - Soleil  : N1 Hotliner, N2 Technicien, N3 Gilarno
+ * Sans filière (filtre « Toutes filières ») : les deux libellés réunis.
+ * La valeur stockée reste le numéro (1 / 2 / 3).
+ */
+export const NIVEAUX_LIBELLES: Record<'THERMIQUE' | 'PV', Record<1 | 2 | 3, string>> = {
+  THERMIQUE: { 1: 'Hotliner', 2: 'Itinérant', 3: 'Philippe V.' },
+  PV: { 1: 'Hotliner', 2: 'Technicien', 3: 'Gilarno' },
+}
+
+export function libelleNiveau(niveau: number | null | undefined, filiere?: string | null) {
+  const n = Math.min(3, Math.max(1, Number(niveau) || 1)) as 1 | 2 | 3
+  if (filiere === 'THERMIQUE' || filiere === 'PV') return NIVEAUX_LIBELLES[filiere][n]
+  const t = NIVEAUX_LIBELLES.THERMIQUE[n]
+  const s = NIVEAUX_LIBELLES.PV[n]
+  return t === s ? t : `${t} / ${s}`
+}
+
 export function libelleMotif(value: string | null | undefined) {
   return MOTIFS.find((m) => m.value === value)?.label || 'Non renseigné'
 }
@@ -727,7 +747,7 @@ export type Destinataire = { email: string; nom: string } | null
 
 /** Escalade au niveau supérieur, confiée au collaborateur choisi (obligatoire au N2). */
 export async function escalader(
-  ticket: Pick<Ticket, 'id' | 'niveau'> & { actions?: string[] | null },
+  ticket: Pick<Ticket, 'id' | 'niveau'> & { actions?: string[] | null; filiere?: string | null },
   motif: string,
   destinataire?: Destinataire,
 ) {
@@ -738,20 +758,20 @@ export async function escalader(
   await ajouterEtape(
     ticket.id,
     'ESCALADE',
-    `Escalade niveau ${niveau}${destinataire ? ` → ${destinataire.nom}` : ''}${motif ? ` : ${motif}` : ''}`,
+    `Escalade ${libelleNiveau(niveau, ticket.filiere)}${destinataire ? ` → ${destinataire.nom}` : ''}${motif ? ` : ${motif}` : ''}`,
     { details: { niveau, destinataire: destinataire?.email || null } },
   )
   return niveau
 }
 
 /** (12/11/2026) Le N2 (ou N3) redescend le ticket d'un niveau. */
-export async function redescendre(ticket: Pick<Ticket, 'id' | 'niveau'>, motif: string, destinataire?: Destinataire) {
+export async function redescendre(ticket: Pick<Ticket, 'id' | 'niveau'> & { filiere?: string | null }, motif: string, destinataire?: Destinataire) {
   const niveau = Math.max(1, (ticket.niveau || 1) - 1)
   await majTicket(ticket.id, { niveau, statut: 'EN_COURS', ...(destinataire ? { assigne_a: destinataire.email } : {}) })
   await ajouterEtape(
     ticket.id,
     'REDESCENTE',
-    `Retour au niveau ${niveau}${destinataire ? ` → ${destinataire.nom}` : ''}${motif ? ` : ${motif}` : ''}`,
+    `Retour au ${libelleNiveau(niveau, ticket.filiere)}${destinataire ? ` → ${destinataire.nom}` : ''}${motif ? ` : ${motif}` : ''}`,
     { details: { niveau, destinataire: destinataire?.email || null } },
   )
   return niveau

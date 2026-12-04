@@ -15,7 +15,7 @@ import { mesValeursRappel } from '@/lib/hotline'
 const ONGLETS: Array<{ href: string; label: string; expert?: boolean; editeur?: boolean }> = [
   { href: '/hotline', label: 'Console d’appel' },
   { href: '/hotline/tickets', label: 'Tickets' },
-  { href: '/hotline/escalades', label: 'Synthèse N2 / N3', expert: true },
+  { href: '/hotline/escalades', label: 'Synthèse escalades', expert: true },
   { href: '/hotline/diagnostic', label: 'Éditeur de diagnostic', expert: true, editeur: true },
   { href: '/hotline/stats', label: 'Statistiques', expert: true },
 ]

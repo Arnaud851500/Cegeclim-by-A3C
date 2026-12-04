@@ -45,6 +45,7 @@ import {
   type Etape,
   type Filiere,
   type Ticket,
+  libelleNiveau,
 } from '@/lib/hotline'
 
 type Niveau = 0 | 2 | 3
@@ -121,6 +122,8 @@ export default function HotlineEscalades() {
     () => tickets.filter((t) => (!niveau || t.niveau === niveau) && (filiere === 'TOUTES' || t.filiere === filiere)),
     [tickets, niveau, filiere],
   )
+  // (04/12/2026) Libellés de niveaux selon la filière choisie (Thermie / Soleil / les deux).
+  const filiereSynthese = filiere === 'TOUTES' ? null : filiere
   const visibles = useMemo(() => perimetre.filter((t) => passeFiltres(t, classifF)), [perimetre, classifF])
   const compteurs = useMemo(() => compterClassif(perimetre), [perimetre])
   const repartition = useMemo(() => compterClassif(visibles), [visibles])
@@ -149,7 +152,7 @@ export default function HotlineEscalades() {
   return (
     <div className="min-h-screen bg-[#F4F3F0] pb-16">
       <HotlineHeader
-        titre="Synthèse niveau 2 / niveau 3"
+        titre={`Synthèse ${libelleNiveau(2, filiereSynthese)} / ${libelleNiveau(3, filiereSynthese)}`}
         sousTitre="Tickets escaladés en attente de prise en charge et demandes de pièces au SAV — actualisé chaque minute"
         actions={
           <button type="button" onClick={() => void charger()} className="h-9 rounded-lg border border-[color:var(--cg-hdr-line)] px-3 text-sm font-semibold text-[color:var(--cg-hdr-ink-2)] hover:border-[#B4761A]">
@@ -162,8 +165,8 @@ export default function HotlineEscalades() {
         {erreur ? <HotlineErreur message={erreur} onClose={() => setErreur(null)} /> : null}
 
         <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-          <Kpi label="En attente niveau 2" valeur={kpi.n2} ton="#8A5A11" onClick={() => setNiveau(niveau === 2 ? 0 : 2)} actif={niveau === 2} />
-          <Kpi label="En attente niveau 3" valeur={kpi.n3} ton="#A32C2C" onClick={() => setNiveau(niveau === 3 ? 0 : 3)} actif={niveau === 3} />
+          <Kpi label={`En attente ${libelleNiveau(2, filiereSynthese)}`} valeur={kpi.n2} ton="#8A5A11" onClick={() => setNiveau(niveau === 2 ? 0 : 2)} actif={niveau === 2} />
+          <Kpi label={`En attente ${libelleNiveau(3, filiereSynthese)}`} valeur={kpi.n3} ton="#A32C2C" onClick={() => setNiveau(niveau === 3 ? 0 : 3)} actif={niveau === 3} />
           <Kpi label="Plus ancienne escalade" valeur={kpi.plusAncien === null ? '—' : fmtHeures(kpi.plusAncien)} ton="#0B1220" />
           <Kpi label="Attente moyenne" valeur={kpi.moyen === null ? '—' : fmtHeures(kpi.moyen)} ton="#0B1220" />
           <Kpi label="Pièces demandées au SAV" valeur={kpi.pieces} ton="#C1683C" />
@@ -173,7 +176,7 @@ export default function HotlineEscalades() {
           <div className="flex rounded-lg border border-[#D8D3C8] bg-white p-0.5">
             {([0, 2, 3] as Niveau[]).map((n) => (
               <button key={n} type="button" onClick={() => setNiveau(n)} className={`rounded-md px-3 py-1 font-semibold ${niveau === n ? 'bg-[#0B1220] text-white' : 'text-slate-600'}`}>
-                {n ? `Niveau ${n}` : 'Niveaux 2 et 3'}
+                {n ? libelleNiveau(n, filiereSynthese) : `${libelleNiveau(2, filiereSynthese)} et ${libelleNiveau(3, filiereSynthese)}`}
               </button>
             ))}
           </div>
@@ -269,7 +272,7 @@ export default function HotlineEscalades() {
                       {t.assigne_a ? <div className="mt-0.5 text-[11px] text-slate-500">→ {nomCollaborateur(t.assigne_a, collaborateurs)}</div> : null}
                     </td>
                     <td className="px-3 py-2">
-                      <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${t.niveau === 3 ? 'bg-[#FCE9E6] text-[#A32C2C]' : 'bg-[#FDF2DD] text-[#8A5A11]'}`}>N{t.niveau}</span>
+                      <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${t.niveau === 3 ? 'bg-[#FCE9E6] text-[#A32C2C]' : 'bg-[#FDF2DD] text-[#8A5A11]'}`}>{libelleNiveau(t.niveau, t.filiere)}</span>
                     </td>
                     <td className="px-3 py-2">
                       <div className={`font-semibold ${heures > 48 ? 'text-[#A32C2C]' : heures > 8 ? 'text-[#8A5A11]' : 'text-slate-800'}`}>{fmtHeures(heures)}</div>

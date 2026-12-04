@@ -110,6 +110,7 @@ import {
   fmtTel,
   identifierAppelant,
   libelleFiliere,
+  libelleNiveau,
   libelleMotif,
   creerBrouillonEmail,
   ouvrirMessagerie,
@@ -681,7 +682,7 @@ function HotlineConsole() {
         // personne a déjà agi sur le ticket dans l'heure.
         const ilYaUneHeure = Date.now() - 60 * 60 * 1000
         const dejaLa = liste.some((e) => String(e.auteur || '').split('@')[0].toLowerCase() === qui.toLowerCase() && new Date(e.at).getTime() > ilYaUneHeure)
-        if (!dejaLa || t.assigne_a !== email) await ajouterEtape(t.id, 'COMMENTAIRE', `Repris dans la console par ${qui} (niveau ${t.niveau})`)
+        if (!dejaLa || t.assigne_a !== email) await ajouterEtape(t.id, 'COMMENTAIRE', `Repris dans la console par ${qui} (${libelleNiveau(t.niveau, t.filiere)})`)
         setTicket({ ...t, assigne_a: email || t.assigne_a, statut })
         setEtapes(await chargerEtapes(t.id))
       } catch (e) {
@@ -1439,11 +1440,11 @@ function HotlineConsole() {
                   </button>
                   <div className="flex flex-wrap gap-2">
                     <button type="button" onClick={() => setFenetreNiveau('escalade')} disabled={busy || ticket.niveau >= 3} className="rounded-lg bg-[#C1683C] px-3 py-2 text-[13px] font-semibold text-white disabled:opacity-40">
-                      Escalader au niveau {Math.min(3, ticket.niveau + 1)}
+                      Escalader vers {libelleNiveau(Math.min(3, ticket.niveau + 1), ticket.filiere)}
                     </button>
                     {ticket.niveau >= 2 ? (
                       <button type="button" onClick={() => setFenetreNiveau('redescente')} disabled={busy} className="rounded-lg bg-[#1E4E8C] px-3 py-2 text-[13px] font-semibold text-white disabled:opacity-40">
-                        Redescendre au niveau {ticket.niveau - 1}
+                        Redescendre vers {libelleNiveau(ticket.niveau - 1, ticket.filiere)}
                       </button>
                     ) : null}
                     <button type="button" onClick={() => action('resoudre')} disabled={busy || (issueRequise(ticket) && !classifForm.issue)} title={issueRequise(ticket) && !classifForm.issue ? 'Choisir d’abord l’issue ci-dessous' : 'Un ticket résolu est clos et verrouillé'} className="rounded-lg bg-[#2F6B3A] px-3 py-2 text-[13px] font-semibold text-white disabled:opacity-40">
@@ -1552,7 +1553,7 @@ function HotlineConsole() {
           <>
             {ticket ? (
               <span className="flex items-center gap-2 rounded-lg border border-[color:var(--cg-hdr-line)] px-3 py-1.5 text-sm font-semibold text-[color:var(--cg-hdr-ink)]">
-                {ticket.numero} · N{ticket.niveau} {statut ? <Pastille {...statut} /> : null}
+                {ticket.numero} · {libelleNiveau(ticket.niveau, ticket.filiere)} {statut ? <Pastille {...statut} /> : null}
                 {ticket.est_test ? <span className="rounded bg-[#5F6670] px-1.5 py-px text-[10px] font-bold text-white">TEST</span> : null}
                 <span className="text-[12px] font-normal text-[color:var(--cg-hdr-muted)]">créé le {fmtDateHeure(ticket.opened_at)}</span>
               </span>
@@ -1601,7 +1602,7 @@ function HotlineConsole() {
               {ticket && statut ? (
                 <span className="flex items-center gap-1.5">
                   <Pastille {...statut} />
-                  <span className="rounded-md bg-white/15 px-1.5 py-0.5 text-[12px]">N{ticket.niveau}</span>
+                  <span className="rounded-md bg-white/15 px-1.5 py-0.5 text-[12px]">{libelleNiveau(ticket.niveau, ticket.filiere)}</span>
                   {ticket.est_test ? <span className="rounded bg-[#5F6670] px-1.5 py-px text-[10px] font-bold text-white">TEST</span> : null}
                 </span>
               ) : null}
@@ -2539,7 +2540,7 @@ function PaveHistorique({
               </div>
               <div className="truncate text-slate-600">
                 {fmtDateHeure(t.opened_at)} · {t.nature ? `${libelleNature(t.nature)} · ` : ''}
-                {libelleFiliere(t.filiere)} · {libelleMotif(t.motif)} · N{t.niveau}
+                {libelleFiliere(t.filiere)} · {libelleMotif(t.motif)} · {libelleNiveau(t.niveau, t.filiere)}
                 {t.source === 'IMPORT' ? <span className="ml-1 text-[10px] font-bold text-slate-400">HISTORIQUE</span> : null}
               </div>
               {afficherChantier && (t.numero_serie || t.serie_ge) ? (
@@ -2650,7 +2651,7 @@ function FenetreTicket({
           {t ? (
             <div>
               <div className="flex items-center gap-2 text-[17px] font-bold text-slate-900">
-                {t.numero} <Pastille {...styleStatut(t.statut)} /> <span className="text-[13px] text-slate-500">N{t.niveau}</span>
+                {t.numero} <Pastille {...styleStatut(t.statut)} /> <span className="text-[13px] text-slate-500">{libelleNiveau(t.niveau, t.filiere)}</span>
               </div>
               <div className="text-[12px] text-slate-500">
                 {libelleFiliere(t.filiere)}

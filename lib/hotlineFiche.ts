@@ -31,6 +31,7 @@ import {
   type Ticket,
   serieOnduleurCourt,
   serieBatterieCourt,
+  libelleNiveau,
 } from '@/lib/hotline'
 
 /** Polices standard jsPDF : pas d'espace fine, de tiret long ni de points de suspension. */
@@ -77,7 +78,7 @@ export async function telechargerFicheTicket(ticketId: string) {
   doc.setFontSize(9)
   doc.setTextColor(90)
   doc.text(
-    p(`${libelleFiliere(t.filiere)}${t.gamme ? ` ${libelleGamme(t.gamme)}` : ''} / ${libelleMotif(t.motif)} / niveau ${t.niveau} / ${styleStatut(t.statut).label}`),
+    p(`${libelleFiliere(t.filiere)}${t.gamme ? ` ${libelleGamme(t.gamme)}` : ''} / ${libelleMotif(t.motif)} / ${libelleNiveau(t.niveau, t.filiere)} / ${styleStatut(t.statut).label}`),
     12,
     26,
   )

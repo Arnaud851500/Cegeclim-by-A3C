@@ -43,6 +43,7 @@ import {
   type Etape,
   type Statut,
   type Ticket,
+  libelleNiveau,
 } from '@/lib/hotline'
 
 // ── Filtres ───────────────────────────────────────────────────────────────
@@ -354,7 +355,7 @@ function CarteTicket({ t, classif, onOpen }: { t: Resultat; classif: Classificat
       </div>
       <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.5)', marginTop: 2 }}>
         {[libelleFiliere(t.filiere), libelleGamme(t.gamme), libelleNature(t.nature)].filter(Boolean).join(' · ')}
-        {t.niveau > 1 ? <span style={{ color: '#E8A33D', fontWeight: 700 }}> · N{t.niveau}</span> : null}
+        {t.niveau > 1 ? <span style={{ color: '#E8A33D', fontWeight: 700 }}> · {libelleNiveau(t.niveau, t.filiere)}</span> : null}
       </div>
       {produit || t.code_defaut ? (
         <div style={{ fontSize: 12, color: '#E9E5D6', marginTop: 5, fontFamily: 'var(--font-mono)' }}>
@@ -505,7 +506,7 @@ function FicheTicketMobile({ id, classif, onClose }: { id: string; classif: Clas
             <div style={{ marginTop: 6, display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
               <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: STATUTS[t.statut].bg, color: STATUTS[t.statut].tone }}>{STATUTS[t.statut].label}</span>
               <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.55)' }}>
-                N{t.niveau} · ouvert le {fmtDateHeure(t.opened_at)}
+                {libelleNiveau(t.niveau, t.filiere)} · ouvert le {fmtDateHeure(t.opened_at)}
                 {t.resolved_at || t.closed_at ? ` · durée ${fmtDuree(t.opened_at, t.resolved_at || t.closed_at)}` : ''}
               </span>
             </div>
