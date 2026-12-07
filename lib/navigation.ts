@@ -104,6 +104,9 @@
 // Stocks & logistique — contrôle avant commande d'un devis ou d'une liste collée (date au plus
 // tôt par ligne, référence limitante, sommeil, écarts de tarif / PR). Aussi en raccourci sur
 // l'accueil PC et mobile. Migration 20261120c_quand_puis_je_livrer.sql.
+// ÉVOLUTION (2026-12-07) : « Contrôle des transferts agence » (/stock/controle-transferts,
+// can_appro) — demande de transfert FMS → agence (PDF SAGE, capture ou liste) confrontée à la
+// dispo FMS et aux commandes clients agence / FMS. Migration 20261207d_controle_transferts_agence.sql.
 // Le bloc « Mes alertes » de l'accueil n'est pas ici : il n'a pas de page, il
 // ouvre le Centre d'alertes (components/AlertsContext.tsx + ClientRootShell).
 
@@ -267,6 +270,7 @@ export const NAV_BLOCS: NavBloc[] = [
       { label: 'Références en pénurie', path: '/stock/penurie', activeLabel: 'Références en pénurie', accessKey: 'can_appro', description: 'Prochaine date de dispo pour une nouvelle commande client (stock, CDC, CDF, délai d’appro) — vue commandes clients et vue appro.' },
       { label: 'Équivalences R/O AirH2O', path: '/stock/equivalences-ro', activeLabel: 'Équivalences R/O AirH2O 600 / 800', accessKey: 'can_stocks', description: 'Groupes AirH2O 600 / 800 par taille et par usage (S, S + ECS, Combi, monobloc H) : solution actuelle et solutions d’anciennes générations en stock, composant limitant, quantité réalisable et écart de prix, en glisser-déposer.' },
       { label: 'Pénuries – vue mensuelle', path: '/stock/penurie/mensuel', activeLabel: 'Pénuries – vue mensuelle', accessKey: 'can_appro', description: 'Octobre → mars : arrivages, commandes fermes, commandes non tenables et solde projeté, en ferme ou avec prévisions (N-1 × coef.), par référence ou en quantité pertinente, avec courbes.' },
+      { label: 'Contrôle des transferts agence', path: '/stock/controle-transferts', activeLabel: 'Contrôle des transferts agence', accessKey: 'can_appro', description: 'Demande de transfert FMS → agence (PDF du mouvement SAGE, capture d’écran ou liste) : dispo FMS immédiate ou date de première dispo, commandes clients à livrer depuis l’agence et depuis FMS (30 j / total), décision proposée par ligne.' },
       { label: 'Calcul de besoin - Appro', path: '/stock/calcul-besoin', activeLabel: 'Calcul de besoin - Appro', accessKey: 'can_appro', description: 'Propositions de commande fournisseur par article, paramètres d’appro, conso retenue et écrêtage des ventes exceptionnelles.' },
       { label: 'Allocation AirH2O 600 / 800', path: '/stock/allocation-airh2o', activeLabel: 'Allocation AirH2O 600 / 800', accessKey: 'can_stocks', description: 'Groupes AirH2O 600 / 800 T3,5 à 6 : dispo, arrivages, CDC et BL par agence, reste à attribuer et allocations par agence (vue complète réservée ; droit de profil « Allocation AirH2O » = vue de son agence, en lecture).' },
       { label: 'Portefeuille commandes fournisseurs', path: '/stock/portefeuille-cdf', activeLabel: 'Portefeuille commandes fournisseurs', accessKey: 'can_appro', description: 'CDF ouvertes : alertes containers (n°, suivi bateau, marge), sans AR, CDF attendues par des CDC à faire confirmer, dates dépassées.' },
