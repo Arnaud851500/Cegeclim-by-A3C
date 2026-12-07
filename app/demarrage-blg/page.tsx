@@ -166,6 +166,11 @@ export default function DemarrageBlgPage() {
                 Paramètres
               </BoutonOnglet>
             )}
+            {support && (
+              <Link href="/demarrage-blg/recap" className="rounded-full bg-[#EFECE4] px-4 py-2 text-sm font-medium text-[#0B1220]">
+                🗓️ Récap une page
+              </Link>
+            )}
             <Link href="/demarrage-blg/fiche" className="rounded-full bg-[#EFECE4] px-4 py-2 text-sm font-medium text-[#0B1220]">
               🖨️ Fiche « Qui appeler ? »
             </Link>
