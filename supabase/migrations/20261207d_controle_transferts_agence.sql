@@ -11,7 +11,8 @@
 -- v_couverture_stock_receptions (CDF à recevoir, dépôt de réception FMS, retard / sans date = demain).
 --
 -- Dispo FMS : stock FMS − PL FMS (+ la quantité demandée si le transfert est déjà saisi dans
--- SAGE : elle a alors déjà quitté FMS pour le dépôt de transit), puis projection datée
+-- SAGE : elle a alors déjà quitté FMS pour le dépôt de transit — dans la limite du stock transit
+-- de l'agence, « réservée par le transfert »), puis projection datée
 -- (− CDC FMS à leur date de livraison, échues = aujourd'hui ; + CDF FMS à leur date de
 -- réception). Quantité dispo à une date D = point bas du stock projeté à partir de D.
 -- Dispo immédiate si la quantité dispo aujourd'hui couvre la demande ; sinon première date
@@ -126,7 +127,11 @@ begin
            coalesce(ag.qte, 0) as stock_agence, coalesce(ag.prepa, 0) as pl_agence,
            coalesce(ag.mini, 0) as min_agence, coalesce(ag.maxi, 0) as max_agence,
            coalesce(tr.qte, 0) as stock_transit,
-           coalesce(fms.qte, 0) - coalesce(fms.prepa, 0) + case when p_reintegrer then dem.qte else 0 end as depart_fms
+           -- (07/12) Quantité réservée par le transfert : déjà sortie de FMS vers le transit de
+           -- l'agence (dans la limite du stock transit), potentiellement dispo pour le couvrir.
+           case when p_reintegrer then least(dem.qte, greatest(coalesce(tr.qte, 0), 0)) else 0 end as qte_reservee,
+           coalesce(fms.qte, 0) - coalesce(fms.prepa, 0)
+             + case when p_reintegrer then least(dem.qte, greatest(coalesce(tr.qte, 0), 0)) else 0 end as depart_fms
     from dem
     left join st fms on fms.ref = dem.ref and fms.sto_dep_num = '3'
     left join st ag  on ag.ref = dem.ref and ag.sto_dep_num = p_depot_code
@@ -214,7 +219,7 @@ begin
         'designation', coalesce(f.designation, f.designation_lue), 'famille', f.famille, 'famille_macro', f.famille_macro,
         'sommeil', f.sommeil, 'arret_appro', f.arret_appro, 'ref_remplacante', f.ref_remplacante,
         'qte', f.qte,
-        'stock_fms', f.stock_fms, 'pl_fms', f.pl_fms,
+        'stock_fms', f.stock_fms, 'pl_fms', f.pl_fms, 'qte_reservee', f.qte_reservee,
         'dispo_fms', f.dispo_aujourdhui,
         'dispo_immediate', coalesce(f.dispo_aujourdhui, 0) >= f.qte and f.qte > 0,
         'qte_livrable_maintenant', f.qte_livrable_maintenant,

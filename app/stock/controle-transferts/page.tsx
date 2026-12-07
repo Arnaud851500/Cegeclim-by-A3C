@@ -23,7 +23,9 @@
 // (agence du représentant du client). Sans dispo immédiate (référence en allocation), la quantité
 // proposée est limitée au besoin des commandes de l'agence : le réassort n'est pas servi.
 // « Transfert déjà saisi dans SAGE » (coché par défaut) : la quantité a déjà quitté FMS pour
-// le dépôt de transit ; elle est réintégrée au stock FMS pour juger la dispo.
+// le dépôt de transit ; elle est réintégrée au stock FMS pour juger la dispo (dans la limite du
+// stock transit de l'agence) et affichée « réservée par le transfert » : côté FMS comme
+// potentiellement dispo pour couvrir le transfert, côté agence comme partie du transit.
 // Droit : can_appro (bloc Stocks & logistique, lib/navigation.ts).
 // ============================================================================
 
@@ -61,6 +63,8 @@ type Ligne = {
   qte: number
   stock_fms: number
   pl_fms: number
+  /** Quantité réservée par le transfert : déjà sortie de FMS vers le transit de l'agence. */
+  qte_reservee: number
   dispo_fms: number | null
   dispo_immediate: boolean
   qte_livrable_maintenant: number
@@ -283,6 +287,7 @@ function ControleTransferts() {
         qte: num(l.qte),
         stock_fms: num(l.stock_fms),
         pl_fms: num(l.pl_fms),
+        qte_reservee: num(l.qte_reservee),
         dispo_fms: l.dispo_fms === null ? null : num(l.dispo_fms),
         qte_livrable_maintenant: num(l.qte_livrable_maintenant),
         qte_proposee: num(l.qte_proposee),
@@ -490,6 +495,7 @@ function ControleTransferts() {
       ['Date de première dispo FMS', (l) => (l.dispo_immediate ? 'Immédiate' : l.date_dispo ? fmtDate(l.date_dispo) : 'Aucune date')],
       ['Dispo FMS aujourd’hui (point bas)', (l) => l.dispo_fms ?? ''],
       ['Stock FMS', (l) => l.stock_fms],
+      ['Réservé par le transfert (en transit)', (l) => l.qte_reservee],
       ['PL FMS', (l) => l.pl_fms],
       ['Prochaine réception FMS', (l) => fmtDate(l.prochaine_reception)],
       ['Qté prochaine réception', (l) => l.prochaine_reception_qte ?? ''],
@@ -834,6 +840,11 @@ function ControleTransferts() {
                                   {l.qte_livrable_maintenant > 0 ? `${nf0.format(l.qte_livrable_maintenant)} dispo maintenant` : 'rien de dispo maintenant'}
                                 </span>
                               )}
+                              {l.connue && !l.dispo_immediate && l.qte_reservee > 0 && (
+                                <span style={s.small} title="La quantité réservée par le transfert est reprise par des commandes clients à livrer depuis FMS">
+                                  {nf0.format(l.qte_reservee)} réservé{l.qte_reservee > 1 ? 's' : ''} par le transfert, repris par les CDC FMS
+                                </span>
+                              )}
                               {l.connue && l.dispo_fms !== null && (
                                 <span style={s.small} title="Point bas du stock FMS projeté à partir d’aujourd’hui (après CDC FMS et réceptions)">
                                   dispo projetée {nf0.format(l.dispo_fms)}
@@ -842,6 +853,15 @@ function ControleTransferts() {
                             </td>
                             <td style={s.tdNum}>
                               {nf0.format(l.stock_fms)}
+                              {l.qte_reservee > 0 && (
+                                <span
+                                  style={{ ...s.badge, marginLeft: 6, background: tc('rgba(143,199,218,0.16)'), color: tc('#8FC7DA') }}
+                                  title={`Déjà sorti de FMS vers ${resultat.transit_depot ?? 'le transit de l’agence'} par ce transfert (en attente de validation) : potentiellement dispo pour couvrir le transfert`}
+                                >
+                                  +{nf0.format(l.qte_reservee)} réservé
+                                </span>
+                              )}
+                              {l.qte_reservee > 0 && <span style={{ ...s.small, color: tc('#8FC7DA') }}>potentiellement dispo pour le transfert</span>}
                               {l.pl_fms > 0 && <span style={s.small}>dont PL {nf0.format(l.pl_fms)}</span>}
                               {l.prochaine_reception ? (
                                 <span style={s.small} title={`CDF FMS à recevoir au total : ${nf0.format(l.cdf_fms_total)}`}>
@@ -858,7 +878,15 @@ function ControleTransferts() {
                             <td style={{ ...s.tdNum, borderLeft: '2px solid rgba(166,161,129,0.35)' }}>
                               {nf0.format(l.stock_agence_dispo)}
                               {l.pl_agence > 0 && <span style={s.small}>stock {nf0.format(l.stock_agence)} − PL {nf0.format(l.pl_agence)}</span>}
-                              {l.stock_transit > 0 && <span style={s.small}>transit {nf0.format(l.stock_transit)}</span>}
+                              {l.stock_transit > 0 && (
+                                <span style={s.small} title="Stock du dépôt de transit de l’agence ; la part réservée par ce transfert est encore physiquement à FMS">
+                                  {l.qte_reservee <= 0
+                                    ? `transit ${nf0.format(l.stock_transit)}`
+                                    : l.qte_reservee >= l.stock_transit
+                                      ? `transit ${nf0.format(l.stock_transit)} = ce transfert`
+                                      : `transit ${nf0.format(l.stock_transit)} dont ${nf0.format(l.qte_reservee)} ce transfert`}
+                                </span>
+                              )}
                               {(l.min_agence > 0 || l.max_agence > 0) && (
                                 <span style={s.small}>
                                   MIN {nf0.format(l.min_agence)} / MAX {nf0.format(l.max_agence)}
@@ -952,7 +980,9 @@ function ControleTransferts() {
               </div>
               <div style={s.note}>
                 <strong>Dispo FMS</strong> : stock FMS − préparations (PL)
-                {resultat.reintegrer ? ' + quantité demandée (transfert déjà saisi dans SAGE)' : ''}, projeté avec les commandes clients à livrer depuis FMS (à leur date de
+                {resultat.reintegrer
+                  ? ' + quantité « réservée » par le transfert (déjà saisi dans SAGE, la demande a sorti le stock de FMS vers le transit de l’agence : potentiellement dispo pour couvrir le transfert, dans la limite du stock transit)'
+                  : ''}, projeté avec les commandes clients à livrer depuis FMS (à leur date de
                 livraison, échues = aujourd’hui) et les commandes fournisseurs à recevoir à FMS (à leur date de réception, en retard ou sans date = demain). La quantité
                 dispo à une date est le point bas du stock projeté à partir de cette date : « Immédiate » si elle couvre la demande aujourd’hui sans retarder une commande
                 FMS ni compter sur une réception, sinon date de première dispo. <strong>À livrer</strong> : lignes de commandes clients SAGE encore à livrer (hors PL et
