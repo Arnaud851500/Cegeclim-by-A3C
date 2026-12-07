@@ -120,6 +120,9 @@ export function libelleType(code: string) {
 
 export function messageErreur(e: unknown) {
   const texte = String((e as { message?: string })?.message || e || 'Erreur inconnue')
+  if (/failed to fetch|load failed/i.test(texte)) {
+    return 'L’envoi n’a pas pu partir de votre navigateur (connexion, VPN ou extension qui bloque la requête). Réessayez ; si cela persiste, rechargez la page (Ctrl+F5).'
+  }
   if (/demarrage_/.test(texte) && /does not exist|schema cache/i.test(texte)) {
     return `${texte} — la migration 20261204c_demarrage_blg_tickets.sql n’est pas appliquée.`
   }
@@ -242,20 +245,31 @@ export type NouveauTicket = {
   auteur_nom: string | null
 }
 
+/** Rejoue une fois un appel coupé côté réseau (« Failed to fetch »). */
+async function avecReprise<T>(f: () => Promise<{ data: T | null; error: { message?: string } | null }>) {
+  let r = await f()
+  if (r.error && /failed to fetch|network|load failed/i.test(String(r.error.message || ''))) {
+    await new Promise((ok) => setTimeout(ok, 1200))
+    r = await f()
+  }
+  return r
+}
+
+// (07/12/2026) Création par la RPC demarrage_creer_ticket : l'insert REST
+// direct échouait dans le navigateur (« Failed to fetch ») sans atteindre
+// Supabase, alors que les appels RPC passaient.
 export async function creerTicket(t: NouveauTicket): Promise<Ticket> {
-  const { data, error } = await supabase
-    .from('demarrage_tickets')
-    .insert({
-      agence: t.agence,
-      process_code: t.process_code,
-      type_probleme: t.type_probleme,
-      bloquant: t.bloquant,
-      description: t.description.trim(),
-      document_ref: t.document_ref.trim() || null,
-      auteur_nom: t.auteur_nom,
-    })
-    .select('*')
-    .single()
+  const { data, error } = await avecReprise<Ticket>(async () =>
+    supabase.rpc('demarrage_creer_ticket', {
+      p_agence: t.agence,
+      p_process_code: t.process_code,
+      p_type_probleme: t.type_probleme,
+      p_bloquant: t.bloquant,
+      p_description: t.description.trim(),
+      p_document_ref: t.document_ref.trim() || null,
+      p_auteur_nom: t.auteur_nom,
+    }),
+  )
   if (error) throw error
   return data as Ticket
 }
