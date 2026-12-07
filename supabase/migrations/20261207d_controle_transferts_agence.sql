@@ -16,6 +16,9 @@
 -- réception). Quantité dispo à une date D = point bas du stock projeté à partir de D.
 -- Dispo immédiate si la quantité dispo aujourd'hui couvre la demande ; sinon première date
 -- de dispo = première date où elle la couvre.
+-- (07/12, suite) CDC au départ de FMS au titre de l'agence (agence du représentant du client)
+-- affichées côté agence ; sans dispo immédiate (référence en allocation), la quantité proposée
+-- est limitée au besoin des commandes de l'agence non couvert par son stock : pas de réassort.
 -- ============================================================================
 
 create or replace function public.get_controle_transfert_depots()
@@ -51,6 +54,7 @@ declare
   v_fin date;
   v_anc integer;
   v_res jsonb;
+  v_agence_cle text;
 begin
   select depot into v_depot from ref_depot_codes where code = p_depot_code;
   if v_depot is null then
@@ -61,6 +65,8 @@ begin
   where t.depot = 'TRANSIT ' || v_depot
      or (t.depot like 'TRANSIT %' and replace(v_depot, ' CEGECLIM', '') = replace(replace(t.depot, 'TRANSIT ', ''), ' CEGECLIM', ''))
   limit 1;
+  -- Agence commerciale du dépôt (« ANGOULEME CEGECLIM » → ANGOULEME, « LA ROCHELLE » → LAROCHELLE).
+  v_agence_cle := replace(replace(upper(v_depot), ' CEGECLIM', ''), ' ', '');
   v_fin := v_today + greatest(coalesce(p_horizon_jours, 30), 1);
   v_anc := coalesce((select valeur::numeric from appro_parametres where cle = 'cdc_a_livrer_anciennete_max_jours'), 180)::integer;
 
@@ -85,12 +91,22 @@ begin
   cdc as (
     select upper(trim(al.reference_article)) as ref,
            case when upper(trim(al.depot)) = 'FMS' then 'FMS' else 'AGENCE' end as src,
+           -- (07/12) CDC au départ de FMS au titre de l'agence : agence du représentant du client
+           -- (repli : agence du collaborateur de la pièce), comme l'allocation AirH2O.
+           (upper(trim(al.depot)) = 'FMS' and replace(upper(coalesce(nullif(case when coalesce(c.agence, 'NON AFFECTE') = 'NON AFFECTE' then cp.agence end, ''), c.agence, '')), ' ', '') = v_agence_cle) as fms_agence,
            al.numero_piece, al.numero_tiers_entete, al.intitule_tiers_entete,
            greatest(coalesce(al.date_livraison, v_today), v_today) as d,
            al.date_livraison,
            coalesce(al.quantite, 0) as q
     from activite_lignes al
     join dem on dem.ref = upper(trim(al.reference_article))
+    left join ref_tiers t on t.numero = al.numero_tiers_entete
+    left join ref_collaborateurs c on c.nom = t.representant
+    left join lateral (
+      select c2.agence from ref_collaborateurs c2
+      where c2.nom_prenom = al.collaborateur or c2.nom = split_part(al.collaborateur, ' ', 1)
+      limit 1
+    ) cp on true
     where al.type_document = 'Bon de commande'
       and coalesce(al.quantite, 0) > 0
       and upper(trim(al.depot)) in ('FMS', upper(trim(v_depot)))
@@ -147,6 +163,9 @@ begin
            coalesce((select sum(q) from cdc where cdc.ref = b.ref and src = 'AGENCE' and d <= v_fin), 0) as cdc_agence_mois,
            coalesce((select sum(q) from cdc where cdc.ref = b.ref and src = 'AGENCE'), 0) as cdc_agence_total,
            coalesce((select count(distinct numero_piece) from cdc where cdc.ref = b.ref and src = 'AGENCE'), 0) as nb_cdc_agence,
+           coalesce((select sum(q) from cdc where cdc.ref = b.ref and fms_agence and d <= v_fin), 0) as cdc_agence_fms_mois,
+           coalesce((select sum(q) from cdc where cdc.ref = b.ref and fms_agence), 0) as cdc_agence_fms_total,
+           coalesce((select count(distinct numero_piece) from cdc where cdc.ref = b.ref and fms_agence), 0) as nb_cdc_agence_fms,
            coalesce((select sum(q) from cdc where cdc.ref = b.ref and src = 'FMS' and d <= v_fin), 0) as cdc_fms_mois,
            coalesce((select sum(q) from cdc where cdc.ref = b.ref and src = 'FMS'), 0) as cdc_fms_total,
            coalesce((select sum(q) from cdf where cdf.ref = b.ref), 0) as cdf_fms_total,
@@ -166,6 +185,18 @@ begin
            greatest(a.cdc_agence_mois - greatest(a.stock_agence - a.pl_agence, 0), 0) as besoin_cdc_mois,
            least(greatest(coalesce(a.dispo_aujourdhui, 0), 0), a.qte) as qte_livrable_maintenant
     from agg a
+  ),
+  decision as (
+    -- (07/12) Décision : dispo immédiate → toute la demande ; sinon (référence en allocation)
+    -- seulement le besoin des commandes de l'agence, dans la limite de la dispo du jour ;
+    -- le réassort n'est pas servi.
+    select f.*,
+           case
+             when not f.connue then 0
+             when coalesce(f.dispo_aujourdhui, 0) >= f.qte then f.qte
+             else least(f.qte, f.besoin_cdc_mois, f.qte_livrable_maintenant)
+           end as qte_proposee
+    from fin f
   )
   select jsonb_build_object(
     'depot_code', p_depot_code,
@@ -185,6 +216,9 @@ begin
         'dispo_fms', f.dispo_aujourdhui,
         'dispo_immediate', coalesce(f.dispo_aujourdhui, 0) >= f.qte and f.qte > 0,
         'qte_livrable_maintenant', f.qte_livrable_maintenant,
+        'qte_proposee', f.qte_proposee,
+        'qte_non_servie', f.qte - f.qte_proposee,
+        'cdc_agence_fms_mois', f.cdc_agence_fms_mois, 'cdc_agence_fms_total', f.cdc_agence_fms_total, 'nb_cdc_agence_fms', f.nb_cdc_agence_fms,
         'date_dispo', f.date_dispo,
         'prochaine_reception', f.prochaine_reception, 'prochaine_reception_qte', f.prochaine_reception_qte,
         'cdf_fms_total', f.cdf_fms_total,
@@ -197,7 +231,7 @@ begin
         'verdict', case
             when not f.connue then 'INCONNUE'
             when coalesce(f.dispo_aujourdhui, 0) >= f.qte then 'VALIDER'
-            when coalesce(f.dispo_aujourdhui, 0) > 0 then 'PARTIEL'
+            when f.qte_proposee > 0 then 'PARTIEL'
             when f.besoin_cdc_mois > 0 then 'ARBITRER'
             else 'REPORTER' end,
         'motif', case
@@ -205,11 +239,12 @@ begin
             when f.besoin_cdc_mois > 0 then 'MIXTE'
             when f.min_agence > 0 and f.stock_agence - f.pl_agence - f.cdc_agence_mois < f.min_agence then 'MIN'
             else 'REASSORT' end
-      ) order by f.ordre, f.ref) from fin f), '[]'::jsonb),
+      ) order by f.ordre, f.ref) from decision f), '[]'::jsonb),
     'cdc_agence', coalesce((select jsonb_agg(jsonb_build_object(
         'ref', c.ref, 'piece', c.numero_piece, 'tiers', c.numero_tiers_entete, 'client', c.intitule_tiers_entete,
-        'date_livraison', c.date_livraison, 'qte', c.q, 'dans_horizon', c.d <= v_fin
-      ) order by c.ref, c.d, c.numero_piece) from cdc c where c.src = 'AGENCE'), '[]'::jsonb)
+        'date_livraison', c.date_livraison, 'qte', c.q, 'dans_horizon', c.d <= v_fin,
+        'depart_fms', c.src = 'FMS'
+      ) order by c.ref, c.src, c.d, c.numero_piece) from cdc c where c.src = 'AGENCE' or c.fms_agence), '[]'::jsonb)
   ) into v_res;
 
   return v_res;

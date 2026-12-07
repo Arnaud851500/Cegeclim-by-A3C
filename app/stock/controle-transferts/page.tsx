@@ -19,6 +19,9 @@
 //     l'agence (horizon / total, détail des commandes), besoin commandes = CDC à l'horizon
 //     non couvertes par le stock agence ;
 //   - décision proposée : À servir / Servir partiellement / À arbitrer / À reporter.
+// (07/12, suite) Côté agence, entre parenthèses : commandes clients de l'agence au départ de FMS
+// (agence du représentant du client). Sans dispo immédiate (référence en allocation), la quantité
+// proposée est limitée au besoin des commandes de l'agence : le réassort n'est pas servi.
 // « Transfert déjà saisi dans SAGE » (coché par défaut) : la quantité a déjà quitté FMS pour
 // le dépôt de transit ; elle est réintégrée au stock FMS pour juger la dispo.
 // Droit : can_appro (bloc Stocks & logistique, lib/navigation.ts).
@@ -61,6 +64,11 @@ type Ligne = {
   dispo_fms: number | null
   dispo_immediate: boolean
   qte_livrable_maintenant: number
+  qte_proposee: number
+  qte_non_servie: number
+  cdc_agence_fms_mois: number
+  cdc_agence_fms_total: number
+  nb_cdc_agence_fms: number
   date_dispo: string | null
   prochaine_reception: string | null
   prochaine_reception_qte: number | null
@@ -81,7 +89,7 @@ type Ligne = {
   motif: Motif
 }
 
-type CdcAgence = { ref: string; piece: string; tiers: string | null; client: string | null; date_livraison: string | null; qte: number; dans_horizon: boolean }
+type CdcAgence = { ref: string; piece: string; tiers: string | null; client: string | null; date_livraison: string | null; qte: number; dans_horizon: boolean; depart_fms: boolean }
 
 type Resultat = {
   depot_code: string
@@ -99,9 +107,9 @@ type Resultat = {
 // ── Constantes ───────────────────────────────────────────────────────────────
 const VERDICTS: Record<Verdict, { label: string; color: string; bg: string; hint: string }> = {
   VALIDER: { label: 'À servir', color: '#7FC79A', bg: 'rgba(127,199,154,0.18)', hint: 'FMS peut fournir toute la quantité aujourd’hui sans mettre en retard ses propres commandes clients ni compter sur une réception future.' },
-  PARTIEL: { label: 'Servir partiellement', color: '#E0A961', bg: 'rgba(224,169,97,0.22)', hint: 'FMS ne peut fournir aujourd’hui qu’une partie de la quantité ; le solde est disponible à la date de première dispo.' },
+  PARTIEL: { label: 'Servir partiellement', color: '#E0A961', bg: 'rgba(224,169,97,0.22)', hint: 'Pas de dispo immédiate pour toute la demande (référence en allocation) : seul le besoin des commandes clients de l’agence est servi, dans la limite de la dispo du jour ; le réassort n’est pas servi.' },
   ARBITRER: { label: 'À arbitrer', color: '#E07A4E', bg: 'rgba(224,122,78,0.28)', hint: 'L’agence a des commandes clients à livrer dans l’horizon, mais FMS n’a pas de dispo aujourd’hui : la servir retarderait des commandes FMS. Arbitrer entre clients, chercher une substitution ou attendre la réception.' },
-  REPORTER: { label: 'À reporter', color: '#C1683C', bg: 'rgba(193,104,60,0.30)', hint: 'Réassort de stock agence sans commande client à l’horizon, et FMS sans dispo aujourd’hui : reporter à la date de première dispo.' },
+  REPORTER: { label: 'À reporter', color: '#C1683C', bg: 'rgba(193,104,60,0.30)', hint: 'Réassort de stock agence sans commande client à l’horizon, alors que FMS n’a pas de dispo immédiate pour la demande (référence en allocation) : reporter à la date de première dispo.' },
   INCONNUE: { label: 'Réf. inconnue', color: '#9AA3B5', bg: 'rgba(154,163,181,0.16)', hint: 'Référence absente du catalogue : vérifier la lecture.' },
 }
 const VERDICT_ORDRE: Verdict[] = ['ARBITRER', 'REPORTER', 'PARTIEL', 'VALIDER', 'INCONNUE']
@@ -277,6 +285,11 @@ function ControleTransferts() {
         pl_fms: num(l.pl_fms),
         dispo_fms: l.dispo_fms === null ? null : num(l.dispo_fms),
         qte_livrable_maintenant: num(l.qte_livrable_maintenant),
+        qte_proposee: num(l.qte_proposee),
+        qte_non_servie: num(l.qte_non_servie),
+        cdc_agence_fms_mois: num(l.cdc_agence_fms_mois),
+        cdc_agence_fms_total: num(l.cdc_agence_fms_total),
+        nb_cdc_agence_fms: num(l.nb_cdc_agence_fms),
         prochaine_reception_qte: l.prochaine_reception_qte === null ? null : num(l.prochaine_reception_qte),
         cdf_fms_total: num(l.cdf_fms_total),
         cdc_fms_mois: num(l.cdc_fms_mois),
@@ -292,7 +305,7 @@ function ControleTransferts() {
         nb_cdc_agence: num(l.nb_cdc_agence),
         besoin_cdc_mois: num(l.besoin_cdc_mois),
       }))
-      r.cdc_agence = (r.cdc_agence ?? []).map((c) => ({ ...c, qte: num(c.qte) }))
+      r.cdc_agence = (r.cdc_agence ?? []).map((c) => ({ ...c, qte: num(c.qte), depart_fms: Boolean(c.depart_fms) }))
       setResultat(r)
       setFiltre(null)
       setOuvertes(new Set())
@@ -438,7 +451,7 @@ function ControleTransferts() {
     return m
   }, [resultat])
   const totalQte = lignes.reduce((a, l) => a + l.qte, 0)
-  const totalLivrable = lignes.reduce((a, l) => a + l.qte_livrable_maintenant, 0)
+  const totalLivrable = lignes.reduce((a, l) => a + l.qte_proposee, 0)
 
   const basculer = (ref: string) =>
     setOuvertes((prev) => {
@@ -471,7 +484,9 @@ function ControleTransferts() {
       ['Décision proposée', (l) => VERDICTS[l.verdict].label],
       ['Motif agence', (l) => MOTIFS[l.motif]?.label ?? ''],
       ['Dispo FMS immédiate', (l) => (l.dispo_immediate ? 'Oui' : 'Non')],
-      ['Qté servable maintenant', (l) => l.qte_livrable_maintenant],
+      ['Qté proposée', (l) => l.qte_proposee],
+      ['Qté non servie', (l) => l.qte_non_servie],
+      ['Qté dispo FMS maintenant', (l) => l.qte_livrable_maintenant],
       ['Date de première dispo FMS', (l) => (l.dispo_immediate ? 'Immédiate' : l.date_dispo ? fmtDate(l.date_dispo) : 'Aucune date')],
       ['Dispo FMS aujourd’hui (point bas)', (l) => l.dispo_fms ?? ''],
       ['Stock FMS', (l) => l.stock_fms],
@@ -488,6 +503,8 @@ function ControleTransferts() {
       ['MAX agence', (l) => l.max_agence],
       [`CDC agence à livrer ${resultat.horizon_jours} j`, (l) => l.cdc_agence_mois],
       ['CDC agence à livrer total', (l) => l.cdc_agence_total],
+      [`CDC agence départ FMS ${resultat.horizon_jours} j`, (l) => l.cdc_agence_fms_mois],
+      ['CDC agence départ FMS total', (l) => l.cdc_agence_fms_total],
       ['Besoin commandes agence non couvert', (l) => l.besoin_cdc_mois],
       ['En sommeil', (l) => (l.sommeil ? 'Oui' : '')],
       ['Arrêt appro', (l) => (l.arret_appro ? 'Oui' : '')],
@@ -501,10 +518,10 @@ function ControleTransferts() {
 
     if (resultat.cdc_agence.length) {
       const wc = wb.addWorksheet('CDC agence')
-      const hc = wc.addRow(['Référence', 'CDC', 'N° client', 'Client', 'Date de livraison', 'Qté à livrer', `Dans les ${resultat.horizon_jours} j`])
+      const hc = wc.addRow(['Référence', 'Départ', 'CDC', 'N° client', 'Client', 'Date de livraison', 'Qté à livrer', `Dans les ${resultat.horizon_jours} j`])
       hc.font = { bold: true }
-      for (const c of resultat.cdc_agence) wc.addRow([c.ref, c.piece, c.tiers ?? '', c.client ?? '', fmtDate(c.date_livraison), c.qte, c.dans_horizon ? 'Oui' : ''])
-      wc.columns.forEach((c, i) => { c.width = i === 3 ? 36 : 16 })
+      for (const c of resultat.cdc_agence) wc.addRow([c.ref, c.depart_fms ? 'FMS' : 'Agence', c.piece, c.tiers ?? '', c.client ?? '', fmtDate(c.date_livraison), c.qte, c.dans_horizon ? 'Oui' : ''])
+      wc.columns.forEach((c, i) => { c.width = i === 4 ? 36 : 16 })
     }
     const buf = await wb.xlsx.writeBuffer()
     const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
@@ -700,8 +717,8 @@ function ControleTransferts() {
               </h2>
               {resultat && (
                 <div style={{ ...s.muted, marginTop: 4 }}>
-                  {nf0.format(lignes.length)} référence{lignes.length > 1 ? 's' : ''} · {nf0.format(totalQte)} pièces demandées · {nf0.format(totalLivrable)} servables
-                  maintenant par FMS · commandes clients à {resultat.horizon_jours} j
+                  {nf0.format(lignes.length)} référence{lignes.length > 1 ? 's' : ''} · {nf0.format(totalQte)} pièces demandées · {nf0.format(totalLivrable)} à transférer
+                  maintenant · commandes clients à {resultat.horizon_jours} j
                 </div>
               )}
             </div>
@@ -773,7 +790,7 @@ function ControleTransferts() {
                       <th style={{ ...s.thNum, borderLeft: '2px solid rgba(166,161,129,0.5)' }} title="Stock agence − PL ; transit ; MIN / MAX du dépôt">
                         Stock agence
                       </th>
-                      <th style={s.thNum} title={`Commandes clients à livrer depuis le dépôt de l’agence : dans les ${resultat.horizon_jours} jours (échues comprises) / total`}>
+                      <th style={s.thNum} title={`Commandes clients à livrer depuis le dépôt de l’agence : dans les ${resultat.horizon_jours} jours (échues comprises) / total — entre parenthèses, commandes de l’agence au départ de FMS`}>
                         À livrer agence {resultat.horizon_jours} j / total
                       </th>
                       <th style={s.thNum} title={`Commandes à livrer dans les ${resultat.horizon_jours} jours non couvertes par le stock dispo de l’agence`}>
@@ -814,7 +831,7 @@ function ControleTransferts() {
                               )}
                               {l.connue && !l.dispo_immediate && (
                                 <span style={s.small}>
-                                  {l.qte_livrable_maintenant > 0 ? `${nf0.format(l.qte_livrable_maintenant)} servable${l.qte_livrable_maintenant > 1 ? 's' : ''} maintenant` : 'rien de servable maintenant'}
+                                  {l.qte_livrable_maintenant > 0 ? `${nf0.format(l.qte_livrable_maintenant)} dispo maintenant` : 'rien de dispo maintenant'}
                                 </span>
                               )}
                               {l.connue && l.dispo_fms !== null && (
@@ -850,10 +867,19 @@ function ControleTransferts() {
                             </td>
                             <td style={s.tdNum}>
                               <span style={l.cdc_agence_mois > 0 ? s.big : s.muted}>{nf0.format(l.cdc_agence_mois)}</span>
-                              <span style={s.small}>total {nf0.format(l.cdc_agence_total)}</span>
+                              {l.cdc_agence_fms_total > 0 && (
+                                <span style={{ ...s.muted, marginLeft: 4 }} title={`Commandes de l’agence au départ de FMS à ${resultat.horizon_jours} j`}>
+                                  ({nf0.format(l.cdc_agence_fms_mois)})
+                                </span>
+                              )}
+                              <span style={s.small}>
+                                total {nf0.format(l.cdc_agence_total)}
+                                {l.cdc_agence_fms_total > 0 && <span title="Commandes de l’agence au départ de FMS, total"> ({nf0.format(l.cdc_agence_fms_total)})</span>}
+                              </span>
                               {cdcs.length > 0 && (
                                 <button type="button" style={{ ...s.link, fontSize: 11, marginTop: 2 }} onClick={() => basculer(l.ref)}>
                                   {ouverte ? '▾' : '▸'} {l.nb_cdc_agence} cde{l.nb_cdc_agence > 1 ? 's' : ''}
+                                  {l.nb_cdc_agence_fms > 0 ? ` (+${l.nb_cdc_agence_fms} FMS)` : ''}
                                 </button>
                               )}
                             </td>
@@ -875,7 +901,8 @@ function ControleTransferts() {
                               )}
                               {l.verdict === 'PARTIEL' && (
                                 <span style={s.small}>
-                                  {nf0.format(l.qte_livrable_maintenant)} maintenant, solde {l.date_dispo ? `le ${fmtDate(l.date_dispo, false)}` : 'sans date'}
+                                  {nf0.format(l.qte_proposee)} pour les commandes · {nf0.format(l.qte_non_servie)} non servi
+                                  {l.qte_proposee < l.besoin_cdc_mois ? ' (dispo du jour insuffisante)' : ' (réassort en allocation)'}
                                 </span>
                               )}
                               {(l.verdict === 'ARBITRER' || l.verdict === 'REPORTER') && (
@@ -889,6 +916,7 @@ function ControleTransferts() {
                                 <table style={{ ...s.table, fontSize: 12 }}>
                                   <thead>
                                     <tr>
+                                      <th style={s.th}>Départ</th>
                                       <th style={s.th}>CDC</th>
                                       <th style={s.th}>Client</th>
                                       <th style={s.th}>Livraison</th>
@@ -898,6 +926,7 @@ function ControleTransferts() {
                                   <tbody>
                                     {cdcs.map((c, i) => (
                                       <tr key={`${c.piece}-${i}`} style={c.dans_horizon ? undefined : { opacity: 0.55 }}>
+                                        <td style={s.td}>{c.depart_fms ? 'FMS' : 'Agence'}</td>
                                         <td style={{ ...s.td, ...s.mono }}>{c.piece}</td>
                                         <td style={s.td}>
                                           {c.client ?? '—'}
@@ -929,8 +958,11 @@ function ControleTransferts() {
                 FMS ni compter sur une réception, sinon date de première dispo. <strong>À livrer</strong> : lignes de commandes clients SAGE encore à livrer (hors PL et
                 BL), dont le dépôt est FMS ou le dépôt de l’agence, créées depuis moins de 180 jours ; « {resultat.horizon_jours} j » = livraison prévue dans les{' '}
                 {resultat.horizon_jours} prochains jours, retards compris. <strong>Besoin cdes</strong> : commandes de l’agence à l’horizon non couvertes par son stock
-                dispo (stock − PL, transit non compté). <strong>Décision proposée</strong> : À servir = dispo immédiate ; Servir partiellement = une partie dispo
-                maintenant ; À arbitrer = pas de dispo FMS alors que l’agence a des commandes à servir ; À reporter = réassort sans dispo FMS. Les commandes clients SAGE
+                dispo (stock − PL, transit non compté) ; entre parenthèses, commandes de l’agence livrées au départ de FMS (agence du représentant du client),
+                pour information : elles ne passent pas par le transfert. <strong>Décision proposée</strong> : À servir = dispo immédiate, toute la demande ; sinon
+                (référence en allocation) seul le besoin des commandes de l’agence est servi, dans la limite de la dispo du jour — Servir partiellement = une
+                partie transférée maintenant, le réassort n’est pas servi ; À arbitrer = pas de dispo FMS alors que l’agence a des commandes à servir ; À reporter =
+                réassort sans dispo immédiate. Les commandes clients SAGE
                 sans dépôt renseigné ne sont pas comptées.
               </div>
             </>
