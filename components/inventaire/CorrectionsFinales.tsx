@@ -17,6 +17,9 @@
  * référence SAGE absente de la liste, ajoutée hors liste ; avec quantité finale + motif → correction
  * finale immédiate ; sans quantité pendant un 2e / 3e comptage → comptée par l'agence dans le comptage
  * en cours. En analyse, la quantité est obligatoire ; pendant le 1er comptage, l'agence l'ajoute elle-même.
+ *
+ * 07/12/2026 : « Supprimer cette référence ajoutée » sur une ligne hors liste jamais comptée
+ * (RPC inv_pilotage_supprimer_ajout, migration 20261207) ; elle peut ensuite être rajoutée.
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react'
@@ -107,6 +110,20 @@ export default function CorrectionsFinales({ depot, onFermer, onEnregistre }: Pr
       : `${ref} ajoutée avec une quantité finale de ${fmtQte(v)}.`)
     setAjoutRef(''); setAjoutQte(''); setAjoutMotif(''); setAjoutOuvert(false)
     setRecherche(ref)
+    await onEnregistre()
+  }
+
+  const [confirmSuppr, setConfirmSuppr] = useState<number | null>(null)
+  const supprimable = (l: LignePilotage) => !!l.hors_liste && l.q1 === null && l.q2 === null && l.q3 === null
+
+  async function supprimerAjout(l: LignePilotage) {
+    if (confirmSuppr !== l.id) { setConfirmSuppr(l.id); return }
+    setOccupe(true); setErreur(null); setInfo(null)
+    const { error } = await supabase.rpc('inv_pilotage_supprimer_ajout', { p_ligne_id: l.id })
+    setOccupe(false); setConfirmSuppr(null)
+    if (error) { setErreur(messageErreur(error)); return }
+    setInfo(`${l.reference} supprimée de la liste. Vous pouvez la rajouter avec « ＋ Ajouter une référence ».`)
+    setEdition(null); setQte(''); setMotif('')
     await onEnregistre()
   }
 
@@ -253,7 +270,14 @@ export default function CorrectionsFinales({ depot, onFermer, onEnregistre }: Pr
                             </div>
                             <button type="submit" className={btnNoir} disabled={occupe}>{occupe ? '…' : 'Enregistrer'}</button>
                             {corrigee && <button type="button" className={`${btn} text-[#B42318]`} disabled={occupe} onClick={() => void enregistrer(l, true)}>Retirer la correction</button>}
-                            <button type="button" className={btn} disabled={occupe} onClick={() => { setEdition(null); setErreur(null) }}>Annuler</button>
+                            {supprimable(l) && (
+                              <button type="button" disabled={occupe} onClick={() => void supprimerAjout(l)}
+                                className={confirmSuppr === l.id ? 'h-9 rounded-lg bg-[#B42318] px-3 text-[12.5px] font-bold text-white' : `${btn} text-[#B42318]`}
+                                title="Référence ajoutée hors liste et jamais comptée par l’agence : supprimée de la liste (elle peut être rajoutée ensuite)">
+                                {confirmSuppr === l.id ? 'Confirmer la suppression' : '🗑 Supprimer cette référence ajoutée'}
+                              </button>
+                            )}
+                            <button type="button" className={btn} disabled={occupe} onClick={() => { setEdition(null); setErreur(null); setConfirmSuppr(null) }}>Annuler</button>
                           </form>
                         </td>
                       </tr>
