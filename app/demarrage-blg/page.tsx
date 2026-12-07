@@ -144,16 +144,17 @@ export default function DemarrageBlgPage() {
   return (
     <div className="min-h-screen bg-[#F5F3EC] text-[#0B1220]">
       <header className="border-b border-[#E2DFD8] bg-white">
-        <div className="mx-auto max-w-7xl px-4 py-4 sm:px-6">
-          <div className="text-xs font-semibold uppercase tracking-wider text-[#54459F]">Projet BLG · Démarrage du 4 janvier</div>
-          <h1 className="mt-1 text-2xl font-semibold" style={{ fontFamily: 'Space Grotesk, sans-serif' }}>
-            Démarrage BLG — tickets
-          </h1>
-          <p className="mt-1 max-w-3xl text-sm text-[#5B5A55]">
-            Vous n’avez pas pu régler le problème avec votre référent agence ou le key user ? Signalez-le ici. Bloquant = je ne peux pas servir un client
-            aujourd’hui.
-          </p>
-          <nav className="mt-4 flex flex-wrap gap-2">
+        <div className="mx-auto flex max-w-[1600px] flex-wrap items-end justify-between gap-x-6 gap-y-3 px-4 py-3 sm:px-6">
+          <div>
+            <div className="text-xs font-semibold uppercase tracking-wider text-[#54459F]">Projet BLG · Démarrage du 4 janvier</div>
+            <h1 className="mt-0.5 text-xl font-semibold" style={{ fontFamily: 'Space Grotesk, sans-serif' }}>
+              Démarrage BLG — tickets
+            </h1>
+            <p className="text-sm text-[#5B5A55]">
+              Pas réglé avec votre référent agence ou le key user ? Signalez-le ici. Bloquant = je ne peux pas servir un client aujourd’hui.
+            </p>
+          </div>
+          <nav className="flex flex-wrap gap-2">
             <BoutonOnglet actif={onglet === 'signaler'} onClick={() => setOnglet('signaler')}>
               ＋ Signaler un problème
             </BoutonOnglet>
@@ -174,7 +175,7 @@ export default function DemarrageBlgPage() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-4 py-5 sm:px-6">
+      <main className="mx-auto max-w-[1600px] px-4 py-4 sm:px-6">
         {erreur && <div className="mb-4 rounded-xl border border-[#E8B9A0] bg-[#FCE9DF] px-4 py-3 text-sm text-[#A04A22]">{erreur}</div>}
 
         {!charge && <div className="py-10 text-center text-sm text-[#7A776F]">Chargement…</div>}
@@ -340,136 +341,152 @@ function FormulaireTicket({
   }
 
   return (
-    <div className={`${carte} mx-auto max-w-3xl p-5 sm:p-6`}>
-      <Etiquette n={1}>Mon agence</Etiquette>
-      <select value={agence} onChange={(e) => setAgence(e.target.value)} className="mt-2 w-full rounded-xl border border-[#D8D4CA] bg-white px-3 py-2.5 text-sm sm:w-72">
-        <option value="">Choisir…</option>
-        {agences.map((a) => (
-          <option key={a} value={a}>
-            {a}
-          </option>
-        ))}
-      </select>
-
-      <Etiquette n={2}>Le problème concerne</Etiquette>
-      <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
-        {process
-          .filter((p) => p.actif)
-          .map((p) => (
-            <button
-              key={p.code}
-              type="button"
-              onClick={() => setProc(p.code)}
-              title={p.description || ''}
-              className="rounded-xl border px-3 py-2.5 text-left text-sm transition"
-              style={proc === p.code ? { background: VIOLET, color: '#fff', borderColor: VIOLET } : { borderColor: '#D8D4CA', background: '#fff' }}
-            >
-              <div className="font-medium">{p.libelle}</div>
-              {p.description && <div className="mt-0.5 text-[11px] leading-tight opacity-75">{p.description}</div>}
-            </button>
-          ))}
-      </div>
-
-      <Etiquette n={3}>Type de problème</Etiquette>
-      <div className="mt-2 flex flex-wrap gap-2">
-        {TYPES_PROBLEME.map((t) => (
-          <button
-            key={t.code}
-            type="button"
-            onClick={() => setType(t.code)}
-            title={t.aide}
-            className="rounded-full border px-3 py-1.5 text-sm"
-            style={type === t.code ? { background: MARINE, color: '#fff', borderColor: MARINE } : { borderColor: '#D8D4CA', background: '#fff' }}
-          >
-            {t.libelle}
-          </button>
-        ))}
-      </div>
-
-      <Etiquette n={4}>Bloquant ?</Etiquette>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={() => setBloquant(false)}
-          className="rounded-xl border px-4 py-2 text-sm font-medium"
-          style={bloquant === false ? { background: '#3E6B2A', color: '#fff', borderColor: '#3E6B2A' } : { borderColor: '#D8D4CA' }}
-        >
-          Non, je peux continuer
-        </button>
-        <button
-          type="button"
-          onClick={() => setBloquant(true)}
-          className="rounded-xl border px-4 py-2 text-sm font-medium"
-          style={bloquant === true ? { background: ALERTE, color: '#fff', borderColor: ALERTE } : { borderColor: '#D8D4CA' }}
-        >
-          Oui, je ne peux pas servir un client
-        </button>
-      </div>
-
-      <Etiquette n={5}>Que se passe-t-il ?</Etiquette>
-      <textarea
-        value={description}
-        onChange={(e) => setDescription(e.target.value)}
-        onPaste={coller}
-        rows={4}
-        placeholder="Ce que vous vouliez faire, ce qui s’est passé, le message affiché… Vous pouvez coller une capture d’écran ici (Ctrl+V)."
-        className="mt-2 w-full rounded-xl border border-[#D8D4CA] px-3 py-2.5 text-sm"
-      />
-      <input
-        value={docRef}
-        onChange={(e) => setDocRef(e.target.value)}
-        placeholder="N° de document concerné (devis, CDC, BL, article…) — facultatif"
-        className="mt-2 w-full rounded-xl border border-[#D8D4CA] px-3 py-2.5 text-sm"
-      />
-
-      <div
-        onDragOver={(e) => {
-          e.preventDefault()
-          setSurvol(true)
-        }}
-        onDragLeave={() => setSurvol(false)}
-        onDrop={(e) => {
-          e.preventDefault()
-          setSurvol(false)
-          ajouter(e.dataTransfer.files)
-        }}
-        className="mt-3 rounded-xl border-2 border-dashed px-4 py-4 text-center text-sm"
-        style={{ borderColor: survol ? VIOLET : '#D8D4CA', background: survol ? '#F1EEF9' : '#FAF9F5' }}
-      >
-        <button type="button" onClick={() => inputRef.current?.click()} className="font-medium text-[#54459F] underline">
-          📎 Ajouter une photo, une capture, un PDF ou un mail
-        </button>
-        <div className="mt-1 text-xs text-[#7A776F]">ou glissez-déposez ici · 25 Mo max par fichier</div>
-        <input
-          ref={inputRef}
-          type="file"
-          multiple
-          accept="image/*,application/pdf,.eml,.msg,.xlsx,.xls,.docx"
-          className="hidden"
-          onChange={(e) => {
-            ajouter(e.target.files)
-            e.target.value = ''
-          }}
-        />
-        {fichiers.length > 0 && (
-          <ul className="mt-3 space-y-1 text-left">
-            {fichiers.map((f, i) => (
-              <li key={i} className="flex items-center justify-between rounded-lg bg-white px-3 py-1.5 text-xs">
-                <span className="truncate">
-                  {estImage(f.name, f.type) ? '🖼️' : '📄'} {f.name} <span className="text-[#7A776F]">{fmtTaille(f.size)}</span>
-                </span>
-                <button type="button" onClick={() => setFichiers((l) => l.filter((_, j) => j !== i))} className="ml-2 text-[#A04A22]">
-                  Retirer
-                </button>
-              </li>
+    <div className={`${carte} p-4 sm:p-5`}>
+      {/* Ligne 1 : agence · type · bloquant */}
+      <div className="grid gap-x-6 gap-y-4 lg:grid-cols-[220px_1fr_auto]">
+        <div>
+          <Etiquette n={1}>Mon agence</Etiquette>
+          <select value={agence} onChange={(e) => setAgence(e.target.value)} className="mt-2 w-full rounded-xl border border-[#D8D4CA] bg-white px-3 py-2 text-sm">
+            <option value="">Choisir…</option>
+            {agences.map((a) => (
+              <option key={a} value={a}>
+                {a}
+              </option>
             ))}
-          </ul>
-        )}
+          </select>
+        </div>
+        <div>
+          <Etiquette n={2}>Type de problème</Etiquette>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {TYPES_PROBLEME.map((t) => (
+              <button
+                key={t.code}
+                type="button"
+                onClick={() => setType(t.code)}
+                title={t.aide}
+                className="rounded-full border px-3 py-1.5 text-sm"
+                style={type === t.code ? { background: MARINE, color: '#fff', borderColor: MARINE } : { borderColor: '#D8D4CA', background: '#fff' }}
+              >
+                {t.libelle}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div>
+          <Etiquette n={3}>Bloquant ?</Etiquette>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => setBloquant(false)}
+              className="rounded-xl border px-3 py-1.5 text-sm font-medium"
+              style={bloquant === false ? { background: '#3E6B2A', color: '#fff', borderColor: '#3E6B2A' } : { borderColor: '#D8D4CA' }}
+            >
+              Non, je peux continuer
+            </button>
+            <button
+              type="button"
+              onClick={() => setBloquant(true)}
+              className="rounded-xl border px-3 py-1.5 text-sm font-medium"
+              style={bloquant === true ? { background: ALERTE, color: '#fff', borderColor: ALERTE } : { borderColor: '#D8D4CA' }}
+            >
+              Oui, je ne peux pas servir un client
+            </button>
+          </div>
+        </div>
       </div>
 
-      {erreur && <div className="mt-3 rounded-lg bg-[#FCE9DF] px-3 py-2 text-sm text-[#A04A22]">{erreur}</div>}
+      {/* Ligne 2 : process sur toute la largeur */}
+      <div className="mt-4">
+        <Etiquette n={4}>Le problème concerne</Etiquette>
+        <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+          {process
+            .filter((p) => p.actif)
+            .map((p) => (
+              <button
+                key={p.code}
+                type="button"
+                onClick={() => setProc(p.code)}
+                title={p.description || ''}
+                className="rounded-xl border px-3 py-2 text-left text-sm transition"
+                style={proc === p.code ? { background: VIOLET, color: '#fff', borderColor: VIOLET } : { borderColor: '#D8D4CA', background: '#fff' }}
+              >
+                <div className="truncate font-medium">{p.libelle}</div>
+                {p.description && <div className="truncate text-[11px] leading-tight opacity-75">{p.description}</div>}
+              </button>
+            ))}
+        </div>
+      </div>
 
-      <div className="mt-5 flex items-center justify-between gap-3">
+      {/* Ligne 3 : description · pièces jointes */}
+      <div className="mt-4 grid gap-x-6 gap-y-4 lg:grid-cols-[1fr_360px]">
+        <div>
+          <Etiquette n={5}>Que se passe-t-il ?</Etiquette>
+          <textarea
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            onPaste={coller}
+            rows={4}
+            placeholder="Ce que vous vouliez faire, ce qui s’est passé, le message affiché… Vous pouvez coller une capture d’écran ici (Ctrl+V)."
+            className="mt-2 w-full rounded-xl border border-[#D8D4CA] px-3 py-2 text-sm"
+          />
+          <input
+            value={docRef}
+            onChange={(e) => setDocRef(e.target.value)}
+            placeholder="N° de document concerné (devis, CDC, BL, article…) — facultatif"
+            className="mt-1.5 w-full rounded-xl border border-[#D8D4CA] px-3 py-2 text-sm"
+          />
+        </div>
+        <div className="flex flex-col">
+          <Etiquette n={6}>Pièces jointes</Etiquette>
+          <div
+            onDragOver={(e) => {
+              e.preventDefault()
+              setSurvol(true)
+            }}
+            onDragLeave={() => setSurvol(false)}
+            onDrop={(e) => {
+              e.preventDefault()
+              setSurvol(false)
+              ajouter(e.dataTransfer.files)
+            }}
+            className="mt-2 flex flex-1 flex-col justify-center rounded-xl border-2 border-dashed px-3 py-3 text-center text-sm"
+            style={{ borderColor: survol ? VIOLET : '#D8D4CA', background: survol ? '#F1EEF9' : '#FAF9F5' }}
+          >
+            <button type="button" onClick={() => inputRef.current?.click()} className="font-medium text-[#54459F] underline">
+              📎 Photo, capture, PDF ou mail
+            </button>
+            <div className="mt-1 text-xs text-[#7A776F]">ou glissez-déposez ici · 25 Mo max</div>
+            <input
+              ref={inputRef}
+              type="file"
+              multiple
+              accept="image/*,application/pdf,.eml,.msg,.xlsx,.xls,.docx"
+              className="hidden"
+              onChange={(e) => {
+                ajouter(e.target.files)
+                e.target.value = ''
+              }}
+            />
+            {fichiers.length > 0 && (
+              <ul className="mt-2 max-h-28 space-y-1 overflow-y-auto text-left">
+                {fichiers.map((f, i) => (
+                  <li key={i} className="flex items-center justify-between rounded-lg bg-white px-2.5 py-1 text-xs">
+                    <span className="truncate">
+                      {estImage(f.name, f.type) ? '🖼️' : '📄'} {f.name} <span className="text-[#7A776F]">{fmtTaille(f.size)}</span>
+                    </span>
+                    <button type="button" onClick={() => setFichiers((l) => l.filter((_, j) => j !== i))} className="ml-2 text-[#A04A22]">
+                      Retirer
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-4 flex flex-wrap items-center justify-end gap-3">
+        {erreur && <div className="mr-auto rounded-lg bg-[#FCE9DF] px-3 py-2 text-sm text-[#A04A22]">{erreur}</div>}
         <div className="text-xs text-[#7A776F]">La date et l’heure sont enregistrées automatiquement.</div>
         <button
           type="button"
@@ -487,7 +504,7 @@ function FormulaireTicket({
 
 function Etiquette({ n, children }: { n: number; children: React.ReactNode }) {
   return (
-    <div className="mt-5 flex items-center gap-2 text-sm font-semibold first:mt-0">
+    <div className="flex items-center gap-2 text-sm font-semibold">
       <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#EFECE4] text-[11px]">{n}</span>
       {children}
     </div>
