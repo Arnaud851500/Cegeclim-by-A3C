@@ -67,6 +67,8 @@ begin
   limit 1;
   -- Agence commerciale du dépôt (« ANGOULEME CEGECLIM » → ANGOULEME, « LA ROCHELLE » → LAROCHELLE).
   v_agence_cle := replace(replace(upper(v_depot), ' CEGECLIM', ''), ' ', '');
+  -- Le dépôt de Dax est celui de l'agence commerciale MEES.
+  if v_agence_cle = 'DAX' then v_agence_cle := 'MEES'; end if;
   v_fin := v_today + greatest(coalesce(p_horizon_jours, 30), 1);
   v_anc := coalesce((select valeur::numeric from appro_parametres where cle = 'cdc_a_livrer_anciennete_max_jours'), 180)::integer;
 
