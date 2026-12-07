@@ -166,6 +166,9 @@ export default function DemarrageBlgPage() {
                 Paramètres
               </BoutonOnglet>
             )}
+            <Link href="/demarrage-blg/fiche" className="rounded-full bg-[#EFECE4] px-4 py-2 text-sm font-medium text-[#0B1220]">
+              🖨️ Fiche « Qui appeler ? »
+            </Link>
             {support && (
               <Link href="/demarrage-blg/monitoring" className="rounded-full bg-[#EFECE4] px-4 py-2 text-sm font-medium text-[#0B1220]">
                 📊 Monitoring du démarrage
