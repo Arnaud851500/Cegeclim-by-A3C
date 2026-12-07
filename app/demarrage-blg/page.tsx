@@ -109,7 +109,8 @@ export default function DemarrageBlgPage() {
       if (s) setStats(await chargerStats(30))
       if (!premierChoix.current) {
         premierChoix.current = true
-        setAgenceMemo(lireAgenceMemo())
+        const memo = lireAgenceMemo()
+        setAgenceMemo(a.includes(memo) ? memo : '')
         if (s) setOnglet('tickets')
       }
       setMaintenant(Date.now())

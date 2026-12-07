@@ -8,7 +8,7 @@
  * - synthèse du jour (météo globale + message) ;
  * - chiffres entreprise du jour J issus de BLG, comparés à la veille ouvrée et
  *   au même jour N-1 : BL et CA livré, CDC, devis (montant, marge, devis à
- *   marge ≤ 0, prix d'achat aberrants), transferts, réceptions, tickets ;
+ *   marge ≤ 0, lignes au prix d'achat non fiable), transferts, réceptions, tickets ;
  * - une ligne par agence avec voyant rouge / orange / vert, raisons du voyant
  *   et météo saisie par l'équipe projet (un clic, commentaire d'une ligne).
  *
@@ -37,6 +37,8 @@ import {
 const MARINE = '#0B1220'
 const VIOLET = '#54459F'
 const carte = 'rounded-2xl border border-[#E2DFD8] bg-white'
+/** Lignes hors agences du démarrage, affichées en bas et exclues du décompte des voyants. */
+const HORS_AGENCES = ['FMS', 'Autres']
 
 const COULEURS_VOYANT: Record<Voyant, string> = {
   rouge: '#C1683C',
@@ -103,8 +105,10 @@ export default function DemarrageMonitoringPage() {
     const l = (donnees?.agences || []).map((a) => ({ ...a, ...voyantAgence(a) }))
     const ordre: Record<Voyant, number> = { rouge: 0, orange: 1, vert: 2, gris: 3 }
     return l.sort((a, b) => {
-      if (a.agence === 'Non rattaché') return 1
-      if (b.agence === 'Non rattaché') return -1
+      // FMS (plateforme) puis « Autres » en bas de tableau.
+      const ha = HORS_AGENCES.indexOf(a.agence)
+      const hb = HORS_AGENCES.indexOf(b.agence)
+      if (ha >= 0 || hb >= 0) return (ha < 0 ? -1 : ha) - (hb < 0 ? -1 : hb)
       return ordre[a.voyant] - ordre[b.voyant] || (b.j?.bl_ht || 0) - (a.j?.bl_ht || 0)
     })
   }, [donnees])
@@ -129,7 +133,7 @@ export default function DemarrageMonitoringPage() {
 
   const compte = useMemo(() => {
     const c: Record<Voyant, number> = { rouge: 0, orange: 0, vert: 0, gris: 0 }
-    lignes.filter((l) => l.agence !== 'Non rattaché').forEach((l) => (c[l.voyant] += 1))
+    lignes.filter((l) => !HORS_AGENCES.includes(l.agence)).forEach((l) => (c[l.voyant] += 1))
     return c
   }, [lignes])
 
@@ -214,7 +218,7 @@ export default function DemarrageMonitoringPage() {
               <Tuile
                 titre="Marge des devis"
                 valeur={pct(tauxMarge(total.j))}
-                sous={`${total.j.devis_marge_neg} devis ≤ 0${total.j.devis_pr_aberrant ? ` · ${total.j.devis_pr_aberrant} PR aberrants` : ''}`}
+                sous={`${total.j.devis_marge_neg} devis ≤ 0${total.j.devis_pr_aberrant ? ` · ${total.j.devis_pr_aberrant} PR non fiables` : ''}`}
                 alerte={total.j.devis_marge_neg > 0}
               />
               <Tuile titre="Transferts" valeur={`${total.j.trf_demandes} / ${total.j.trf_realises}`} sous="demandés / réalisés" />
@@ -290,8 +294,10 @@ export default function DemarrageMonitoringPage() {
                 <div className="mb-1 text-sm font-semibold text-[#0B1220]">Sources et règles</div>
                 <p>
                   Tout vient de BLG : BL = sorties de stock client (dépôt de la ligne), CA = prix net × quantité livrée ; CDC = date de commande ; devis = date de
-                  création ; agence des devis, CDC et demandes de transfert = établissement émetteur. Marge des devis calculée hors lignes au prix d’achat
-                  aberrant (supérieur à 3 fois le prix net), comptées à part.
+                  création ; agence des devis, CDC et demandes de transfert = établissement émetteur. Marge des devis calculée uniquement sur les lignes au
+                  prix d’achat fiable ; les lignes sans prix d’achat ou avec un prix d’achat supérieur à 3 fois le prix net sont comptées à part (« PR non
+                  fiables »). Agences suivies : Anglet, Pau, Dax, Arcachon, Marmande, Mérignac, Artigues, Brive, La Rochelle, Angoulême, Périgueux ; FMS à
+                  part, le reste dans « Autres ».
                 </p>
                 <p className="mt-1">
                   Les données BLG sont synchronisées la nuit : par défaut l’écran ouvre le dernier jour disponible. Pour suivre le jour même pendant le démarrage, la
@@ -493,7 +499,7 @@ function LigneTableau({
         <td className="px-3 py-2 text-right tabular-nums">
           {pct(marge)}
           {(j?.devis_marge_neg || 0) > 0 && <div className="text-[11px] font-semibold text-[#A04A22]">{j!.devis_marge_neg} devis ≤ 0</div>}
-          {(j?.devis_pr_aberrant || 0) > 0 && <div className="text-[11px] text-[#B07A1A]">{j!.devis_pr_aberrant} PR aberrants</div>}
+          {(j?.devis_pr_aberrant || 0) > 0 && <div className="text-[11px] text-[#B07A1A]">{j!.devis_pr_aberrant} PR non fiables</div>}
         </td>
         <td className="px-3 py-2 text-right tabular-nums">
           {j?.trf_demandes ?? 0} / {j?.trf_realises ?? 0}

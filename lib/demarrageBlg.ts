@@ -171,14 +171,27 @@ export async function chargerIntervenants(): Promise<Intervenant[]> {
   return (data || []) as Intervenant[]
 }
 
-/** Agences ouvertes (table agences) + Siège / services. */
+/**
+ * Agences concernées par le démarrage BLG (liste fixée par Arnaud le 07/12/2026).
+ * Les mêmes libellés sont utilisés côté SQL (demarrage_agence) pour rattacher
+ * dépôts et établissements BLG.
+ */
+export const AGENCES_DEMARRAGE = [
+  'Anglet',
+  'Pau',
+  'Dax',
+  'Arcachon',
+  'Marmande',
+  'Mérignac',
+  'Artigues',
+  'Brive',
+  'La Rochelle',
+  'Angoulême',
+  'Périgueux',
+] as const
+
 export async function chargerAgences(): Promise<string[]> {
-  const { data, error } = await supabase.from('agences').select('agence, statut').order('agence')
-  if (error) return ['Siège / services']
-  const liste = ((data || []) as Array<{ agence: string; statut: string | null }>)
-    .filter((a) => a.agence && (a.statut || '').toLowerCase() !== 'fermé')
-    .map((a) => a.agence)
-  return [...liste, 'Siège / services']
+  return [...AGENCES_DEMARRAGE]
 }
 
 export async function chargerTickets(): Promise<Ticket[]> {
@@ -327,7 +340,7 @@ export type Flux = {
   devis_ht_marge?: number
   devis_marge: number
   devis_marge_neg: number
-  /** Lignes de devis au prix d'achat aberrant (> 3 × prix net), exclues de la marge. */
+  /** Lignes de devis sans prix d'achat fiable (nul ou > 3 × prix net), exclues de la marge. */
   devis_pr_aberrant?: number
   trf_demandes: number
   trf_realises: number
