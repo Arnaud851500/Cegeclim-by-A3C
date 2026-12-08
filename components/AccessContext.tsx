@@ -25,6 +25,8 @@ export type AccessRights = {
   can_appro: boolean
   can_superuser: boolean
   can_projetblg: boolean
+  /** (2026-12-08) Bloc « Démarrage BLG » : récap, fiche « Qui appeler ? », monitoring, support des tickets. */
+  can_demarrage_blg: boolean
   can_paiement: boolean
   /** (2026-11-02) Hotline technique : console + tickets ; expert = niveaux 2/3, éditeur, statistiques. */
   can_hotline: boolean
@@ -117,6 +119,7 @@ type AccessProfileRow = {
   can_appro?: boolean | null
   can_superuser?: boolean | null
   can_projetblg?: boolean | null
+  can_demarrage_blg?: boolean | null
   can_paiement?: boolean | null
   can_hotline?: boolean | null
   can_hotline_expert?: boolean | null
@@ -192,6 +195,7 @@ export const defaultRights: AccessRights = {
   can_appro: false,
   can_superuser: false,
   can_projetblg: false,
+  can_demarrage_blg: false,
   can_paiement: false,
   can_hotline: false,
   can_hotline_expert: false,
@@ -266,6 +270,10 @@ const PAGE_ACCESS_CHECKS: Array<[string, keyof AccessRights]> = [
   ['/cycle-synchronisation', 'can_superuser'],
   ['/retards-paiement', 'can_paiement'],
   ['/controle-sage-blg', 'can_projetblg'],
+  // 08/12/2026 : écrans de démarrage BLG (droit dédié) ; /demarrage-blg (tickets) reste ouvert à tous
+  ['/demarrage-blg/recap', 'can_demarrage_blg'],
+  ['/demarrage-blg/fiche', 'can_demarrage_blg'],
+  ['/demarrage-blg/monitoring', 'can_demarrage_blg'],
   ['/Import', 'can_autorisation'],
   ['/documents', 'can_documents'],
   ['/stock/penurie', 'can_appro'],
@@ -325,6 +333,7 @@ export function getFirstAllowedPath(rights: AccessRights) {
   if (rights.can_stocks) return '/stock'
   if (rights.can_appro) return '/stock/calcul-besoin'
   if (rights.can_projetblg) return '/controle-sage-blg/rapprochement-sage-blg'
+  if (rights.can_demarrage_blg) return '/demarrage-blg/monitoring'
   if (rights.can_paiement) return '/retards-paiement'
   if (rights.can_financement) return '/financement'
   if (rights.can_suivi_agences) return '/suivi-agences'
@@ -356,6 +365,7 @@ const PROFILE_FLAG_KEYS = [
   'can_appro',
   'can_superuser',
   'can_projetblg',
+  'can_demarrage_blg',
   'can_paiement',
   'can_hotline',
   'can_hotline_expert',

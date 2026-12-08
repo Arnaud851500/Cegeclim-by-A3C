@@ -63,6 +63,8 @@
 // admins, intervenants déclarés) traite les tickets. Migration 20261204c_demarrage_blg_tickets.sql.
 // « Démarrage BLG – monitoring » (/demarrage-blg/monitoring, can_projetblg ; la RPC exige aussi le
 // support démarrage). Migration 20261204d_demarrage_blg_monitoring.sql.
+// ÉVOLUTION (2026-12-08) : écrans de démarrage BLG sortis du bloc Projet BLG vers un bloc « Démarrage BLG »
+// (droit dédié can_demarrage_blg ; tickets toujours ouverts à tous). Migration 20261208b_droit_demarrage_blg.sql.
 // ÉVOLUTION (2026-11-15) : « Flux de données » (/admin/flux-donnees, can_autorisation) ajouté au bloc Admin —
 // schéma en couches sources → Supabase → Vercel avec état des synchronisations (migration 20261115a_admin_flux_donnees.sql).
 // ÉVOLUTION (2026-11-01) : « Inventaire – pilotage achats » (/stock/inventaire, can_appro) et
@@ -332,12 +334,22 @@ export const NAV_BLOCS: NavBloc[] = [
       { label: 'Fournisseurs SAGE – BLG', path: '/controle-sage-blg/fournisseur-sage-blg', activeLabel: 'Contrôle cohérence Fournisseur SAGE-BLG', accessKey: 'can_projetblg', description: 'Contrôle de cohérence fournisseurs et articles entre SAGE et BLG.' },
       { label: 'Rapprochement SAGE-BLG', path: '/controle-sage-blg/rapprochement-sage-blg', activeLabel: 'Rapprochement Sage-BLG, CDC, CDF, Stocks', accessKey: 'can_projetblg', description: 'Contrôle de cohérence SAGE-BLG CDC, CDF, Stock' },
       { label: 'Portefeuille BLG – SAGE', path: '/controle-sage-blg/portefeuille-blg-sage', activeLabel: 'Portefeuille BLG ↔ SAGE', accessKey: 'can_projetblg', description: 'Ventes (CDC) et achats (CDF) : commandes BLG ouvertes, terminées encore ouvertes dans SAGE et archivées × situation dans SAGE, plus les commandes SAGE absentes de BLG et les PL / BL / BR sans CDC — cases à corriger chaque jour, listes et export.' },
-      { label: 'Démarrage BLG – tickets', path: '/demarrage-blg', activeLabel: 'Démarrage BLG — tickets', description: 'Signaler un blocage ou une demande au démarrage de BLG (photo, capture, PDF), suivre ses tickets ; le support démarrage les prend en charge et les résout.' },
-      { label: 'Démarrage BLG – récap une page', path: '/demarrage-blg/recap', activeLabel: 'Récap du dispositif de démarrage', accessKey: 'can_projetblg', description: 'Une feuille : qui est où la première semaine (par agence et par jour), système de remontée des problèmes, point quotidien appuyé sur le monitoring.' },
-      { label: 'Démarrage BLG – fiche « Qui appeler ? »', path: '/demarrage-blg/fiche', activeLabel: 'Fiche « Qui appeler ? »', accessKey: 'can_projetblg', description: 'Carte recto-verso par agence à imprimer : référents présents, key users par domaine, escalade en 4 niveaux, règle du bloquant, ticket démarrage.' },
-      { label: 'Démarrage BLG – monitoring', path: '/demarrage-blg/monitoring', activeLabel: 'Monitoring du démarrage BLG', accessKey: 'can_projetblg', description: 'Point quotidien avec la direction : flux BLG par agence (BL, CA, CDC, devis et marge, transferts, réceptions) vs veille et N-1, tickets, météo de l’équipe projet, voyant par agence.' },
       { label: 'Flux des CDC SAGE', path: '/controle-sage-blg/flux-cdc-sage', activeLabel: 'Flux des CDC SAGE (suppressions / modifications)', accessKey: 'can_projetblg', description: 'Suppressions et modifications des commandes clients SAGE, datées à chaque import, et leur répercussion dans BLG.' },
       
+    ],
+  },
+  {
+    id: 'demarrage-blg',
+    label: 'Démarrage BLG',
+    subtitle: 'Tickets, dispositif, monitoring',
+    icon: '🚀',
+    gradient: ['#8A4B14', '#5A2E0A'],
+    iconBg: 'rgba(255,255,255,0.18)',
+    pages: [
+      { label: 'Démarrage BLG – tickets', path: '/demarrage-blg', activeLabel: 'Démarrage BLG — tickets', description: 'Signaler un blocage ou une demande au démarrage de BLG (photo, capture, PDF), suivre ses tickets ; le support démarrage les prend en charge et les résout.' },
+      { label: 'Démarrage BLG – récap une page', path: '/demarrage-blg/recap', activeLabel: 'Récap du dispositif de démarrage', accessKey: 'can_demarrage_blg', description: 'Une feuille : qui est où la première semaine (par agence et par jour), système de remontée des problèmes, point quotidien appuyé sur le monitoring.' },
+      { label: 'Démarrage BLG – fiche « Qui appeler ? »', path: '/demarrage-blg/fiche', activeLabel: 'Fiche « Qui appeler ? »', accessKey: 'can_demarrage_blg', description: 'Carte recto-verso par agence à imprimer : référents présents, key users par domaine, escalade en 4 niveaux, règle du bloquant, ticket démarrage.' },
+      { label: 'Démarrage BLG – monitoring', path: '/demarrage-blg/monitoring', activeLabel: 'Monitoring du démarrage BLG', accessKey: 'can_demarrage_blg', description: 'Point quotidien avec la direction : flux BLG par agence (BL, CA, CDC, devis et marge, transferts, réceptions) vs veille et N-1, tickets, météo de l’équipe projet, voyant par agence.' },
     ],
   },
   {

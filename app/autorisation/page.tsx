@@ -27,6 +27,7 @@ type PermissionKey =
   | 'can_appro'
   | 'can_superuser'
   | 'can_projetblg'
+  | 'can_demarrage_blg'
   | 'can_paiement'
   | 'can_hotline'
   | 'can_hotline_expert'
@@ -197,6 +198,13 @@ const PERMISSION_GROUPS: Array<{
     ],
   },
   {
+    family: 'Démarrage BLG',
+    hint: 'Dispositif de démarrage de BLG (bloc « Démarrage BLG »)',
+    items: [
+      { key: 'can_demarrage_blg', label: 'Démarrage BLG', description: 'Récap une page, fiche « Qui appeler ? », monitoring du démarrage, et support des tickets de démarrage (voir et traiter tous les tickets). Les tickets restent ouverts à tous pour signaler un blocage.' },
+    ],
+  },
+  {
     family: 'Guides utilisateur',
     hint: 'Bloc « Guide utilisateur Compagnon & BLG » : modes opératoires BLG Cloud et guide du compagnon',
     items: [
@@ -291,6 +299,7 @@ const EMPTY_PROFILE: AccessProfile = {
   can_appro: false,
   can_superuser: false,
   can_projetblg: false,
+  can_demarrage_blg: false,
   can_paiement: false,
   can_hotline: false,
   can_hotline_expert: false,
