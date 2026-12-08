@@ -262,6 +262,7 @@ type ParamsFourn = {
   fournisseur: string; methode_calcul: MethodeCalcul | null; couverture_min_mois: number | null; couverture_cible_mois: number | null
   delai_appro_jours?: number | null; delai_securite_jours?: number | null; niveau_service_z?: number | null
   strategie_principale?: string | null; conso_source?: ConsoSource | null; conso_coef?: number | null
+  demande_mode?: number | null               // 1 réservé, 2 conso, 3 max — null = paramètre global
 }
 
 type StrategieRef = { code: string; designation: string; outil_cbn: string | null; mode_appro: string | null; calcul_besoin_blg: boolean; ordre: number | null }
@@ -950,6 +951,7 @@ type StrategieForm = {
   frs_pv: boolean; perimetre_cbn: boolean
   methode_calcul: '' | MethodeCalcul; couverture_min_mois: string; couverture_cible_mois: string
   conso_source: '' | ConsoSource; conso_coef: string
+  demande_mode: '' | '1' | '2' | '3'
 }
 
 type CleTriFourn = 'numero' | 'nom' | 'qualite' | 'statut' | 'strategie' | 'refs' | 'mystock' | 'non_mystock' | 'cdf_fms' | 'cdf_agences' | 'delai' | 'activite'
@@ -992,7 +994,7 @@ function FicheFournisseurModal({ selected, strategies, articles, onRowChange, on
       delai_securite_jours: '', niveau_service_z: '', remarque: selected.remarque || '',
       frs_pv: !!selected.frs_pv_force, perimetre_cbn: !!selected.perimetre_cbn,
       methode_calcul: '', couverture_min_mois: '', couverture_cible_mois: '',
-      conso_source: '', conso_coef: '',
+      conso_source: '', conso_coef: '', demande_mode: '',
     })
     setSaveMsg(null)
     // On recharge la ligne brute de la stratégie pour récupérer les champs non exposés par la vue (calcul_besoin_periodique explicite, délai sécurité, z)
@@ -1007,6 +1009,7 @@ function FicheFournisseurModal({ selected, strategies, articles, onRowChange, on
         frs_pv: !!data.frs_pv, perimetre_cbn: !!data.perimetre_cbn,
         methode_calcul: (data.methode_calcul as MethodeCalcul | null) ?? '', couverture_min_mois: data.couverture_min_mois ?? '', couverture_cible_mois: data.couverture_cible_mois ?? '',
         conso_source: estConsoSource(data.conso_source) ? data.conso_source : '', conso_coef: data.conso_coef === null || data.conso_coef === undefined ? '' : String(Math.round(Number(data.conso_coef) * 100)),
+        demande_mode: estDemandeMode(data.demande_mode) ? (String(data.demande_mode) as '1' | '2' | '3') : '',
       } : f)
     })
   }, [selected.numero]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -1039,6 +1042,7 @@ function FicheFournisseurModal({ selected, strategies, articles, onRowChange, on
         couverture_cible_mois: form.couverture_cible_mois === '' ? null : Number(form.couverture_cible_mois),
         conso_source: form.conso_source || null,
         conso_coef: form.conso_source === 'fut3_coef' && form.conso_coef.trim() !== '' ? Number(form.conso_coef.replace(',', '.')) / 100 : null,
+        demande_mode: form.demande_mode === '' ? null : Number(form.demande_mode),
         updated_at: new Date().toISOString(),
       }
       const { error: err } = await supabase.from('appro_fournisseur_strategie').upsert(payload, { onConflict: 'fournisseur' })
@@ -1150,7 +1154,12 @@ function FicheFournisseurModal({ selected, strategies, articles, onRowChange, on
                   </select></label>
                 <label className="flex flex-col gap-0.5"><span className="font-semibold text-[#3A362E]">Coef N−1 (%)</span>
                   <input value={form.conso_coef} onChange={(e) => setForm({ ...form, conso_coef: e.target.value })} disabled={form.conso_source !== 'fut3_coef'} placeholder="ex. 120" title="Pour « 3 prochains mois N−1 × coef » : 120 = +20 % sur l'an dernier" className="h-8 rounded-lg border border-[#E5E1D8] px-2 disabled:opacity-40" /></label>
-                <span className="col-span-3 text-[11px] text-[#8A8474]">A : commande dès que le stock à réception passe sous le stock de sécurité, quantité = remontée au stock max. B : commande dès que la couverture à réception passe sous la couverture min, quantité = cible × μ − stock à réception. Méthode, couvertures et conso se surchargent sur chaque référence de l'écran Calcul de besoin.</span>
+                <label className="col-span-2 flex flex-col gap-0.5"><span className="font-semibold text-[#3A362E]">Demande déduite du stock sur le délai L</span>
+                  <select value={form.demande_mode} onChange={(e) => setForm({ ...form, demande_mode: e.target.value as '' | '1' | '2' | '3' })} className="h-8 rounded-lg border border-[#E5E1D8] bg-white px-2 font-semibold">
+                    <option value="">— défaut paramètre (sélecteur « Demande » du calcul de besoin) —</option>
+                    {DEMANDE_MODES.map((m) => <option key={m.value} value={String(m.value)}>{m.label} — {m.detail}</option>)}
+                  </select></label>
+                <span className="col-span-3 text-[11px] text-[#8A8474]">A : commande dès que le stock à réception passe sous le stock de sécurité, quantité = remontée au stock max. B : commande dès que la couverture à réception passe sous la couverture min, quantité = cible × μ − stock à réception. Demande : réservé SAGE daté jusqu’à la réception, conso μ × L / 30, ou le plus grand des deux. Méthode, couvertures, conso et demande se surchargent sur chaque référence de l'écran Calcul de besoin.</span>
               </div>
               <div className="px-2 py-1.5">
                 <textarea value={form.remarque} onChange={(e) => setForm({ ...form, remarque: e.target.value })} placeholder="Remarque…" rows={2} className="w-full rounded-lg border border-[#E5E1D8] px-2 py-1 text-[12px]" />
@@ -1679,6 +1688,7 @@ type ProfilConso = {
   mu12: number | null; sigma12: number | null; mu3: number | null; mu_fut3: number | null
   fut3_debut: string | null; nb_mois_ecretes: number | null
   conso_source: ConsoSource | null; conso_coef: number | null; strategie_appro: string | null
+  demande_mode: number | null                // surcharge article du mode de demande (1 réservé, 2 conso, 3 max)
 }
 
 /** Origine d'un paramètre effectif : saisi sur l'article, hérité du fournisseur, paramètre global, ou forcé sur l'écran. */
@@ -1694,6 +1704,7 @@ type ParamsEffectifs = {
   coef: ParamEff<number>
   delaiAppro: ParamEff<number>
   delaiSecu: ParamEff<number>
+  demande: ParamEff<number>                  // mode de demande : 1 réservé, 2 conso, 3 max des deux
   z: number
 }
 
@@ -1704,6 +1715,7 @@ type ContexteProposition = {
   methodeDefaut: MethodeCalcul               // appro_parametres.methode_calcul_defaut
   couvMinDefaut: number; couvCibleDefaut: number
   consoSourceDefaut: ConsoSource             // appro_parametres.projection_mu_source (12 ou 3 mois)
+  demandeModeDefaut: number                  // appro_parametres.projection_demande_mode (1 réservé, 2 conso, 3 max)
   delaiDefaut: number; secuDefaut: number    // delai_appro_defaut_jours / delai_securite_defaut_jours
   zDefaut: number                            // niveau_service_z
   revueJours: number                         // periode_revue_jours (stock max)
@@ -1714,6 +1726,8 @@ type ContexteProposition = {
 }
 
 const aValeur = (v: unknown) => v !== null && v !== undefined && v !== ''
+/** Mode de demande valide : 1 réservé, 2 conso, 3 max des deux. */
+const estDemandeMode = (v: unknown) => v !== null && v !== undefined && v !== '' && [1, 2, 3].includes(Number(v))
 
 /** Paramètres d'appro effectifs d'une référence : article > fournisseur > paramètre global (et forçage écran pour la méthode). */
 function parametresEffectifs(a: ArtRow, ctx: ContexteProposition): ParamsEffectifs {
@@ -1770,8 +1784,14 @@ function parametresEffectifs(a: ArtRow, ctx: ContexteProposition): ParamsEffecti
     ? { v: n0(a.delai_securite_ref_jours), o: 'article', base: secuBase, baseO: secuBaseO }
     : { v: secuBase, o: secuBaseO, base: secuBase, baseO: secuBaseO }
 
+  const demandeBase = estDemandeMode(f?.demande_mode) ? num(f!.demande_mode) : ctx.demandeModeDefaut
+  const demandeBaseO: Origine = estDemandeMode(f?.demande_mode) ? 'fournisseur' : 'défaut'
+  const demande: ParamEff<number> = estDemandeMode(pr?.demande_mode)
+    ? { v: num(pr!.demande_mode), o: 'article', base: demandeBase, baseO: demandeBaseO }
+    : { v: demandeBase, o: demandeBaseO, base: demandeBase, baseO: demandeBaseO }
+
   const z = aValeur(f?.niveau_service_z) && num(f!.niveau_service_z) > 0 ? num(f!.niveau_service_z) : ctx.zDefaut
-  return { strategie, methode, couvMin, couvCible, conso, coef, delaiAppro, delaiSecu, z }
+  return { strategie, methode, couvMin, couvCible, conso, coef, delaiAppro, delaiSecu, demande, z }
 }
 
 /** Conso mensuelle retenue selon la source choisie. Sans profil (migration absente), repli sur les valeurs de la vue articles. */
@@ -1852,7 +1872,7 @@ function calculerProposition(a: ArtRow, ctx: ContexteProposition): Proposition {
   ;(a.encours_echeances || []).filter(dansPerimetre).forEach((e) => { if (e.d < dateDouteux) encoursDouteux += n0(e.q); else if (e.d <= dateReception) encoursPeriode += n0(e.q); else encoursApres += n0(e.q) })
 
   const consoDelai = Math.round(mu * delaiL / 30 * 10) / 10
-  const demandeMode = a.projection_demande_mode ?? 3
+  const demandeMode = eff.demande.v
   const demande = demandeMode === 1 ? reservePeriode : demandeMode === 2 ? consoDelai : Math.max(reservePeriode, consoDelai)
   const stockReception = Math.round((stockBase - demande + encoursPeriode) * 10) / 10
   const couvReception = mu > 0 ? Math.round(stockReception / mu * 10) / 10 : null
@@ -1933,7 +1953,7 @@ function calculerProposition(a: ArtRow, ctx: ContexteProposition): Proposition {
     `Méthode ${METHODE_PAR_CODE[methode].lettre} · ${METHODE_PAR_CODE[methode].label} (${source})`,
     `Délai L = ${fmtNum(delaiAppro)} j appro (${eff.delaiAppro.o}) + ${fmtNum(delaiSecu)} j sécurité (${eff.delaiSecu.o}) = ${delaiL} j → réception le ${fmtDate(dateReception)} · périmètre ${global ? 'global (tous dépôts)' : 'dépôt FMS'}`,
     `μ retenu = ${fmtNum(mu, 1)}/mois · ${libMu} (${eff.conso.o}) — μ 12 m ${fmtNum(mu12, 1)} · μ 3 m ${fmtNum(mu3, 1)} · 3 prochains mois N−1 ${fmtNum(muFut3, 1)}${pr && n0(pr.nb_mois_ecretes) > 0 ? ` · ${pr.nb_mois_ecretes} mois écrêté(s)` : ''}`,
-    `Stock disponible SAGE ${fmtNum(stockBase)} (physique − préparations de livraison) − demande ${fmtNum(demande, 1)} [${modeLib}] + encours livré ≤ L ${fmtNum(encoursPeriode)} = stock à réception ${fmtNum(stockReception, 1)}`,
+    `Stock disponible SAGE ${fmtNum(stockBase)} (physique − préparations de livraison) − demande ${fmtNum(demande, 1)} [${modeLib} · mode ${DEMANDE_MODES.find((m) => m.value === demandeMode)?.label.toLowerCase()} (${eff.demande.o})] + encours livré ≤ L ${fmtNum(encoursPeriode)} = stock à réception ${fmtNum(stockReception, 1)}`,
     `Couverture à réception = ${fmtNum(stockReception, 1)} / ${fmtNum(mu, 1)} = ${couvReception === null ? '— (μ = 0)' : fmtNum(couvReception, 1) + ' mois'}`,
     recalcule
       ? `SS / min / max recalculés (${[consoExplicite ? 'conso retenue' : null, delaisModifies ? 'délais' : null, statsModifiees ? 'écrêtage / mois glissant' : null].filter(Boolean).join(', ')}) : SS = z ${fmtNum(eff.z, 2)} × σ ${fmtNum(sigma, 1)} × √(${delaiL}/30) = ${fmtNum(ss, 1)} · min ${fmtNum(minEff)}${aValeur(a.stock_min_retenu) ? ' (retenu)' : ''} · max ${fmtNum(maxEff)}`
@@ -2399,7 +2419,7 @@ function ModeleProjectionLigne({ parametres, onParametresChange, onRecharger, lo
           <select value={demande} disabled={off} onChange={(e) => void changer('projection_demande_mode', Number(e.target.value))} className={sel}>
             {DEMANDE_MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
           </select>
-          <Info>Demande déduite du stock sur le délai L : {DEMANDE_MODES.find((m) => m.value === demande)?.detail}.</Info>
+          <Info>Demande déduite du stock sur le délai L : {DEMANDE_MODES.find((m) => m.value === demande)?.detail}. Valeur par défaut : surchargeable sur la fiche fournisseur puis sur chaque référence (colonne « Demande »).</Info>
         </div>
         <div className={lab}>
           <span className={titre}>Horizon</span>
@@ -2901,7 +2921,7 @@ function ArticleConsoModal({ article, prop, profil, fourn, ctxProp, ecretageDisp
 
 type CleColArt =
   | 'inc' | 'reference' | 'fourn' | 'famille_macro' | 'blocage'
-  | 'strategie' | 'methode' | 'couv_min' | 'couv_cible' | 'conso' | 'delai_appro' | 'delai_secu' | 'delai_l'
+  | 'strategie' | 'methode' | 'couv_min' | 'couv_cible' | 'conso' | 'demande' | 'delai_appro' | 'delai_secu' | 'delai_l'
   | 'mu12' | 'mu3' | 'fut3' | 'sigma' | 'derniere_sortie'
   | 'dispo' | 'encours' | 'reserve' | 'projete' | 'couv'
   | 'ss' | 'min_calc' | 'max_calc' | 'min_sage' | 'min_blg' | 'retenu'
@@ -3085,6 +3105,7 @@ const COLONNES_ARTICLES: { key: CleColArt; label: string; groupe: GroupeCol; tit
   { key: 'couv_min', label: 'Couv. min', groupe: 'Paramètres d’appro', title: 'Méthode B : couverture à réception (mois) en dessous de laquelle on commande', align: 'right', val: (a, c) => propDe(c, a)?.couvMin ?? null },
   { key: 'couv_cible', label: 'Couv. max', groupe: 'Paramètres d’appro', title: 'Méthode B : couverture cible (mois) à atteindre à réception', align: 'right', val: (a, c) => propDe(c, a)?.couvCible ?? null },
   { key: 'conso', label: 'Conso retenue', groupe: 'Paramètres d’appro', title: 'Conso utilisée pour le calcul : μ 12 mois, μ 3 mois, 3 prochains mois N−1, ou N−1 × coef (%). Valeur retenue en dessous.', align: 'left', val: (a, c) => propDe(c, a)?.mu ?? null },
+  { key: 'demande', label: 'Demande', groupe: 'Paramètres d’appro', title: 'Demande déduite du stock sur le délai L : réservé SAGE, conso (μ × L / 30) ou max des deux — paramètre global, surchargeable sur le fournisseur puis sur l\'article (en couleur)', align: 'left', placeholder: 'max…', val: (a, c) => { const p = propDe(c, a); return p ? DEMANDE_MODES.find((m) => m.value === p.demandeMode)?.label ?? '' : '' } },
   { key: 'delai_appro', label: 'Délai appro', groupe: 'Paramètres d’appro', title: 'Délai d\'appro (jours calendaires) — fournisseur, surchargeable sur l\'article', align: 'right', val: (a, c) => propDe(c, a)?.eff.delaiAppro.v ?? null },
   { key: 'delai_secu', label: 'Sécu', groupe: 'Paramètres d’appro', title: 'Délai de sécurité (jours calendaires) — fournisseur, surchargeable sur l\'article', align: 'right', val: (a, c) => propDe(c, a)?.eff.delaiSecu.v ?? null },
   { key: 'delai_l', label: 'L', groupe: 'Paramètres d’appro', title: 'Délai L = délai d\'appro + délai de sécurité', align: 'right', val: (a, c) => propDe(c, a)?.delaiL ?? null },
@@ -3175,6 +3196,7 @@ type PatchSurcharge = Partial<{
   couverture_min_mois: number | null; couverture_cible_mois: number | null
   conso_source: ConsoSource | null; conso_coef: number | null
   delai_appro_ref_jours: number | null; delai_securite_ref_jours: number | null
+  demande_mode: number | null
 }>
 
 /** Une ligne du tableau — mémorisée : seule la ligne modifiée se redessine. */
@@ -3287,6 +3309,14 @@ const LigneArticle = React.memo(function LigneArticle({ a, p, t, f, incs, colonn
             )}
           </div>
           <div className={`pl-1 text-[10px] ${e.conso.o === 'article' ? 'font-bold text-[#8A5A08]' : 'text-[#8A8474]'}`}>μ {fmtNum(p.mu, 1)}/mois</div>
+        </td>
+      )}
+      {c('demande') && (
+        <td className="px-1 py-1">
+          <SaisieListe<'1' | '2' | '3'> valeur={String(e.demande.v) as '1' | '2' | '3'} surcharge={e.demande.o === 'article'} base={String(e.demande.base) as '1' | '2' | '3'} baseO={e.demande.baseO} disabled={!profilsOk}
+            options={DEMANDE_MODES.map((m) => ({ v: String(m.value) as '1' | '2' | '3', l: m.label }))} largeur="w-[72px]"
+            onCommit={(v) => onSurcharge(a, p, { demande_mode: v === null ? null : Number(v) })}
+            titre={`Demande sur L = ${fmtNum(p.demande, 1)} · réservé ≤ réception ${fmtNum(p.reservePeriode)} · conso μ × L/30 ${fmtNum(p.consoDelai, 1)}`} />
         </td>
       )}
       {c('delai_appro') && (
@@ -3547,6 +3577,7 @@ function OngletCalculBesoin({ articles, fournisseurs, paramsFourn, profils, prof
     methodeDefaut: valParam(parametres, 'methode_calcul_defaut', 1) === 2 ? 'couverture' : 'min_max',
     couvMinDefaut: valParam(parametres, 'couverture_min_defaut_mois', 2), couvCibleDefaut: valParam(parametres, 'couverture_cible_defaut_mois', 3),
     consoSourceDefaut: valParam(parametres, 'projection_mu_source', 0) === 1 ? '3m' : '12m',
+    demandeModeDefaut: estDemandeMode(valParam(parametres, 'projection_demande_mode', 3)) ? valParam(parametres, 'projection_demande_mode', 3) : 3,
     delaiDefaut: valParam(parametres, 'delai_appro_defaut_jours', 30), secuDefaut: valParam(parametres, 'delai_securite_defaut_jours', 7),
     zDefaut: valParam(parametres, 'niveau_service_z', 1.65), revueJours: valParam(parametres, 'periode_revue_jours', 30),
     retardMaxJours: valParam(parametres, 'cdf_retard_max_jours', 60),
@@ -3614,7 +3645,7 @@ function OngletCalculBesoin({ articles, fournisseurs, paramsFourn, profils, prof
   const refsGroupeAbsentes = useMemo(() => (groupeActif ? groupeActif.refs.filter((r) => !indexArticles.has(r.toUpperCase())) : []), [groupeActif, indexArticles])
   const clesFiltreCol = useMemo(() => (Object.keys(filtresCol) as CleColArt[]).filter((k) => (filtresCol[k] || '').trim()), [filtresCol])
   function setFiltreCol(k: CleColArt, v: string) { setFiltresCol((f) => ({ ...f, [k]: v })) }
-  const aSurcharge = (p: Proposition | undefined) => !!p && (['strategie', 'methode', 'couvMin', 'couvCible', 'conso', 'coef', 'delaiAppro', 'delaiSecu'] as const).some((k) => p.eff[k].o === 'article')
+  const aSurcharge = (p: Proposition | undefined) => !!p && (['strategie', 'methode', 'couvMin', 'couvCible', 'conso', 'coef', 'delaiAppro', 'delaiSecu', 'demande'] as const).some((k) => p.eff[k].o === 'article')
 
   /** Jeu filtré (filtres généraux + filtres d'en-tête, hors pastille d'incohérence) : base des indicateurs. */
   const baseFiltree = useMemo(() => {
@@ -3746,6 +3777,7 @@ function OngletCalculBesoin({ articles, fournisseurs, paramsFourn, profils, prof
     if ('delai_securite_ref_jours' in patch) { versArticle.delai_securite_ref_jours = patch.delai_securite_ref_jours ?? null; avantArticle.delai_securite_ref_jours = a.delai_securite_ref_jours }
     if ('conso_source' in patch) { versProfil.conso_source = patch.conso_source ?? null; avantProfil.conso_source = e.conso.o === 'article' ? e.conso.v : null }
     if ('conso_coef' in patch) { versProfil.conso_coef = patch.conso_coef ?? null; avantProfil.conso_coef = e.coef.o === 'article' ? e.coef.v : null }
+    if ('demande_mode' in patch) { versProfil.demande_mode = patch.demande_mode ?? null; avantProfil.demande_mode = e.demande.o === 'article' ? e.demande.v : null }
     if ('strategie_appro' in patch) { versProfil.strategie_appro = patch.strategie_appro ?? null; avantProfil.strategie_appro = e.strategie.o === 'article' ? e.strategie.v : null }
     if (Object.keys(versArticle).length) onArticlePatch(ref, versArticle)
     if (Object.keys(versProfil).length) onProfilPatch(ref, versProfil)
@@ -4307,6 +4339,7 @@ function normaliserProfil(r: ProfilConso): ProfilConso {
     mu12: n(r.mu12), sigma12: n(r.sigma12), mu3: n(r.mu3), mu_fut3: n(r.mu_fut3),
     fut3_debut: r.fut3_debut ? String(r.fut3_debut).slice(0, 10) : null, nb_mois_ecretes: n(r.nb_mois_ecretes),
     conso_source: estConsoSource(r.conso_source) ? r.conso_source : null, conso_coef: n(r.conso_coef), strategie_appro: r.strategie_appro || null,
+    demande_mode: estDemandeMode(r.demande_mode) ? Number(r.demande_mode) : null,
   }
 }
 
@@ -4386,6 +4419,7 @@ export default function CalculBesoinApproPage() {
       ...r,
       conso_source: estConsoSource(r.conso_source) ? r.conso_source : null,
       conso_coef: r.conso_coef === null || r.conso_coef === undefined ? null : Number(r.conso_coef),
+      demande_mode: estDemandeMode(r.demande_mode) ? Number(r.demande_mode) : null,
     }])))
   }, [])
 
