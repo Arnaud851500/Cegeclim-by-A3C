@@ -3944,7 +3944,8 @@ function OngletCalculBesoin({ articles, fournisseurs, paramsFourn, profils, prof
   const PLAN_MAX_REFS = 400
   const articlesPlan = useMemo<PlanArticle[]>(() => {
     if (!planOuvert) return []
-    return filtres.slice(0, PLAN_MAX_REFS).map((a) => {
+    // Références en blocage appro (SAGE / BLG) ou arrêt appro : pas de réappro, donc hors du plan
+    return filtres.filter((a) => !estBloqueAppro(a) && !a.arret_appro).slice(0, PLAN_MAX_REFS).map((a) => {
       const p = propositions.get(a.reference_article)
       return {
         ref: a.reference_article, designation: a.sage_designation || a.blg_designation, famille: a.famille, fournisseur: a.fournisseur_principal,
@@ -3956,6 +3957,7 @@ function OngletCalculBesoin({ articles, fournisseurs, paramsFourn, profils, prof
     })
   }, [planOuvert, filtres, propositions, tarifs])
 
+  const refsExcluesPlan = useMemo(() => (planOuvert ? filtres.filter((a) => estBloqueAppro(a) || a.arret_appro).map((a) => a.reference_article) : []), [planOuvert, filtres])
   const cataloguePlan = useMemo(() => (planOuvert ? articles.map((a) => ({ ref: a.reference_article, designation: a.sage_designation || a.blg_designation })) : []), [planOuvert, articles])
 
   const colonnesVisibles = useMemo(() => COLONNES_ARTICLES.filter((c) => !colonnesMasquees.has(c.key)), [colonnesMasquees])
@@ -4273,7 +4275,7 @@ function OngletCalculBesoin({ articles, fournisseurs, paramsFourn, profils, prof
           onClose={() => setEditeurGroupe(null)} />
       )}
       {planOuvert && (
-        <PlanApproModal articles={articlesPlan} catalogue={cataloguePlan}
+        <PlanApproModal articles={articlesPlan} catalogue={cataloguePlan} refsExclues={refsExcluesPlan}
           groupe={groupeActif && groupeActif.id ? { id: groupeActif.id, nom: groupeActif.nom } : null}
           aujourdhui={ctxBase.aujourdhui} retardMaxJours={ctxBase.retardMaxJours}
           onClose={() => setPlanOuvert(false)}

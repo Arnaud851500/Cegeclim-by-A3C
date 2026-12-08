@@ -66,6 +66,8 @@ export type PlanApproModalProps = {
   onFiltrerRefs?: (refs: string[], nom: string) => void
   /** Références connues (calcul de besoin) pour la recherche d'une référence à chaîner */
   catalogue?: { ref: string; designation: string | null }[]
+  /** Références de la sélection écartées du plan (blocage appro SAGE / BLG ou arrêt appro) */
+  refsExclues?: string[]
 }
 
 type SuggestionChainage = { source: string; pct: number; commentaire: string | null }
@@ -222,7 +224,7 @@ function choisirPrix(p: PrixAchat | undefined, source: SourcePrix): { prix: numb
   return { prix: null, origine: 'aucun prix d’achat SAGE' }
 }
 
-export default function PlanApproModal({ articles: articlesEntree, groupe, aujourdhui, retardMaxJours, onClose, onFiltrerRefs, catalogue = [] }: PlanApproModalProps) {
+export default function PlanApproModal({ articles: articlesEntree, groupe, aujourdhui, retardMaxJours, onClose, onFiltrerRefs, catalogue = [], refsExclues = [] }: PlanApproModalProps) {
   const moisCourant = moisDe(aujourdhui)
   // Valorisation au prix d'achat (SAGE) : net fournisseur (tarif − remise) par défaut, PMP ou dernier prix d'achat au choix
   const [sourcePrix, setSourcePrix] = useState<SourcePrix>(() => { try { const v = localStorage.getItem('appro.plan.source_prix'); return v === 'pmp' || v === 'dernier' ? v : 'net' } catch { return 'net' } })
@@ -312,6 +314,30 @@ export default function PlanApproModal({ articles: articlesEntree, groupe, aujou
     })()
     return () => { annule = true }
   }, [refsSelection])
+  // Références obsolètes → remplaçante (v_article_obsolete via stock_agence_remplacements, chaînes A → B → C résolues) :
+  // les ventes de la référence obsolète sont reprises à 100 % par sa remplaçante active, sans saisie (chaînage automatique).
+  // Un chaînage saisi ou enregistré sur la même paire prime ; ✕ retire le chaînage automatique pour la session.
+  const [remplacements, setRemplacements] = useState<{ source: string; cible: string; origine: string | null }[]>([])
+  const [autoRetires, setAutoRetires] = useState<Set<string>>(new Set())
+  useEffect(() => {
+    let annule = false
+    void supabase.rpc('stock_agence_remplacements').then(({ data, error }) => {
+      if (annule || error) return
+      setRemplacements(((data || []) as { ref_source: string; ref_cible: string; origine: string | null }[])
+        .map((r) => ({ source: cleRef(r.ref_source), cible: cleRef(r.ref_cible), origine: r.origine })))
+    })
+    return () => { annule = true }
+  }, [])
+  const chainagesAuto = useMemo<Chainage[]>(() => {
+    const sel = new Set(refsSelection)
+    const manuels = new Set(chainages.map((c) => `${cleRef(c.cible)}|${cleRef(c.source)}`))
+    return remplacements
+      .filter((r) => r.source && r.source !== r.cible && sel.has(r.cible) && !manuels.has(`${r.cible}|${r.source}`) && !autoRetires.has(`${r.cible}|${r.source}`))
+      .map((r) => ({ cible: r.cible, source: r.source, pct: 100, commentaire: `Référence obsolète remplacée${r.origine ? ` (${r.origine})` : ''} — automatique` }))
+  }, [remplacements, refsSelection, chainages, autoRetires])
+  const estAuto = useCallback((cible: string, source: string) => chainagesAuto.some((c) => c.cible === cleRef(cible) && c.source === cleRef(source)), [chainagesAuto])
+  /** Chaînages appliqués au calcul : saisis / enregistrés + automatiques (obsolète → remplaçante). */
+  const chainagesEffectifs = useMemo(() => [...chainages, ...chainagesAuto], [chainages, chainagesAuto])
   const horizon = useMemo(() => listeMois(moisCourant, params.moisFinHorizon), [moisCourant, params.moisFinHorizon])
   const fenetre = useMemo(() => new Set(listeMois(params.moisDebutAppro, params.moisFinAppro)), [params.moisDebutAppro, params.moisFinAppro])
 
@@ -322,7 +348,7 @@ export default function PlanApproModal({ articles: articlesEntree, groupe, aujou
   }, [onClose])
 
   // Historique : 24 mois clos (base N-1 / N-2) pour la sélection et les sources de chaînage
-  const refsConso = useMemo(() => Array.from(new Set([...refsSelection, ...chainages.map((c) => cleRef(c.source))])).sort(), [refsSelection, chainages])
+  const refsConso = useMemo(() => Array.from(new Set([...refsSelection, ...chainagesEffectifs.map((c) => cleRef(c.source))])).sort(), [refsSelection, chainagesEffectifs])
   useEffect(() => {
     let annule = false
     setConsoEtat('chargement')
@@ -384,7 +410,7 @@ export default function PlanApproModal({ articles: articlesEntree, groupe, aujou
   }, [])
 
   // ── Calcul ───────────────────────────────────────────────────────────────
-  const ctx = useMemo<ContexteProjection>(() => ({ aujourdhui, retardMaxJours, conso, chainages, hypotheses, consignes, plan, params }), [aujourdhui, retardMaxJours, conso, chainages, hypotheses, consignes, plan, params])
+  const ctx = useMemo<ContexteProjection>(() => ({ aujourdhui, retardMaxJours, conso, chainages: chainagesEffectifs, hypotheses, consignes, plan, params }), [aujourdhui, retardMaxJours, conso, chainagesEffectifs, hypotheses, consignes, plan, params])
   const projections = useMemo(() => articles.map((a) => projeterArticle(a, ctx)), [articles, ctx])
   const agregat = useMemo(() => agreger(projections), [projections])
 
@@ -466,9 +492,13 @@ export default function PlanApproModal({ articles: articlesEntree, groupe, aujou
     setChainages((l) => (l.some((x) => x.cible === c && x.source === src) ? l : [...l, { cible: c, source: src, pct, commentaire: commentaire ?? null }]))
   }
   function majChainage(cible: string, source: string, patch: Partial<Chainage>) {
+    // Chaînage automatique modifié : il devient un chaînage saisi (enregistré avec le scénario)
+    const auto = chainagesAuto.find((x) => x.cible === cleRef(cible) && x.source === cleRef(source))
+    if (auto) { setChainages((l) => [...l, { ...auto, commentaire: auto.commentaire?.replace(' — automatique', '') ?? null, ...patch }]); return }
     setChainages((l) => l.map((x) => (x.cible === cleRef(cible) && x.source === cleRef(source) ? { ...x, ...patch } : x)))
   }
   function retirerChainage(cible: string, source: string) {
+    if (estAuto(cible, source)) { setAutoRetires((r) => new Set(r).add(`${cleRef(cible)}|${cleRef(source)}`)); return }
     setChainages((l) => l.filter((x) => !(x.cible === cleRef(cible) && x.source === cleRef(source))))
   }
   async function importerRemplacements() {
@@ -600,7 +630,7 @@ export default function PlanApproModal({ articles: articlesEntree, groupe, aujou
       ]
       projectionsTriees.forEach((pr) => {
         d.addRow([pr.article.ref, 'Ventes propres (N-1 / μ)', ...pr.mois.map((l) => l.propre)])
-        chainages.filter((c) => c.cible === cleRef(pr.article.ref) && c.source.trim()).forEach((c) => {
+        chainagesEffectifs.filter((c) => c.cible === cleRef(pr.article.ref) && c.source.trim()).forEach((c) => {
           d.addRow(['', `↳ ${c.source} (${fmtNum(c.pct)} %)`, ...pr.mois.map((l) => l.apports.find((x) => x.source === c.source)?.qte ?? 0)]).font = { color: { argb: 'FF5B4387' } }
         })
         lignesDetail.forEach(([lib, f]) => {
@@ -620,7 +650,7 @@ export default function PlanApproModal({ articles: articlesEntree, groupe, aujou
         h.addRow([ref, ...horizon.map((m) => (hypotheses[cleHypo(ref, m)] === undefined ? null : Math.round(hypotheses[cleHypo(ref, m)] * 100)))])
       })
       h.addRow([]); entete(h, ['Chaînage : cible', 'Source', '% des ventes repris', 'Commentaire'])
-      chainages.forEach((c) => h.addRow([c.cible, c.source, c.pct, c.commentaire || '']))
+      chainagesEffectifs.forEach((c) => h.addRow([c.cible, c.source, c.pct, c.commentaire || '']))
       h.addRow([]); entete(h, ['Consignes de couverture fin de mois', ...horizon.map(libMois)])
       h.addRow(['Groupe / toutes les réf. (mois)', ...horizon.map((m) => consignes[cleHypo('*', m)] ?? params.couvertureCible)])
       Array.from(new Set(Object.keys(consignes).filter((k) => !k.startsWith('*|')).map((k) => k.split('|')[0]))).forEach((ref) => {
@@ -672,7 +702,7 @@ export default function PlanApproModal({ articles: articlesEntree, groupe, aujou
           <div className="min-w-0">
             <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#7A5EA8]">Calcul de besoin — simulation</p>
             <h2 className="text-[18px] font-bold leading-tight text-[#111820]">Plan d’appro & couverture de stock{groupe ? ` · ${groupe.nom}` : ''}</h2>
-            <p className="text-[11.5px] text-[#8A8474]">{articles.length} référence{articles.length > 1 ? 's' : ''} · stock de départ = disponible SAGE du calcul de besoin · rien n’est écrit dans SAGE / BLG</p>
+            <p className="text-[11.5px] text-[#8A8474]">{articles.length} référence{articles.length > 1 ? 's' : ''}{refsExclues.length > 0 && <span className="font-semibold text-red-700" title={refsExclues.join(', ')}> · {refsExclues.length} en blocage / arrêt appro exclue{refsExclues.length > 1 ? 's' : ''}</span>}{chainagesAuto.length > 0 && <span className="font-semibold text-[#5B4387]" title={chainagesAuto.map((c) => `${c.source} → ${c.cible}`).join('\n')}> · ventes de {chainagesAuto.length} réf. obsolète{chainagesAuto.length > 1 ? 's' : ''} reprises par leur remplaçante</span>} · stock de départ = disponible SAGE du calcul de besoin · rien n’est écrit dans SAGE / BLG</p>
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
             {tablesOk ? (
@@ -968,7 +998,7 @@ export default function PlanApproModal({ articles: articlesEntree, groupe, aujou
                   {projectionsTriees.map((pr) => {
                     const a = pr.article
                     const ouverte = refOuverte === a.ref
-                    const chainesRef = chainages.filter((c) => c.cible === cleRef(a.ref) && c.source.trim())
+                    const chainesRef = chainagesEffectifs.filter((c) => c.cible === cleRef(a.ref) && c.source.trim())
                     const pctCede = pr.mois[0]?.pctCede || 0
                     const afficheDemande = voirDemande || ouverte
                     const nbDetail = ouverte ? 1 + chainesRef.length + (chainesRef.length || pctCede ? 1 : 0) + 2 + 1 + 1 : 0
@@ -1068,6 +1098,7 @@ export default function PlanApproModal({ articles: articlesEntree, groupe, aujou
                                 <td className="px-1.5 py-0.5">
                                   <div className="flex items-center gap-1">
                                     <span className="font-bold" title={designationDe(c.source) || c.commentaire || ''}>↳ {c.source}</span>
+                                    {estAuto(a.ref, c.source) && <span className="rounded bg-[#EFE9F7] px-1 text-[9px] font-bold" title={c.commentaire || ''}>obsolète · auto</span>}
                                     <CelluleSaisie valeur={c.pct} onCommit={(v) => majChainage(a.ref, c.source, { pct: Math.max(1, Math.min(100, v ?? 100)) })} className="w-12 pr-4" suffixe="%" titre="Part des ventes passées de cette référence intégrée à la demande" />
                                     <button type="button" onClick={() => retirerChainage(a.ref, c.source)} className="font-bold text-red-700" title="Retirer le chaînage">✕</button>
                                   </div>
