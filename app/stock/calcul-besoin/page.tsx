@@ -2963,7 +2963,6 @@ const ACTIONS_DEPOT: { code: TypeActionDepot; label: string; className: string }
   { code: 'reappro', label: 'Réappro (rupture MYSTOCK)', className: 'bg-red-100 text-red-700' },
   { code: 'contremarque', label: 'Contremarque à passer', className: 'bg-orange-100 text-orange-800' },
 ]
-const AUCUNE_ACTION: ActionDepot[] = []
 const ACTION_DEPOT_PAR_CODE = Object.fromEntries(ACTIONS_DEPOT.map((x) => [x.code, x])) as Record<TypeActionDepot, typeof ACTIONS_DEPOT[number]>
 const libDep = (d: string) => (d === 'FMS' ? 'FMS' : d.charAt(0) + d.slice(1).toLowerCase())
 
@@ -3077,14 +3076,6 @@ function actionsDepot(a: ArtRow, b: BesoinDepot | undefined, p: Proposition | un
   return out
 }
 
-function titreBesoinDepot(b: BesoinDepot, actions: ActionDepot[], protMois: number): string {
-  return [
-    ...actions.map((x) => `• ${ACTION_DEPOT_PAR_CODE[x.type].label} : ${fmtNum(x.qte)} — ${x.detail}`),
-    '',
-    `Par dépôt (réservé SAGE / disponible / transit / encours CDF / sorties par mois → manque | surplus ; protection agence ${fmtNum(protMois)} mois) :`,
-    ...(b.detail_depots || []).map((d) => `  ${libDep(d.dep).padEnd(12)} rés. ${fmtNum(d.res)} · dispo ${fmtNum(d.dispo)}${d.transit ? ` · transit ${fmtNum(d.transit)}` : ''}${d.encours ? ` · encours ${fmtNum(d.encours)}` : ''}${n0(d.conso_mois) ? ` · ${fmtNum(d.conso_mois, 1)}/mois` : ''} → ${d.manque > 0 ? `manque ${fmtNum(d.manque)}` : d.surplus > 0 ? `surplus ${fmtNum(d.surplus)}${!d.fms && n0(d.conso_mois) > 0 ? ` (cédable ${fmtNum(Math.max(0, d.surplus - Math.ceil(protMois * n0(d.conso_mois) - 1e-9)))})` : ''}` : 'équilibré'}`),
-  ].join('\n')
-}
 const propDe = (c: CtxColArt, a: ArtRow) => c.propositions.get(a.reference_article)
 
 /** Prix unitaire d'achat de la quantité commandée : tarif par quantité, sinon prix fournisseur, sinon prix d'achat. */
@@ -3125,7 +3116,6 @@ const COLONNES_ARTICLES: { key: CleColArt; label: string; groupe: GroupeCol; tit
   { key: 'min_sage', label: 'Min SAGE', groupe: 'Stocks min / max', align: 'right', val: (a) => a.sage_stock_min_fms },
   { key: 'min_blg', label: 'Min BLG', groupe: 'Stocks min / max', title: 'Stock min BLG (DPFMS) — rouge si différent du calculé', align: 'right', val: (a) => a.blg_stock_min_fms },
   { key: 'retenu', label: 'Min retenu', groupe: 'Stocks min / max', title: 'Stock min retenu, délais, arrêt appro / vente, remplaçante (✎). Filtre "!vide" = avec saisie', align: 'right', placeholder: '!vide', val: (a) => a.stock_min_retenu },
-  { key: 'action_depot', label: 'Action dépôts', groupe: 'Commande', title: 'Réservations SAGE non couvertes dépôt par dépôt : transfert agence → FMS, FMS → agence, inter-agences, réappro (MYSTOCK) ou contremarque (non MYSTOCK). Filtre : "transfert", "contremarque", "réappro", "inter", ">0"', align: 'left', placeholder: 'transfert', val: (a, c) => { const l = c.actionsParRef.get(a.reference_article) || []; return l.length ? l.map((x) => `${ACTION_DEPOT_PAR_CODE[x.type].label} ${x.qte}`).join(' ; ') : null } },
   { key: 'proposition', label: 'Proposition', groupe: 'Commande', title: 'Quantité proposée (arrondie au colisage). Survole pour le calcul détaillé. Filtre ">0" = à commander', align: 'right', placeholder: '>0', val: (a, c) => { const p = propDe(c, a); return p && p.declenche ? p.qteProposee : null } },
   { key: 'retenue', label: 'Qté retenue', groupe: 'Commande', title: 'Quantité de la commande : saisis pour remplacer la proposition (vide = proposition). C\'est elle qui part dans les fichiers commande', align: 'right', placeholder: '>0', val: (a, c) => { const p = propDe(c, a); return p ? (p.qteFinale > 0 ? p.qteFinale : null) : null } },
   { key: 'date_liv', label: 'Liv. souhaitée', groupe: 'Commande', title: 'Date de livraison souhaitée (défaut = aujourd\'hui + délai d\'appro). Un fichier commande par fournisseur et par date', align: 'right', placeholder: '2026-', val: (a, c) => propDe(c, a)?.dateSouhaitee ?? null },
@@ -3200,9 +3190,9 @@ type PatchSurcharge = Partial<{
 }>
 
 /** Une ligne du tableau — mémorisée : seule la ligne modifiée se redessine. */
-const LigneArticle = React.memo(function LigneArticle({ a, p, t, f, incs, colonnes, profilsOk, besoin, familleMacro, actions: actionsDepotLigne, protMois, onOuvrirArticle, onOuvrirFournisseur, onEditer, onSurcharge, onPropositionSaved }: {
+const LigneArticle = React.memo(function LigneArticle({ a, p, t, f, incs, colonnes, profilsOk, familleMacro, onOuvrirArticle, onOuvrirFournisseur, onEditer, onSurcharge, onPropositionSaved }: {
   a: ArtRow; p: Proposition; t: AnalyseTarif | undefined; f: FournRow | undefined; incs: string[]; colonnes: Set<CleColArt>; profilsOk: boolean
-  besoin: BesoinDepot | undefined; familleMacro: string | undefined; actions: ActionDepot[]; protMois: number
+  familleMacro: string | undefined
   onOuvrirArticle: (ref: string) => void; onOuvrirFournisseur: (numero: string) => void; onEditer: (ref: string) => void
   onSurcharge: (a: ArtRow, p: Proposition, patch: PatchSurcharge) => void; onPropositionSaved: (a: ArtRow) => void
 }) {
@@ -3376,20 +3366,6 @@ const LigneArticle = React.memo(function LigneArticle({ a, p, t, f, incs, colonn
           </button>
         </td>
       )}
-      {c('action_depot') && (() => {
-        const actions = actionsDepotLigne
-        return (
-          <td className="px-2 py-1" title={besoin && actions.length ? titreBesoinDepot(besoin, actions, protMois) : undefined}>
-            {actions.length ? (
-              <div className="flex flex-col items-start gap-0.5">
-                {actions.map((x) => (
-                  <span key={x.type} className={`whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-bold ${ACTION_DEPOT_PAR_CODE[x.type].className}`}>{x.libelle} {fmtNum(x.qte)}</span>
-                ))}
-              </div>
-            ) : <span className="text-[#D5D0C4]">—</span>}
-          </td>
-        )
-      })()}
       {c('proposition') && (
         <td className="px-2 py-1 text-right" title={p.explication.join('\n')}>
           {p.declenche ? <span className="rounded bg-red-100 px-1.5 py-0.5 font-bold text-red-700">{fmtNum(p.qteProposee)}</span> : (p.bloque || p.strategieExclue) && a.pertinent_calcul_besoin ? <span className="text-[10px] font-bold text-red-700">⛔</span> : <span className="text-[#D5D0C4]">—</span>}
@@ -3479,7 +3455,7 @@ function GroupeEditeurModal({ initial, selectionFiltree, articlesConnus, onAppli
 const cacheProposition = new WeakMap<ArtRow, { pr: ProfilConso | undefined; ctx: object; p: Proposition }>()
 const cacheTarif = new WeakMap<Proposition, { paliers: PalierTarif[]; lecture: LectureBornes; t: AnalyseTarif | null }>()
 
-function OngletCalculBesoin({ articles, fournisseurs, paramsFourn, profils, profilsOk, besoinsDepot, besoinsDepotOk, familleMacro, strategies, loading, loadProgress, error, parametres, onParametresChange, onArticleChange, onArticlePatch, onProfilPatch, onProfilSet, onFournisseurChange, onStrategieSaved, onRecharger, donneesDu }: {
+function OngletCalculBesoin({ articles, fournisseurs, paramsFourn, profils, profilsOk, besoinsDepot, familleMacro, strategies, loading, loadProgress, error, parametres, onParametresChange, onArticleChange, onArticlePatch, onProfilPatch, onProfilSet, onFournisseurChange, onStrategieSaved, onRecharger, donneesDu }: {
   donneesDu?: string | null
   articles: ArtRow[]; fournisseurs: FournRow[]; paramsFourn: Map<string, ParamsFourn>; profils: Map<string, ProfilConso>; profilsOk: boolean
   strategies: StrategieRef[]; loading: boolean; loadProgress: number; error: string | null
@@ -3506,7 +3482,6 @@ function OngletCalculBesoin({ articles, fournisseurs, paramsFourn, profils, prof
   const [familleMacroFilter, setFamilleMacroFilter] = useState('')
   // MyStock : OUI = champ libre SAGE MYSTOCK = OUI, NON = autre valeur ou vide (remplace la pastille « MYSTOCK actives »)
   const [mystockFilter, setMystockFilter] = useState<'tous' | 'oui' | 'non'>('oui')
-  const [actionDepotFilter, setActionDepotFilter] = useState<'' | 'toutes' | 'transferts' | TypeActionDepot>('')
   const [avecConsoSeuls, setAvecConsoSeuls] = useState(false)
   const [ecartMinSeuls, setEcartMinSeuls] = useState(false)
   const [aCommanderSeuls, setACommanderSeuls] = useState(false)
@@ -3657,10 +3632,6 @@ function OngletCalculBesoin({ articles, fournisseurs, paramsFourn, profils, prof
       const estMystock = safeText(a.mystock).toUpperCase() === 'OUI'
       if (!refsGroupe && mystockFilter !== 'tous' && estMystock !== (mystockFilter === 'oui')) return false
       if (familleMacroFilter && familleMacro.get(safeText(a.famille)) !== familleMacroFilter) return false
-      if (actionDepotFilter) {
-        const acts = actionsParRef.get(a.reference_article) || []
-        if (actionDepotFilter === 'toutes' ? acts.length === 0 : actionDepotFilter === 'transferts' ? !acts.some((x) => x.type.startsWith('transfert')) : !acts.some((x) => x.type === actionDepotFilter)) return false
-      }
       if (avecConsoSeuls && !(Number(a.conso_horizon) > 0)) return false
       if (ecartMinSeuls && !(a.champs_en_ecart || []).includes('stock_min')) return false
       if (aCommanderSeuls && !(p?.qteFinale ?? 0)) return false
@@ -3681,7 +3652,7 @@ function OngletCalculBesoin({ articles, fournisseurs, paramsFourn, profils, prof
       for (const k of clesFiltreCol) if (!filtreColArtOk(a, k, filtresCol[k]!, ctxCol)) return false
       return true
     })
-  }, [articles, fournMap, propositions, search, fournFilter, familleFilter, familleMacroFilter, familleMacro, mystockFilter, actionDepotFilter, actionsParRef, avecConsoSeuls, ecartMinSeuls, aCommanderSeuls, avecEncoursSeuls, surchargesSeules, qualiteFilter, strategieFilter, sommeilFilter, arretApproFilter, blocageFilter, filtresCol, ctxCol, clesFiltreCol, refsGroupe])
+  }, [articles, fournMap, propositions, search, fournFilter, familleFilter, familleMacroFilter, familleMacro, mystockFilter, avecConsoSeuls, ecartMinSeuls, aCommanderSeuls, avecEncoursSeuls, surchargesSeules, qualiteFilter, strategieFilter, sommeilFilter, arretApproFilter, blocageFilter, filtresCol, ctxCol, clesFiltreCol, refsGroupe])
 
   const compteursIncoherences = useMemo(() => {
     const c: Record<string, number> = {}
@@ -4003,9 +3974,9 @@ function OngletCalculBesoin({ articles, fournisseurs, paramsFourn, profils, prof
 
   const ctl = 'h-8 min-w-0 rounded-md border border-[#E5E1D8] bg-white px-2 text-[12px] font-semibold text-[#3A362E] outline-none focus:border-[#B4761A]'
   const puce = (actif: boolean) => `flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-semibold ${actif ? 'border-[#B4761A] bg-[#B4761A]/[0.1] text-[#8A5A08]' : 'border-[#E5E1D8] bg-white text-[#3A362E] hover:bg-[#F4F3F0]'}`
-  const nbFiltresActifs = (groupeActif ? 1 : 0) + [fournFilter, familleFilter, familleMacroFilter, actionDepotFilter, qualiteFilter, strategieFilter, search.trim()].filter(Boolean).length + [arretApproFilter, blocageFilter].filter((v) => v !== 'tous').length + (sommeilFilter !== 'non' ? 1 : 0) + (mystockFilter !== 'oui' ? 1 : 0) + (avecConsoSeuls ? 1 : 0) + (ecartMinSeuls ? 1 : 0) + (aCommanderSeuls ? 1 : 0) + (avecEncoursSeuls ? 1 : 0) + (surchargesSeules ? 1 : 0) + clesFiltreCol.length + (incoherenceFilter ? 1 : 0)
+  const nbFiltresActifs = (groupeActif ? 1 : 0) + [fournFilter, familleFilter, familleMacroFilter, qualiteFilter, strategieFilter, search.trim()].filter(Boolean).length + [arretApproFilter, blocageFilter].filter((v) => v !== 'tous').length + (sommeilFilter !== 'non' ? 1 : 0) + (mystockFilter !== 'oui' ? 1 : 0) + (avecConsoSeuls ? 1 : 0) + (ecartMinSeuls ? 1 : 0) + (aCommanderSeuls ? 1 : 0) + (avecEncoursSeuls ? 1 : 0) + (surchargesSeules ? 1 : 0) + clesFiltreCol.length + (incoherenceFilter ? 1 : 0)
   function reinitialiserFiltres() {
-    setGroupeId(''); setSearch(''); setFournFilter(''); setFamilleFilter(''); setFamilleMacroFilter(''); setMystockFilter('oui'); setActionDepotFilter(''); setQualiteFilter(''); setStrategieFilter(''); setSommeilFilter('non'); setArretApproFilter('tous'); setBlocageFilter('tous')
+    setGroupeId(''); setSearch(''); setFournFilter(''); setFamilleFilter(''); setFamilleMacroFilter(''); setMystockFilter('oui'); setQualiteFilter(''); setStrategieFilter(''); setSommeilFilter('non'); setArretApproFilter('tous'); setBlocageFilter('tous')
     setAvecConsoSeuls(false); setEcartMinSeuls(false); setACommanderSeuls(false); setAvecEncoursSeuls(false); setSurchargesSeules(false); setFiltresCol({}); setTriCol(null); setIncoherenceFilter(null)
   }
 
@@ -4055,9 +4026,6 @@ function OngletCalculBesoin({ articles, fournisseurs, paramsFourn, profils, prof
           <KpiMini label="Sans date livr." value={kpis.sansDate} loading={loading} title="Délai théorique appliqué" />
           <KpiMini label="Surcharges" value={kpis.surcharges} loading={loading} tone={kpis.surcharges ? 'warn' : undefined} sub={kpis.ecretes ? `${fmtNum(kpis.ecretes)} écrêtée${kpis.ecretes > 1 ? 's' : ''}` : undefined} onClick={() => setSurchargesSeules((v) => !v)} actif={surchargesSeules} title="Références dont au moins un paramètre d'appro est saisi sur l'article. Clic : ne voir qu'elles" />
           <KpiMini label="Tarif qté" value={kpis.avecTarifQte} loading={loading} sub={tarifsErreur ? 'non chargés' : undefined} title={tarifsErreur || undefined} />
-          <KpiMini label="Transf. agence → FMS" value={kpis.act.transfertAgFms} loading={loading} tone={kpis.act.transfertAgFms ? 'warn' : undefined} onClick={() => setActionDepotFilter((v) => (v === 'transfert_ag_fms' ? '' : 'transfert_ag_fms'))} actif={actionDepotFilter === 'transfert_ag_fms'} title="CDC départ FMS non couvertes par le stock FMS alors qu'une agence a du stock non réservé" />
-          <KpiMini label="Transf. vers agences" value={kpis.act.transfertFmsAg + kpis.act.transfertInter} loading={loading} sub={`${fmtNum(kpis.act.transfertInter)} inter-ag.`} onClick={() => setActionDepotFilter((v) => (v === 'transferts' ? '' : 'transferts'))} actif={actionDepotFilter === 'transferts'} title="CDC départ agence non couvertes par le stock de l'agence, couvrables depuis FMS ou une autre agence" />
-          <KpiMini label="Contremarques" value={kpis.act.contremarque} loading={loading} tone={kpis.act.contremarque ? 'alerte' : undefined} sub={`${fmtNum(kpis.act.qteContremarque)} p.`} onClick={() => setActionDepotFilter((v) => (v === 'contremarque' ? '' : 'contremarque'))} actif={actionDepotFilter === 'contremarque'} title={besoinsDepotOk ? 'Références non MYSTOCK avec des réservations non couvertes (stock, transferts, encours) : contremarque à passer' : 'Vue v_appro_article_besoin_depot indisponible'} />
         </div>
       </section>
 
@@ -4122,13 +4090,6 @@ function OngletCalculBesoin({ articles, fournisseurs, paramsFourn, profils, prof
             className="h-7 rounded-full border border-[#E5E1D8] bg-white px-2.5 text-[11.5px] font-bold text-[#5B4387] hover:bg-[#EFE9F7]" title={groupeActif ? 'Modifier le groupe' : 'Créer un groupe à la volée'}>{groupeActif ? '✎ Groupe' : '+ Groupe à la volée'}</button>
           {groupeActif && refsGroupeAbsentes.length > 0 && <span className="text-[11px] font-semibold text-orange-700" title={refsGroupeAbsentes.join(', ')}>{refsGroupeAbsentes.length} réf. du groupe absente{refsGroupeAbsentes.length > 1 ? 's' : ''} du calcul</span>}
           <span className="mx-1 h-5 w-px bg-[#E5E1D8]" />
-          <select value={actionDepotFilter} onChange={(e) => setActionDepotFilter(e.target.value as typeof actionDepotFilter)} title="Réservations SAGE non couvertes dépôt par dépôt : transfert, réappro ou contremarque"
-            className={`h-7 rounded-full border px-2.5 text-[11.5px] font-semibold outline-none ${actionDepotFilter ? 'border-[#B4761A] bg-[#B4761A]/[0.1] text-[#8A5A08]' : 'border-[#E5E1D8] bg-white text-[#3A362E]'}`}>
-            <option value="">Action dépôts : toutes réf.</option>
-            <option value="toutes">Avec une action dépôt</option>
-            <option value="transferts">Transferts (tous)</option>
-            {ACTIONS_DEPOT.map((x) => <option key={x.code} value={x.code}>{x.label}</option>)}
-          </select>
           <button type="button" className={puce(aCommanderSeuls)} onClick={() => setACommanderSeuls((v) => !v)}>À commander</button>
           <button type="button" className={puce(avecConsoSeuls)} onClick={() => setAvecConsoSeuls((v) => !v)}>Avec conso</button>
           <button type="button" className={puce(avecEncoursSeuls)} onClick={() => setAvecEncoursSeuls((v) => !v)}>Avec encours</button>
@@ -4268,8 +4229,7 @@ function OngletCalculBesoin({ articles, fournisseurs, paramsFourn, profils, prof
               {affichees.map((a) => (
                 <LigneArticle key={a.reference_article} a={a} p={propositions.get(a.reference_article)!} t={tarifs.get(a.reference_article)}
                   f={a.fournisseur_principal ? fournMap.get(a.fournisseur_principal) : undefined} incs={incoherencesParRef.get(a.reference_article) || []}
-                  colonnes={setVisibles} profilsOk={profilsOk} besoin={besoinsDepot.get(a.reference_article.toUpperCase())} familleMacro={familleMacro.get(safeText(a.famille))}
-                  actions={actionsParRef.get(a.reference_article) || AUCUNE_ACTION} protMois={protMois}
+                  colonnes={setVisibles} profilsOk={profilsOk} familleMacro={familleMacro.get(safeText(a.famille))}
                   onOuvrirArticle={onOuvrirArticle} onOuvrirFournisseur={onOuvrirFournisseur} onEditer={onEditer} onSurcharge={onSurcharge} onPropositionSaved={onArticleChange} />
               ))}
               {!loading && affichees.length === 0 && <tr><td colSpan={colonnesVisibles.length} className="px-3 py-8 text-center text-[#8A8474]">Aucune référence pour ces filtres.</td></tr>}
