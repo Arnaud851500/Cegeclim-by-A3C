@@ -39,10 +39,18 @@
 //   en écart), filtre « Écart de date de livraison », détail des lignes par CDC (▸ Lignes) via
 //   get_portefeuille_blg_sage_lignes_dates(p_reference). Écart = date présente des deux côtés et
 //   différente. Migration 20261109b_portefeuille_blg_sage_dates_souhaitees.sql.
+// 07/12/2026 : achats — CDF « Terminée » dans BLG, sorties du portefeuille SAGE mais avec un reste à
+//   recevoir sur leurs lignes BLG (ex. CDF017410) : ligne « Terminée avec reliquat BLG » (S30_RELIQUAT),
+//   verdict à corriger ; filtre Reliquats terminées Inclus / Masqués / Seuls (?reliquats=masques|seuls),
+//   paramètre p_reliquats des RPC matrice / liste. Migration 20261207_portefeuille_achats_reliquats_terminees.sql.
+// 07/12/2026 (soir) : bouton « ↻ Synchro BLG » (même déclencheur VPS que l'écran Clients SAGE / BLG,
+//   route /api/blg-sync) : lance la synchro BLG, suit son avancement dans blg.sync_log
+//   (get_last_sync_status) puis recalcule le portefeuille quand elle est terminée ; lien
+//   « État de la synchro » = 10 dernières tables synchronisées.
 // URL : ?statut=S43&situation=FACTUREE&verdict=A_CORRIGER&agence=PAU
 // ============================================================================
 
-import React, { Suspense, useEffect, useMemo, useState } from 'react'
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import ExcelJS from 'exceljs'
 import { supabase } from '@/lib/supabaseClient'
@@ -73,6 +81,7 @@ type MatricePayload = {
   sage_import: string | null
   agences: string[]
   statuts_a_qualifier: string[]
+  reliquats: { nb: number; reste: number }
   rows: MatriceRow[]
 }
 
@@ -140,8 +149,12 @@ type LigneDate = {
 }
 type LignesState = { loading: boolean; error: string | null; lignes: LigneDate[] }
 
+type SyncLogEntry = { table_name: string; rows_synced: number | null; status: string; started_at: string | null; finished_at: string }
+type SyncEtat = { phase: 'idle' | 'lancement' | 'en_cours' | 'recalcul'; message: string | null; error: string | null }
+
 type Selection = { statut: string | null; situation: string | null; verdict: Verdict | null }
 type Domaine = 'VENTE' | 'ACHAT'
+type Reliquats = 'inclus' | 'masques' | 'seuls'
 type Metric = 'nb' | 'reste' | 'sage' | 'facture'
 type SortKey = 'reference' | 'intitule_tiers' | 'agence' | 'blg_order_date' | 'sage_date_livraison' | 'blg_reste_ht' | 'blg_montant_ht' | 'sage_montant_facture' | 'sage_derniere_facture'
 type Agg = { nb: number; nb_recent: number; reste: number; blg: number; sage: number; facture: number; verdicts: Set<Verdict> }
@@ -178,10 +191,10 @@ const TEXTES: Record<Domaine, {
   },
   ACHAT: {
     titre: 'Portefeuille BLG ↔ SAGE — Achats',
-    sousTitre: 'Commandes d’achat BLG ouvertes (en cours, réception partielle, à facturer, facturée partiellement), terminées encore ouvertes dans SAGE, archivées, plus les CDF SAGE absentes de BLG, rangées selon leur situation dans SAGE (CDF à recevoir, BLF non facturé, facture récente). Les cases « À corriger dans BLG » sont la liste de travail quotidienne.',
+    sousTitre: 'Commandes d’achat BLG ouvertes (en cours, réception partielle, à facturer, facturée partiellement), terminées encore ouvertes dans SAGE, terminées avec un reliquat à recevoir dans BLG, archivées, plus les CDF SAGE absentes de BLG, rangées selon leur situation dans SAGE (CDF à recevoir, BLF non facturé, facture récente). Les cases « À corriger dans BLG » sont la liste de travail quotidienne.',
     tiers: 'Fournisseur', lieu: 'Lieu de livraison', reste: 'Reste à recevoir BLG', resteCourt: 'Reste BLG',
     piecesSage: 'BLF SAGE non facturés', facturesSage: 'Factures fournisseur (FAF)',
-    note: 'Périmètre BLG : commandes d’achat CDF aux statuts ouverts, archivées, et terminées seulement si la CDF est encore ouverte dans SAGE. Situation SAGE lue dans le portefeuille achats SAGE (CDF non réceptionnées, BLF non facturés, factures fournisseur récentes) ; « Sortie du portefeuille SAGE » = réceptionnée et facturée, ou supprimée. Ligne « Absente de BLG » : CDF SAGE sans commande d’achat BLG — décalage normal si datée du jour, à corriger sinon. Reste à recevoir BLG = quantité non reçue × prix d’achat des lignes BLG. Libellés des statuts d’achat BLG déduits des données (*). Calcul mis à jour chaque heure (h+42) ou avec « Recalculer ».',
+    note: 'Périmètre BLG : commandes d’achat CDF aux statuts ouverts, archivées, et terminées si la CDF est encore ouverte dans SAGE ou si des lignes BLG portent encore une quantité non reçue. Ligne « Terminée avec reliquat BLG » : CDF terminée dans BLG et sortie du portefeuille SAGE mais avec un reste à recevoir sur ses lignes BLG — à corriger dans BLG (solder les lignes ou archiver), filtrable avec « Reliquats terminées ». Situation SAGE lue dans le portefeuille achats SAGE (CDF non réceptionnées, BLF non facturés, factures fournisseur récentes) ; « Sortie du portefeuille SAGE » = réceptionnée et facturée, ou supprimée. Ligne « Absente de BLG » : CDF SAGE sans commande d’achat BLG — décalage normal si datée du jour, à corriger sinon. Reste à recevoir BLG = quantité non reçue × prix d’achat des lignes BLG. Libellés des statuts d’achat BLG déduits des données (*). Calcul mis à jour chaque heure (h+42) ou avec « Recalculer ».',
     noteListe: '« FAF récente » : une facture fournisseur rattachée à la CDF est encore dans le portefeuille SAGE ; BLG ne l’a peut-être pas encore reçue. Le lien ↗ ouvre la commande d’achat dans BLG.',
   },
 }
@@ -193,6 +206,8 @@ const VERDICTS: Record<Verdict, { label: string; color: string; bg: string; hint
   OK: { label: 'Cohérent', color: '#7FC79A', bg: 'rgba(127,199,154,0.16)', hint: 'Statut BLG cohérent avec la situation SAGE.' },
 }
 const VERDICT_ORDRE: Verdict[] = ['A_CORRIGER', 'A_ANALYSER', 'DECALAGE', 'OK']
+
+const RELIQUATS_LABELS: Record<Reliquats, string> = { inclus: 'Inclus', masques: 'Masqués', seuls: 'Seuls' }
 
 const LIVRAISON_LABELS: Record<string, string> = {
   notDelivered: 'Non livré', partiallyDelivered: 'Part. livré', delivered: 'Livré', notConcerned: 'Non concerné',
@@ -305,6 +320,12 @@ function PortefeuilleBlgSageContent() {
   const SITUATIONS = domaine === 'ACHAT' ? SITUATIONS_ACHAT : SITUATIONS_VENTE
   const T = TEXTES[domaine]
   const [agence, setAgence] = useState<string>(searchParams.get('agence') ?? '')
+  const [reliquats, setReliquats] = useState<Reliquats>(() => {
+    const r = searchParams.get('reliquats')
+    return r === 'masques' || r === 'seuls' ? r : 'inclus'
+  })
+  // Le filtre ne concerne que les achats.
+  const pReliquats: Reliquats = domaine === 'ACHAT' ? reliquats : 'inclus'
   const [metric, setMetric] = useState<Metric>('nb')
   const [selection, setSelection] = useState<Selection>(() => {
     const v = searchParams.get('verdict')
@@ -314,8 +335,8 @@ function PortefeuilleBlgSageContent() {
 
   // Données : réponse mémorisée avec la clé de requête qui l'a produite.
   const [refreshTick, setRefreshTick] = useState(0)
-  const matriceKey = JSON.stringify([domaine, agence, refreshTick])
-  const listeKey = JSON.stringify([domaine, selection, agence, refreshTick])
+  const matriceKey = JSON.stringify([domaine, agence, pReliquats, refreshTick])
+  const listeKey = JSON.stringify([domaine, selection, agence, pReliquats, refreshTick])
   const [matriceState, setMatriceState] = useState<{ key: string; data: MatricePayload | null; error: string | null } | null>(null)
   const [listeState, setListeState] = useState<{ key: string; rows: ListeRow[]; error: string | null } | null>(null)
   const matrice = matriceState?.data ?? null
@@ -323,7 +344,16 @@ function PortefeuilleBlgSageContent() {
   const rows = useMemo(() => (hasSelection ? listeState?.rows ?? [] : []), [hasSelection, listeState])
   const loadingListe = hasSelection && listeState?.key !== listeKey
   const [recalcul, setRecalcul] = useState<{ running: boolean; message: string | null; error: string | null }>({ running: false, message: null, error: null })
-  const error = recalcul.error ?? matriceState?.error ?? (hasSelection ? listeState?.error : null) ?? null
+  const [sync, setSync] = useState<SyncEtat>({ phase: 'idle', message: null, error: null })
+  const [syncLog, setSyncLog] = useState<SyncLogEntry[] | null>(null)
+  const syncActif = useRef(true)
+  useEffect(() => {
+    syncActif.current = true
+    return () => {
+      syncActif.current = false
+    }
+  }, [])
+  const error = sync.error ?? recalcul.error ?? matriceState?.error ?? (hasSelection ? listeState?.error : null) ?? null
 
   const [search, setSearch] = useState('')
   const [masquerRecentes, setMasquerRecentes] = useState(false)
@@ -342,15 +372,16 @@ function PortefeuilleBlgSageContent() {
     if (selection.verdict) p.set('verdict', selection.verdict)
     if (agence) p.set('agence', agence)
     if (domaine === 'ACHAT') p.set('domaine', 'achat')
+    if (domaine === 'ACHAT' && reliquats !== 'inclus') p.set('reliquats', reliquats)
     const qs = p.toString()
     router.replace(qs ? `?${qs}` : '?', { scroll: false })
-  }, [selection, agence, domaine, router])
+  }, [selection, agence, domaine, reliquats, router])
 
   // Matrice
   useEffect(() => {
     let active = true
     const key = matriceKey
-    supabase.rpc('get_portefeuille_blg_sage_matrice', { p_agence: agence || null, p_domaine: domaine }).then(({ data, error: err }) => {
+    supabase.rpc('get_portefeuille_blg_sage_matrice', { p_agence: agence || null, p_domaine: domaine, p_reliquats: pReliquats }).then(({ data, error: err }) => {
       if (!active) return
       if (err) {
         setMatriceState({ key, data: null, error: `Matrice : ${err.message}` })
@@ -366,6 +397,7 @@ function PortefeuilleBlgSageContent() {
           sage_import: payload.sage_import ?? null,
           agences: payload.agences ?? [],
           statuts_a_qualifier: payload.statuts_a_qualifier ?? [],
+          reliquats: { nb: num(payload.reliquats?.nb), reste: num(payload.reliquats?.reste) },
           rows: (payload.rows ?? []).map((r) => ({
             ...r,
             nb: num(r.nb),
@@ -381,7 +413,7 @@ function PortefeuilleBlgSageContent() {
     return () => {
       active = false
     }
-  }, [matriceKey, agence, domaine])
+  }, [matriceKey, agence, domaine, pReliquats])
 
   // Liste
   useEffect(() => {
@@ -395,6 +427,7 @@ function PortefeuilleBlgSageContent() {
         p_verdict: selection.verdict,
         p_agence: agence || null,
         p_domaine: domaine,
+        p_reliquats: pReliquats,
       })
       .then(({ data, error: err }) => {
         if (!active) return
@@ -408,7 +441,7 @@ function PortefeuilleBlgSageContent() {
     return () => {
       active = false
     }
-  }, [listeKey, hasSelection, selection, agence, domaine])
+  }, [listeKey, hasSelection, selection, agence, domaine, pReliquats])
 
   // ── Agrégats ──────────────────────────────────────────────────────────────
   const statuts = useMemo(() => {
@@ -547,12 +580,81 @@ function PortefeuilleBlgSageContent() {
     setRefreshTick((n) => n + 1)
   }
 
+  // ── Synchro BLG (VPS) puis recalcul ───────────────────────────────────────
+  const derniereSynchro = async (): Promise<{ derniere: number; lignes: SyncLogEntry[] }> => {
+    const { data } = await supabase.rpc('get_last_sync_status')
+    const lignes = (data ?? []) as SyncLogEntry[]
+    const derniere = lignes.reduce((m, l) => Math.max(m, new Date(l.finished_at).getTime() || 0), 0)
+    return { derniere, lignes }
+  }
+
+  const lancerSynchroBlg = async () => {
+    setSync({ phase: 'lancement', message: 'Lancement de la synchro BLG sur le VPS…', error: null })
+    setRecalcul({ running: false, message: null, error: null })
+    const avant = (await derniereSynchro()).derniere
+    try {
+      const res = await fetch('/api/blg-sync', { method: 'POST' })
+      const data = (await res.json().catch(() => ({}))) as { error?: string }
+      if (!res.ok) {
+        setSync({ phase: 'idle', message: null, error: `Synchro BLG : ${data.error || res.statusText}` })
+        return
+      }
+    } catch (e) {
+      setSync({ phase: 'idle', message: null, error: `Impossible de joindre le serveur de synchro : ${(e as Error).message}` })
+      return
+    }
+    // Suivi dans blg.sync_log : la synchro écrit une ligne par table ; terminée quand plus
+    // rien n'arrive pendant 45 s après au moins une table synchronisée (8 min maximum).
+    const debut = Date.now()
+    let vu = avant
+    let dernierMouvement = 0
+    while (syncActif.current && Date.now() - debut < 8 * 60_000) {
+      const ecoule = Math.round((Date.now() - debut) / 1000)
+      setSync({
+        phase: 'en_cours',
+        message: `Synchro BLG en cours sur le VPS (${ecoule} s)… ${dernierMouvement ? 'tables en cours de mise à jour' : 'en attente des premières tables'} — le portefeuille sera recalculé à la fin (en général 1 à 3 min).`,
+        error: null,
+      })
+      await new Promise((r) => setTimeout(r, 15_000))
+      if (!syncActif.current) return
+      const { derniere } = await derniereSynchro()
+      if (derniere > vu) {
+        vu = derniere
+        dernierMouvement = Date.now()
+      } else if (dernierMouvement && Date.now() - dernierMouvement >= 45_000) {
+        break
+      }
+    }
+    if (!syncActif.current) return
+    if (!dernierMouvement) {
+      setSync({ phase: 'idle', message: null, error: 'Aucune table BLG synchronisée depuis le lancement : vérifier l’état de la synchro (VPS).' })
+      return
+    }
+    setSync({ phase: 'recalcul', message: 'Synchro BLG terminée — recalcul du portefeuille…', error: null })
+    await recalculer()
+    setSync({ phase: 'idle', message: `Synchro BLG terminée à ${new Date(vu).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}, portefeuille recalculé.`, error: null })
+  }
+
+  const etatSynchro = async () => {
+    if (syncLog) {
+      setSyncLog(null)
+      return
+    }
+    setSyncLog((await derniereSynchro()).lignes)
+  }
+  const syncEnCours = sync.phase !== 'idle'
+
   // ── Export Excel ──────────────────────────────────────────────────────────
   const exportExcel = async () => {
     const wb = new ExcelJS.Workbook()
     wb.creator = 'CEGECLIM by A3C'
     const wsM = wb.addWorksheet('Matrice')
-    wsM.addRow([T.titre, `Calcul : ${fmtDateTime(matrice?.refreshed_at)}`, agence ? `${T.lieu} : ${agence}` : 'Tous'])
+    wsM.addRow([
+      T.titre,
+      `Calcul : ${fmtDateTime(matrice?.refreshed_at)}`,
+      agence ? `${T.lieu} : ${agence}` : 'Tous',
+      ...(domaine === 'ACHAT' ? [`Reliquats terminées : ${RELIQUATS_LABELS[reliquats]}`] : []),
+    ])
     wsM.addRow([])
     const h = wsM.addRow(['Statut BLG', ...SITUATIONS.flatMap((x) => [`${x.label} (nb)`, `${x.label} (${T.resteCourt} HT)`]), 'Total (nb)', `Total (${T.resteCourt} HT)`])
     h.font = { bold: true }
@@ -679,7 +781,33 @@ function PortefeuilleBlgSageContent() {
       </div>
 
       {error && <div style={s.error}>{error}</div>}
-      {recalcul.message && <div style={s.info}>{recalcul.message}</div>}
+      {sync.message && <div style={s.info}>{sync.message}</div>}
+      {recalcul.message && !syncEnCours && <div style={s.info}>{recalcul.message}</div>}
+      {syncLog && (
+        <div style={{ ...s.card, marginBottom: 16 }}>
+          <div style={s.cardHead}>
+            <h2 style={s.cardTitle}>Dernières tables BLG synchronisées</h2>
+            <button type="button" style={s.btn} onClick={() => setSyncLog(null)}>Fermer</button>
+          </div>
+          <table style={s.table}>
+            <tbody>
+              {syncLog.map((l, i) => (
+                <tr key={`${l.table_name}-${i}`}>
+                  <td style={{ ...s.td, ...s.mono }}>{l.table_name}</td>
+                  <td style={s.tdNum}>{nf0.format(num(l.rows_synced))} lignes</td>
+                  <td style={{ ...s.td, color: tc(l.status === 'ok' ? '#7FC79A' : '#E07A4E'), fontWeight: 700 }}>{l.status}</td>
+                  <td style={{ ...s.td, ...s.muted }}>{fmtDateTime(l.finished_at)}</td>
+                </tr>
+              ))}
+              {syncLog.length === 0 && (
+                <tr>
+                  <td style={s.td}>Aucune synchro enregistrée.</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       <div style={s.toolbar}>
         <div style={s.seg}>
@@ -708,6 +836,32 @@ function PortefeuilleBlgSageContent() {
             <option key={a} value={a}>{a}</option>
           ))}
         </select>
+        {domaine === 'ACHAT' && (
+          <>
+            <span
+              style={{ ...s.label, marginLeft: 8 }}
+              title="CDF terminées dans BLG, sorties du portefeuille SAGE, dont des lignes BLG portent encore une quantité non reçue"
+            >
+              Reliquats terminées{matrice ? ` (${nf0.format(matrice.reliquats.nb)} · ${nfEur.format(matrice.reliquats.reste)})` : ''}
+            </span>
+            <div style={s.seg}>
+              {(['inclus', 'masques', 'seuls'] as Reliquats[]).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  style={reliquats === k ? s.segBtnOn : s.segBtn}
+                  onClick={() => {
+                    if (k === reliquats) return
+                    setReliquats(k)
+                    setLimit(300)
+                  }}
+                >
+                  {RELIQUATS_LABELS[k]}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
         <span style={{ ...s.label, marginLeft: 8 }}>Afficher</span>
         <div style={s.seg}>
           {([['nb', 'Commandes'], ['reste', T.reste], ['sage', 'En cours SAGE'], ['facture', 'Facturé SAGE']] as [Metric, string][]).map(([k, l]) => (
@@ -715,7 +869,19 @@ function PortefeuilleBlgSageContent() {
           ))}
         </div>
         <div style={{ flex: 1 }} />
-        <button type="button" style={s.btn} onClick={() => void recalculer()} disabled={recalcul.running}>
+        <button
+          type="button"
+          style={s.btn}
+          onClick={() => void lancerSynchroBlg()}
+          disabled={syncEnCours || recalcul.running}
+          title="Lance la synchro BLG sur le VPS (comme l’écran Clients SAGE / BLG), puis recalcule le portefeuille quand elle est terminée"
+        >
+          {syncEnCours ? 'Synchro BLG…' : '↻ Synchro BLG'}
+        </button>
+        <button type="button" style={{ ...s.btn, background: 'transparent', border: 'none', color: tc('#E0A961'), padding: '7px 4px', fontSize: 12 }} onClick={() => void etatSynchro()}>
+          État de la synchro
+        </button>
+        <button type="button" style={s.btn} onClick={() => void recalculer()} disabled={recalcul.running || syncEnCours}>
           {recalcul.running ? 'Recalcul…' : 'Recalculer'}
         </button>
         <button type="button" style={s.btnPrimary} onClick={() => void exportExcel()} disabled={!matrice}>Export Excel</button>
