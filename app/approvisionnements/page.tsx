@@ -258,10 +258,11 @@ async function fetchLatestBusinessDate(table: string, dateColumns: string[], yea
 
 async function fetchLatestBusinessDates(year: number): Promise<LastBusinessDates> {
   const [devis, factures, blActivite, blFacture] = await Promise.all([
-    fetchLatestBusinessDate('devis_lignes', ['date_devis', 'date_piece', 'date_document'], year),
-    fetchLatestBusinessDate('facture_lignes', ['date_piece', 'date_facture', 'date_document'], year),
-    fetchLatestBusinessDate('activite_lignes', ['date_bl', 'date_piece_bl', 'date_livraison_bl', 'date_livraison'], year),
-    fetchLatestBusinessDate('facture_lignes', ['date_bl', 'date_piece_bl', 'date_livraison_bl', 'date_livraison'], year),
+    // Colonnes réellement présentes (08/12/2026) : interroger une colonne absente génère une erreur Postgres à chaque ouverture.
+    fetchLatestBusinessDate('devis_lignes', ['date_devis'], year),
+    fetchLatestBusinessDate('facture_lignes', ['date_facture'], year),
+    fetchLatestBusinessDate('activite_lignes', ['date_bl', 'date_livraison'], year),
+    fetchLatestBusinessDate('facture_lignes', ['date_bl', 'date_livraison'], year),
   ])
 
   return { devis, factures, bl: latestBusinessDate([blActivite, blFacture]) }
