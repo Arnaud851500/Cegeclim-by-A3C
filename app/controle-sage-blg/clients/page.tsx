@@ -2113,6 +2113,12 @@ function evaluerPaire(p: PaireExport, r: ControleRow, blgMaitre?: Set<string>): 
 
 type EvaluationsTiers = Record<string, Evaluation> // clé = sageKey de la paire
 
+function evaluerTiers(r: ControleRow, blgMaitre?: Set<string>): EvaluationsTiers {
+  const ev: EvaluationsTiers = {}
+  EXPORT_PAIRES_COMPARAISON.forEach((p) => { ev[p.sageKey] = evaluerPaire(p, r, blgMaitre) })
+  return ev
+}
+
 /** Nombre max de lignes rendues dans le tableau (le jeu complet reste chargé pour les compteurs et l'export). */
 const LIMITE_AFFICHAGE = 500
 
@@ -2516,8 +2522,14 @@ function OngletComparaison() {
         if (batch.length < pageSize) break
         offset += pageSize
       }
-      setToutes(acc)
+      // La pagination (LIMIT/OFFSET) peut renvoyer deux fois le même tiers si
+      // les données bougent pendant le chargement (synchro BLG en cours) : on
+      // ne garde que la dernière version de chaque tiers.
+      const parTiers = new Map<string, ControleRow>()
+      acc.forEach((r) => parTiers.set(r.numero_tiers, r))
+      setToutes(Array.from(parTiers.values()))
       setLigneActive(null)
+      setClientOuvert((c) => (c ? parTiers.get(c.numero_tiers) ?? c : c))
     } catch (e) {
       if (id === chargementId.current) setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -2564,9 +2576,7 @@ function OngletComparaison() {
   const evaluations = useMemo(() => {
     const m = new Map<string, EvaluationsTiers>()
     toutes.forEach((r) => {
-      const ev: EvaluationsTiers = {}
-      EXPORT_PAIRES_COMPARAISON.forEach((p) => { ev[p.sageKey] = evaluerPaire(p, r, blgMaitre) })
-      m.set(r.numero_tiers, ev)
+      m.set(r.numero_tiers, evaluerTiers(r, blgMaitre))
     })
     return m
   }, [toutes, blgMaitre])
@@ -3094,7 +3104,9 @@ function OngletComparaison() {
       {clientOuvert && (
         <ClientComparaisonModal
           row={clientOuvert}
-          evals={evaluations.get(clientOuvert.numero_tiers) || {}}
+          // Verdict recalculé sur la ligne affichée : la fenêtre ne peut pas
+          // montrer des valeurs d'un chargement et le résultat d'un autre.
+          evals={evaluerTiers(clientOuvert, blgMaitre)}
           onClose={() => setClientOuvert(null)}
         />
       )}
