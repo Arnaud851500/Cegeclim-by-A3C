@@ -89,17 +89,9 @@ export default function CarteQuandCaCoince({ classePolice }: { classePolice: str
               {support ? 'Tickets' : 'Mes tickets'}
             </Link>
             {support && (
-              <>
-                <Link href="/demarrage-blg/monitoring" className="rounded-full px-4 py-2 text-white" style={{ background: MARRON }}>
-                  Monitoring
-                </Link>
-                <Link href="/demarrage-blg/recap" className="rounded-full bg-[#EFECE4] px-4 py-2">
-                  Récap
-                </Link>
-                <Link href="/demarrage-blg/fiche" className="rounded-full bg-[#EFECE4] px-4 py-2">
-                  Fiche « Qui appeler ? »
-                </Link>
-              </>
+              <Link href="/demarrage-blg/monitoring" className="rounded-full px-4 py-2 text-white" style={{ background: MARRON }}>
+                Monitoring
+              </Link>
             )}
             <button type="button" onClick={() => window.print()} className="rounded-full border border-[#1F2326] px-4 py-2">
               Imprimer (A4 paysage)

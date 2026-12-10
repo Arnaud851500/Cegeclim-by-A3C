@@ -271,8 +271,6 @@ const PAGE_ACCESS_CHECKS: Array<[string, keyof AccessRights]> = [
   ['/retards-paiement', 'can_paiement'],
   ['/controle-sage-blg', 'can_projetblg'],
   // 08/12/2026 : écrans de démarrage BLG (droit dédié) ; /demarrage-blg (tickets) reste ouvert à tous
-  ['/demarrage-blg/recap', 'can_demarrage_blg'],
-  ['/demarrage-blg/fiche', 'can_demarrage_blg'],
   ['/demarrage-blg/monitoring', 'can_demarrage_blg'],
   ['/Import', 'can_autorisation'],
   ['/documents', 'can_documents'],

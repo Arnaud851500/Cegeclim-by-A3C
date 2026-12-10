@@ -12,7 +12,7 @@
  *   (can_projetblg, administrateurs, intervenants déclarés) voit tout,
  *   prend en charge, transfère, requalifie et résout. Thermomètre en tête.
  * - « Paramètres » (support) : responsable par process, intervenants
- *   (équipe projet, BLG, key users) — base de la future fiche « Qui appeler ? ».
+ *   (équipe projet, BLG, key users).
  *
  * Données : lib/demarrageBlg.ts, migration 20261204c_demarrage_blg_tickets.sql.
  * (10/12/2026) ?onglet=signaler | tickets choisit l'onglet d'arrivée (liens de
@@ -172,13 +172,8 @@ export default function DemarrageBlgPage() {
                 Paramètres
               </BoutonOnglet>
             )}
-            {support && (
-              <Link href="/demarrage-blg/recap" className="rounded-full bg-[#EFECE4] px-4 py-2 text-sm font-medium text-[#0B1220]">
-                🗓️ Récap une page
-              </Link>
-            )}
-            <Link href="/demarrage-blg/fiche" className="rounded-full bg-[#EFECE4] px-4 py-2 text-sm font-medium text-[#0B1220]">
-              🖨️ Fiche « Qui appeler ? »
+            <Link href="/demarrage-blg/carte" className="rounded-full bg-[#EFECE4] px-4 py-2 text-sm font-medium text-[#0B1220]">
+              🗺️ Carte « Quand ça coince »
             </Link>
             {support && (
               <Link href="/demarrage-blg/monitoring" className="rounded-full bg-[#EFECE4] px-4 py-2 text-sm font-medium text-[#0B1220]">
