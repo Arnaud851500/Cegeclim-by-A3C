@@ -165,6 +165,9 @@ export type NavBloc = {
   gradient: [string, string]
   /** Fond du carré icône. */
   iconBg: string
+  /** (10/12/2026) Écran ouvert directement au clic sur le bloc de l'accueil,
+   * à la place du panneau listant les écrans (ex. carte du démarrage BLG). */
+  entree?: string
   pages: NavPage[]
 }
 
@@ -345,7 +348,11 @@ export const NAV_BLOCS: NavBloc[] = [
     icon: '🚀',
     gradient: ['#8A4B14', '#5A2E0A'],
     iconBg: 'rgba(255,255,255,0.18)',
+    // (10/12/2026) Le clic sur le bloc ouvre la carte « Quand ça coince » en plein
+    // écran ; ses liens en tête mènent aux tickets et au monitoring.
+    entree: '/demarrage-blg/carte',
     pages: [
+      { label: 'Démarrage BLG – carte « Quand ça coince »', path: '/demarrage-blg/carte', activeLabel: 'Démarrage BLG — quand ça coince', description: 'La carte à afficher et à imprimer : agences et interlocuteurs support démarrage, numéros à appeler, les 4 marches de résolution.' },
       { label: 'Démarrage BLG – tickets', path: '/demarrage-blg', activeLabel: 'Démarrage BLG — tickets', description: 'Signaler un blocage ou une demande au démarrage de BLG (photo, capture, PDF), suivre ses tickets ; le support démarrage les prend en charge et les résout.' },
       { label: 'Démarrage BLG – récap une page', path: '/demarrage-blg/recap', activeLabel: 'Récap du dispositif de démarrage', accessKey: 'can_demarrage_blg', description: 'Une feuille : qui est où la première semaine (par agence et par jour), système de remontée des problèmes, point quotidien appuyé sur le monitoring.' },
       { label: 'Démarrage BLG – fiche « Qui appeler ? »', path: '/demarrage-blg/fiche', activeLabel: 'Fiche « Qui appeler ? »', accessKey: 'can_demarrage_blg', description: 'Carte recto-verso par agence à imprimer : référents présents, key users par domaine, escalade en 4 niveaux, règle du bloquant, ticket démarrage.' },

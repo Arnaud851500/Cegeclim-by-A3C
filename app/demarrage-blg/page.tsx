@@ -15,6 +15,8 @@
  *   (équipe projet, BLG, key users) — base de la future fiche « Qui appeler ? ».
  *
  * Données : lib/demarrageBlg.ts, migration 20261204c_demarrage_blg_tickets.sql.
+ * (10/12/2026) ?onglet=signaler | tickets choisit l'onglet d'arrivée (liens de
+ * la carte /demarrage-blg/carte).
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -111,7 +113,11 @@ export default function DemarrageBlgPage() {
         premierChoix.current = true
         const memo = lireAgenceMemo()
         setAgenceMemo(a.includes(memo) ? memo : '')
-        if (s) setOnglet('tickets')
+        // (10/12/2026) ?onglet=signaler (lien « Pas bloquant » de la carte) ouvre
+        // le formulaire même pour le support ; ?onglet=tickets ouvre la liste.
+        const demande = new URLSearchParams(window.location.search).get('onglet')
+        if (demande === 'signaler' || demande === 'tickets') setOnglet(demande)
+        else if (s) setOnglet('tickets')
       }
       setMaintenant(Date.now())
       setErreur(null)
