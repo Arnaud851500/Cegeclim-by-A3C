@@ -292,6 +292,8 @@ const PAGE_ACCESS_CHECKS: Array<[string, keyof AccessRights]> = [
   ['/suivi-agences', 'can_suivi_agences'],
   // 25/11/2026 : contrats d'objectifs réservés à la direction (droit dédié)
   ['/objectifs/contrats', 'can_contrats_objectifs'],
+  // 10/12/2026 : construction du budget, réservée à la direction
+  ['/budget', 'can_contrats_objectifs'],
   // 26/11/2026 : analyse des ventes & devis (droit dédié)
   ['/analyse-ventes', 'can_analyse_ventes'],
   ['/objectifs', 'can_objectifs'],

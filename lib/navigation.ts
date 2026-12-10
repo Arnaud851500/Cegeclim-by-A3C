@@ -80,6 +80,9 @@
 // (can_hotline_expert). Migration 20261102_hotline_technique.sql.
 // ÉVOLUTION (2026-11-26) : « Analyse des ventes & devis » (/analyse-ventes) ajouté au bloc Mon activité —
 // droit dédié can_analyse_ventes (+ can_voir_marge pour la marge). Migration 20261126d_analyse_ventes_devis.sql.
+// ÉVOLUTION (2026-12-10) : « Construction du budget » (/budget) ajouté au bloc Mes agences / Mes
+// commerciaux, droit can_contrats_objectifs (direction), verrouillé en base par budget_peut_acceder.
+// Migration 20261210_budget_construction.sql.
 // ÉVOLUTION (2026-11-25) : « Contrats d’objectifs » sort du droit can_dashboard → droit dédié
 // can_contrats_objectifs (profils Direction et Administrateur), verrouillé aussi en base (obj_peut_lire).
 // ÉVOLUTION (2026-11-03) : « Contrats d’objectifs » (/objectifs/contrats) ajouté au bloc
@@ -229,6 +232,7 @@ export const NAV_BLOCS: NavBloc[] = [
     iconBg: 'rgba(255,255,255,0.18)',
     pages: [
       { label: 'Suivi agences – commerciaux', path: '/suivi-agences', activeLabel: 'Suivi agences – commerciaux', accessKey: 'can_suivi_agences', description: 'CA facturé N-2 / N-1 / N par agence et collaborateur, évolution vs N-1 et vs entreprise, croix de positionnement trimestrielle, fiche détaillée — limité aux agences / collaborateurs autorisés.' },
+      { label: 'Construction du budget', path: '/budget', activeLabel: 'Construction du budget', accessKey: 'can_contrats_objectifs', description: 'Budget de CA de l’année suivante par famille : atterrissage de l’année (facturé, expédié, reste à sortir), évolution à ISO périmètre, agences, résorption du carnet de commandes, nouveaux départements, grands comptes, puis budget achats et part Hitachi. Scénarios partagés.' },
       { label: 'Contrats d’objectifs', path: '/objectifs/contrats', activeLabel: 'Contrats d’objectifs', accessKey: 'can_contrats_objectifs', description: 'Contrat d’objectifs signé par chaque commercial : objectif CA, commission sur marge, avances, primes annuelles. Le commercial voit sa fiche ; la direction modifie, évalue et importe le classeur.' },
     ],
   },
