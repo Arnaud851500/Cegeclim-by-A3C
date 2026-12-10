@@ -63,7 +63,8 @@ export const LIEN_GUIDES = '/guides-blg'
 const TEXTE_LIEN_TICKET = 'cegeclim-by-a3-c.vercel.app/demarrage-blg'
 
 export const CARTE_LARGEUR = 1800
-export const CARTE_HAUTEUR = 1040
+// Proportions d'une feuille A4 paysage (297 × 210) : la carte remplit la page.
+export const CARTE_HAUTEUR = 1250
 
 const esc = (s: unknown) =>
   String(s ?? '').replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[m] as string)
@@ -177,7 +178,7 @@ ${fleches}${AGENCES_CARTE.map(point).join('')}`
 }
 
 // Partie droite : annuaire « Qui appeler ? » sur deux colonnes.
-const DX = 830, DW = 940
+const DX = 945, DW = 830
 
 function dessinAnnuaire() {
   const parNom = Object.fromEntries(AGENCES_CARTE.map((a) => [a.c, a]))
@@ -186,14 +187,14 @@ function dessinAnnuaire() {
   const lignes = ORDRE_ANNUAIRE.map((c, i) => {
     const a = parNom[c]
     const col = i < 6 ? 0 : 1, row = i < 6 ? i : i - 6
-    const x = DX + col * (colW + 40), y = 160 + row * 62, xr = x + colW
+    const x = DX + col * (colW + 40), y = 180 + row * 74, xr = x + colW
     const t = TEL_SUPPORT[a.r]
     return `<path d="M${x},${y + 30}H${xr}" stroke="var(--qcc-line)" stroke-width="1.5" stroke-dasharray="2 5"/>
 <text x="${x}" y="${y}" ${HF} font-weight="700" font-size="24" fill="var(--qcc-ink)">${esc(c)}</text>
 <text x="${xr}" y="${y}" text-anchor="end" ${HF} font-weight="700" font-size="22" fill="${t ? 'var(--qcc-ink)' : 'var(--qcc-mut)'}">${t ? 'Tél. ' + esc(t) : 'Tél. __ __ __ __ __'}</text>
 <text x="${x}" y="${y + 23}" ${HF} font-size="21">${a.from ? '<tspan fill="var(--qcc-mut)">à distance : </tspan>' : ''}<tspan fill="${couleur(a.r)}" font-weight="700">${esc(a.r)}</tspan></text>`
   }).join('')
-  return `<path d="M800,40V${CARTE_HAUTEUR - 40}" stroke="var(--qcc-line)" stroke-width="2" stroke-dasharray="3 7"/>
+  return `<path d="M920,40V${CARTE_HAUTEUR - 40}" stroke="var(--qcc-line)" stroke-width="2" stroke-dasharray="3 7"/>
 <text x="${DX}" y="60" ${HF} font-weight="700" font-size="34" fill="var(--qcc-ink)">Qui appeler ?</text>
 <text x="${DX + 200}" y="60" ${HF} font-size="22" fill="var(--qcc-mut)">mon interlocuteur support démarrage</text>
 <rect x="${DX - 6}" y="78" width="250" height="32" rx="5" fill="var(--qcc-red)"/>
@@ -203,39 +204,39 @@ ${lignes}`
 
 // Les marches, de gauche à droite en montant, et les pavés en dessous.
 const MARCHES = [
-  { n: '1', t: 'Je cherche', l: ['modop, fiches réflexes,', 'questions fréquentes'], k: ['dans le Compagnon', LIEN_GUIDES], f: 'var(--qcc-pan)' },
+  { n: '1', t: 'Je cherche', l: ['modop, fiches réflexes', 'questions fréquentes'], k: ['dans le Compagnon', LIEN_GUIDES], f: 'var(--qcc-pan)' },
   { n: '2', t: 'Je demande', l: ['à un collègue, ou', 'à mon TCS si je suis TCI'], f: 'var(--qcc-pan)' },
   { n: '3', t: "J'appelle", l: ['mon interlocuteur', 'support démarrage', '(prénom souligné)'], f: 'color-mix(in srgb,var(--qcc-proj) 16%,var(--qcc-land))' },
   { n: '4', t: 'Escalade BLG', l: ['mon interlocuteur', 'sollicite un expert', 'métier ou technique'], f: 'color-mix(in srgb,var(--qcc-blg) 24%,var(--qcc-land))', pointille: true },
 ]
 
 function dessinMarches() {
-  const BX = DX, SG = 8, SW = (DW - 3 * SG) / 4, BB = 836, HS = [126, 158, 190, 222]
+  const BX = DX, SG = 6, SW = (DW - 3 * SG) / 4, BB = 1040, HS = [150, 190, 230, 270]
   const marches = MARCHES.map((m, i) => {
     const x = BX + i * (SW + SG), h = HS[i], y = BB - h
     const lien = m.k
-      ? `<a href="${esc(m.k[1])}"><text x="${x + 44}" y="${y + 62 + m.l.length * 23}" ${HF} font-weight="700" font-size="22" fill="var(--qcc-proj)" text-decoration="underline">${esc(m.k[0])}</text></a>`
+      ? `<a href="${esc(m.k[1])}"><text x="${x + 34}" y="${y + 64 + m.l.length * 24}" ${HF} font-weight="700" font-size="20" fill="var(--qcc-proj)" text-decoration="underline">${esc(m.k[0])}</text></a>`
       : ''
     return `<rect x="${f1(x)}" y="${y}" width="${f1(SW)}" height="${h}" style="fill:${m.f}" stroke="var(--qcc-ink)" stroke-width="2.2"${m.pointille ? ' stroke-dasharray="9 6"' : ''} filter="url(#qcc-wob)"/>
-<text x="${x + 12}" y="${y + 48}" ${HF} font-weight="700" font-size="48" fill="var(--qcc-ink)">${m.n}</text>
-<text x="${x + 46}" y="${y + 34}" ${HF} font-weight="700" font-size="27" fill="var(--qcc-ink)">${esc(m.t)}</text>
-${m.l.map((t, j) => `<text x="${x + 44}" y="${y + 62 + j * 23}" ${HF} font-size="20" fill="var(--qcc-ink)">${esc(t)}</text>`).join('')}${lien}`
+<text x="${x + 10}" y="${y + 46}" ${HF} font-weight="700" font-size="40" fill="var(--qcc-ink)">${m.n}</text>
+<text x="${x + 40}" y="${y + 36}" ${HF} font-weight="700" font-size="26" fill="var(--qcc-ink)">${esc(m.t)}</text>
+${m.l.map((t, j) => `<text x="${x + 34}" y="${y + 64 + j * 24}" ${HF} font-size="19" fill="var(--qcc-ink)">${esc(t)}</text>`).join('')}${lien}`
   }).join('')
 
-  const BY = 852, BH = 172
+  const BY = 1058, BH = 172
   const pastille = (n: string, col: string, w: number) =>
     `<g transform="translate(${w - 32} 32)"><circle r="${n.length > 1 ? 24 : 20}" fill="${col}"/><text y="9" text-anchor="middle" ${HF} font-weight="700" font-size="${n.length > 1 ? 22 : 30}" fill="var(--qcc-land)" style="stroke:none">${n}</text></g>`
   const pave = (x: number, w: number, col: string, n: string, titre: string, lignes: string[], extra = '') =>
     `<g transform="translate(${f1(x)} ${BY})"><rect width="${f1(w)}" height="${BH}" rx="8" fill="var(--qcc-land)" stroke="${col}" stroke-width="2.4" filter="url(#qcc-wob2)"/>${pastille(n, col, w)}
 <text x="16" y="38" ${HF} font-weight="700" font-size="27" fill="${col}">${titre}</text>
-${lignes.map((t, j) => `<text x="16" y="${70 + j * 25}" ${HF} font-size="21" fill="var(--qcc-ink)">${t}</text>`).join('')}${extra}</g>`
+${lignes.map((t, j) => `<text x="16" y="${70 + j * 25}" ${HF} font-size="20" fill="var(--qcc-ink)">${t}</text>`).join('')}${extra}</g>`
 
   const paves =
     `<a href="${esc(LIEN_TICKET)}">${pave(BX, 2 * SW + SG, 'var(--qcc-proj)', '1·2', 'Pas bloquant ?', ['Après les marches 1 et 2 :', 'je crée moi-même un ticket dans le Compagnon'], `<text x="16" y="136" ${HF} font-weight="700" font-size="22" fill="var(--qcc-proj)" text-decoration="underline">${TEXTE_LIEN_TICKET}</text>`)}</a>` +
     pave(BX + 2 * (SW + SG), SW, 'var(--qcc-red)', '3', 'Bloquant ?', ['Je sollicite ou j’appelle', 'mon interlocuteur support', 'démarrage : il m’aide', 'et crée le ticket.'])
 
-  return `<text x="${BX}" y="${BB - 262}" ${HF} font-weight="700" font-size="34" fill="var(--qcc-ink)">Quand ça coince, je monte les marches</text>
-<path d="M${BX + 4},${BB - 240}q150,-14 330,0" fill="none" stroke="var(--qcc-ink)" stroke-width="2" stroke-dasharray="7 6" marker-end="url(#qcc-ah)" filter="url(#qcc-wob2)"/>
+  return `<text x="${BX}" y="${BB - 320}" ${HF} font-weight="700" font-size="34" fill="var(--qcc-ink)">Quand ça coince, je monte les marches</text>
+<path d="M${BX + 4},${BB - 298}q150,-14 330,0" fill="none" stroke="var(--qcc-ink)" stroke-width="2" stroke-dasharray="7 6" marker-end="url(#qcc-ah)" filter="url(#qcc-wob2)"/>
 ${marches}<path d="M${BX - 10},${BB}H${BX + DW + 10}" stroke="var(--qcc-ink)" stroke-width="2.4" filter="url(#qcc-wob2)"/>${paves}`
 }
 
@@ -247,7 +248,7 @@ export function construireCarteQuandCaCoince() {
 <marker id="qcc-ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1,1L9,5L1,9" fill="none" stroke="var(--qcc-ink)" stroke-width="1.6" stroke-linecap="round"/></marker>
 </defs>
 <rect width="${CARTE_LARGEUR}" height="${CARTE_HAUTEUR}" fill="var(--qcc-land)"/>
-<g transform="translate(0 70)">${dessinCarte()}<g id="qcc-ul"></g></g>
+<g transform="translate(0 100) scale(1.18)">${dessinCarte()}<g id="qcc-ul"></g></g>
 ${dessinAnnuaire()}
 ${dessinMarches()}`
 }

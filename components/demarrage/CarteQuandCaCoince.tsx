@@ -5,6 +5,10 @@
  * Entrée du bloc « Démarrage BLG » de l'accueil (/demarrage-blg/carte) :
  * liens en tête vers la création de ticket, les tickets et le monitoring,
  * bouton Imprimer (une page A4 paysage). Dessin : lib/demarrageCarte.ts.
+ * Écran : la carte tient dans la hauteur de la fenêtre (pas de défilement).
+ * Impression : seule la carte est gardée (le reste de la page est retiré du
+ * flux, pas seulement masqué, sinon il produit une 2e feuille) et elle
+ * remplit la feuille, le dessin ayant les proportions d'un A4 paysage.
  */
 
 import { useEffect, useMemo, useRef } from 'react'
@@ -23,6 +27,7 @@ const MARRON = '#8A4B14'
 export default function CarteQuandCaCoince({ classePolice }: { classePolice: string }) {
   const { rights } = useAccess()
   const svgRef = useRef<SVGSVGElement>(null)
+  const cadreRef = useRef<HTMLDivElement>(null)
   const contenu = useMemo(() => construireCarteQuandCaCoince(), [])
 
   useEffect(() => {
@@ -38,6 +43,19 @@ export default function CarteQuandCaCoince({ classePolice }: { classePolice: str
     }
   }, [contenu])
 
+  // Le cadre occupe la hauteur restante de la fenêtre sous le bandeau.
+  useEffect(() => {
+    const ajuster = () => {
+      const cadre = cadreRef.current
+      if (!cadre) return
+      const haut = cadre.getBoundingClientRect().top
+      cadre.style.height = `${Math.max(320, window.innerHeight - haut - 12)}px`
+    }
+    ajuster()
+    window.addEventListener('resize', ajuster)
+    return () => window.removeEventListener('resize', ajuster)
+  }, [])
+
   const support = Boolean(rights.can_demarrage_blg)
 
   return (
@@ -47,13 +65,13 @@ export default function CarteQuandCaCoince({ classePolice }: { classePolice: str
         .qcc svg .qcc-h{font-family:var(--font-caveat),'Caveat',cursive}
         .qcc svg text{paint-order:stroke;stroke:var(--qcc-land);stroke-width:5px;stroke-linejoin:round}
         .qcc svg a:hover text{opacity:.8}
-        @page { size: A4 landscape; margin: 6mm; }
+        @page { size: A4 landscape; margin: 5mm; }
         @media print {
-          body * { visibility: hidden !important; }
-          .qcc-impression, .qcc-impression * { visibility: visible !important; }
-          .qcc-impression { position: absolute !important; left: 0 !important; top: 0 !important; width: 285mm !important; padding: 0 !important; margin: 0 !important; box-shadow: none !important; border: 0 !important; }
-          .qcc-impression svg { width: 285mm !important; height: auto !important; max-height: 198mm !important; }
-          .no-print { display: none !important; }
+          /* Tout ce qui n'est ni la carte ni un de ses parents sort du flux. */
+          body *:not(:has(.qcc-impression)):not(.qcc-impression):not(.qcc-impression *) { display: none !important; }
+          html, body, *:has(.qcc-impression) { margin: 0 !important; padding: 0 !important; border: 0 !important; min-height: 0 !important; height: auto !important; max-width: none !important; overflow: visible !important; position: static !important; background: #fff !important; box-shadow: none !important; transform: none !important; }
+          .qcc-impression { display: block !important; width: 287mm !important; height: 200mm !important; margin: 0 !important; padding: 0 !important; border: 0 !important; border-radius: 0 !important; overflow: hidden !important; break-inside: avoid; }
+          .qcc-impression svg { width: 287mm !important; height: 200mm !important; }
           body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
         }
       `}</style>
@@ -90,14 +108,15 @@ export default function CarteQuandCaCoince({ classePolice }: { classePolice: str
         </div>
       </div>
 
-      <div className="mx-auto max-w-[1800px] px-2 py-3 sm:px-4">
-        <div className="qcc-impression overflow-x-auto rounded-lg border border-[#E2DFD8] bg-white">
+      <div className="px-2 pt-2 sm:px-4">
+        <div ref={cadreRef} className="qcc-impression mx-auto overflow-hidden rounded-lg border border-[#E2DFD8] bg-white" style={{ height: '80vh' }}>
           <svg
             ref={svgRef}
             viewBox={`0 0 ${CARTE_LARGEUR} ${CARTE_HAUTEUR}`}
             role="img"
             aria-label="Carte de la Nouvelle-Aquitaine avec les agences et leur interlocuteur support démarrage, annuaire « Qui appeler ? » et les quatre marches de résolution"
-            className="block h-auto w-full min-w-[900px]"
+            preserveAspectRatio="xMidYMid meet"
+            className="block h-full w-full"
             dangerouslySetInnerHTML={{ __html: contenu }}
           />
         </div>
