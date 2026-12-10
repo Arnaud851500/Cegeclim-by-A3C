@@ -13,7 +13,8 @@
 //   Budget N+1       = atterrissage × (1 + évolution ISO)
 //                      + agences (croissance en plus du marché, sur leur CA N)
 //                      + boni portefeuille (excès de carnet × % résorption ;
-//                        carnet normal = carnet 01/01 × (1 + évolution))
+//                        carnet normal = carnet 01/01 × (1 + évolution) ;
+//                        ou montant saisi en k€ par famille, prioritaire sur le %)
 //                      + nouveaux départements + grands comptes
 //   Commandes N+1 implicites = budget − boni portefeuille
 //   Achats N+1 à ISO stock = budget × (1 − taux de marge N) + variation de stock
@@ -46,6 +47,8 @@ export type Hypotheses = {
   tauxCdc: number
   evolution: Record<string, number>
   resorption: Record<string, number>
+  /** Boni portefeuille saisi en k€ : prioritaire sur le % de résorption quand il est renseigné. */
+  boniK: Record<string, number>
   agences: { agence: string; pct: number }[]
   depts: { montantK: number; mois: number; mix: Record<string, number> }
   grandsComptes: { montantK: number; mix: Record<string, number> }
@@ -68,6 +71,7 @@ export type LigneBudget = {
   carnetNormal: number
   exces: number
   boni: number
+  boniSaisi: boolean
   depts: number
   grandsComptes: number
   budget: number
@@ -108,6 +112,7 @@ export function hypothesesParDefaut(base: BaseBudget): Hypotheses {
     tauxCdc: 50,
     evolution: Object.fromEntries(fams.map((f) => [f, 0])),
     resorption: Object.fromEntries(fams.map((f) => [f, f === 'DIV' ? 0 : 100])),
+    boniK: {},
     agences: base.agences.some((a) => a.agence === 'LAROCHELLE') ? [{ agence: 'LAROCHELLE', pct: 30 }] : [],
     depts: { montantK: 1000, mois: 12, mix: {} },
     grandsComptes: { montantK: 0, mix: Object.fromEntries(fams.map((f) => [f, 0])) },
@@ -126,6 +131,7 @@ export function completerHypotheses(base: BaseBudget, saved: Partial<Hypotheses>
     tauxCdc: saved.tauxCdc ?? d.tauxCdc,
     evolution: { ...d.evolution, ...(saved.evolution ?? {}) },
     resorption: { ...d.resorption, ...(saved.resorption ?? {}) },
+    boniK: { ...(saved.boniK ?? {}) },
     agences: saved.agences ?? d.agences,
     depts: { ...d.depts, ...(saved.depts ?? {}), mix: { ...d.depts.mix, ...(saved.depts?.mix ?? {}) } },
     grandsComptes: {
@@ -151,7 +157,8 @@ export function calculerBudget(base: BaseBudget, h: Hypotheses) {
     const agences = h.agences.reduce((a, x) => a + (caAgence.get(`${x.agence}|${f.famille}`) ?? 0) * echelle * (n(x.pct) / 100), 0)
     const carnetNormal = f.carnet_debut * (1 + g)
     const exces = Math.max(0, carnetFin - carnetNormal)
-    const boni = (exces * n(h.resorption[f.famille])) / 100
+    const boniSaisi = h.boniK?.[f.famille] != null && Number.isFinite(h.boniK[f.famille])
+    const boni = boniSaisi ? n(h.boniK[f.famille]) * 1000 : (exces * n(h.resorption[f.famille])) / 100
     const depts = (n(h.depts.montantK) * 1000 * (n(h.depts.mois) / 12) * n(h.depts.mix[f.famille])) / 100
     const grandsComptes = (n(h.grandsComptes.montantK) * 1000 * n(h.grandsComptes.mix[f.famille])) / 100
     const effetIso = atterrissage * g
@@ -173,6 +180,7 @@ export function calculerBudget(base: BaseBudget, h: Hypotheses) {
       carnetNormal,
       exces,
       boni,
+      boniSaisi,
       depts,
       grandsComptes,
       budget,

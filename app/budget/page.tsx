@@ -46,9 +46,12 @@ const num = (s: string) => {
   const x = parseFloat(s.replace(',', '.'))
   return Number.isFinite(x) ? x : 0
 }
+/** % de résorption réellement appliqué (dérivé du montant quand le boni est saisi en k€). */
+const resorptionEffective = (l: { boni: number; exces: number; boniSaisi: boolean }, pctSaisi: number) =>
+  l.boniSaisi ? (l.exces > 0 ? Math.round((l.boni / l.exces) * 100) : 0) : pctSaisi
 const fmtDate = (iso: string | null) => (iso ? new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString('fr-FR') : '—')
 
-function Champ({ value, onChange, step = 1, width = '5.2em', label }: { value: number; onChange: (v: number) => void; step?: number; width?: string; label: string }) {
+function Champ({ value, onChange, step = 1, width = '5.2em', label, accent = false, title }: { value: number; onChange: (v: number) => void; step?: number; width?: string; label: string; accent?: boolean; title?: string }) {
   return (
     <input
       type="number"
@@ -56,7 +59,8 @@ function Champ({ value, onChange, step = 1, width = '5.2em', label }: { value: n
       value={Number.isFinite(value) ? value : 0}
       step={step}
       onChange={(e) => onChange(num(e.target.value))}
-      className="rounded-md border border-[#CFCAC0] px-2 py-1 text-right text-[15px] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#00725F]"
+      title={title}
+      className={`rounded-md border px-2 py-1 text-right text-[15px] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#00725F] ${accent ? 'border-2 border-[#00725F] bg-[#F1F8F4] font-semibold' : 'border-[#CFCAC0]'}`}
       style={{ width }}
     />
   )
@@ -215,7 +219,7 @@ export default function BudgetPage() {
     ]
     const t2 = [
       ['Famille', `Atterrissage ${anneeBase}`, 'Évolution ISO %', 'Effet ISO', 'Agences', 'Excès de carnet', 'Résorption %', 'Boni portefeuille', 'Nouveaux départements', 'Grands comptes', `Budget ${anneeBudget}`, `Commandes ${anneeBudget} implicites`, 'Taux de marge', `Achats ${anneeBudget}`, 'Part Hitachi', `Achats Hitachi ${anneeBudget}`],
-      ...res.lignes.map((l) => [l.famille, r(l.atterrissage), h.evolution[l.famille] ?? 0, r(l.effetIso), r(l.agences), r(l.exces), h.resorption[l.famille] ?? 0, r(l.boni), r(l.depts), r(l.grandsComptes), r(l.budget), r(l.commandesN1), Math.round(l.tauxMarge * 1000) / 10, r(l.achats), Math.round(l.partHitachi * 100), r(l.achats * l.partHitachi)]),
+      ...res.lignes.map((l) => [l.famille, r(l.atterrissage), h.evolution[l.famille] ?? 0, r(l.effetIso), r(l.agences), r(l.exces), resorptionEffective(l, h.resorption[l.famille] ?? 0), r(l.boni), r(l.depts), r(l.grandsComptes), r(l.budget), r(l.commandesN1), Math.round(l.tauxMarge * 1000) / 10, r(l.achats), Math.round(l.partHitachi * 100), r(l.achats * l.partHitachi)]),
     ]
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(t2), `Budget ${anneeBudget}`)
@@ -336,7 +340,7 @@ export default function BudgetPage() {
           <div className="rounded-r-lg border-l-4 bg-[#F2F6F3] p-4 text-[15px] leading-relaxed" style={{ borderColor: CORAIL }}>
             <h3 className="mb-1 text-[18px] font-bold">Le cas R/R</h3>
             <p>Carnet : <b>{M(rr.carnetDebut)}</b> au 01/01, <b>{M(rr.carnetFin)}</b> estimé au 31/12, soit <b>{sk(rr.varCarnet)} k€</b>. R/R a reçu {M(rr.commandesN)} de commandes pour {M(rr.atterrissage)} facturés.</p>
-            <p className="mt-2">Avec {pc(rr.evolution)} sur le CA et {h.resorption['R/R'] ?? 0} % de résorption, le budget R/R est de {M(rr.budget)} : il suppose <b>{M(rr.commandesN1)} de commandes en {anneeBudget} ({pc(rr.commandesN1 / rr.commandesN - 1)})</b>.</p>
+            <p className="mt-2">Avec {pc(rr.evolution)} sur le CA et {rr.boniSaisi ? `${k(rr.boni)} k€ récupérés sur le carnet` : `${h.resorption['R/R'] ?? 0} % de résorption`}, le budget R/R est de {M(rr.budget)} : il suppose <b>{M(rr.commandesN1)} de commandes en {anneeBudget} ({pc(rr.commandesN1 / rr.commandesN - 1)})</b>.</p>
             <p className="mt-2">{rr.commandesN1 / rr.commandesN - 1 < -0.03 ? `Ce recul n’est cohérent que si une partie du carnet ${anneeBase} est de l’anticipation. Sinon, le budget R/R est prudent.` : `Le budget suppose des commandes au moins stables : vérifier que la demande ${anneeBase} n’était pas tirée par de l’anticipation.`}</p>
           </div>
         )}
@@ -345,11 +349,11 @@ export default function BudgetPage() {
       {/* 3. Construction */}
       <section className={carte}>
         <h2 className="text-[22px] font-bold tracking-tight">3. Construction {anneeBudget} par famille</h2>
-        <p className="mt-1 max-w-4xl text-[15px] text-[#3A4A44]">Évolution % : hypothèse à ISO périmètre et ISO marché, sur l’atterrissage. Résorption : part de l’excès de carnet facturée en {anneeBudget} ; carnet normal = carnet au 01/01 × (1 + évolution).</p>
+        <p className="mt-1 max-w-4xl text-[15px] text-[#3A4A44]">Évolution % : hypothèse à ISO périmètre et ISO marché, sur l’atterrissage. Résorption : part de l’excès de carnet facturée en {anneeBudget} ; carnet normal = carnet au 01/01 × (1 + évolution). Le boni peut aussi se saisir directement en k€ (cadre vert) : il prime alors sur le %, qui s’affiche en conséquence ; ↺ revient au calcul par le %.</p>
         <div className="mt-3 overflow-x-auto rounded-lg border border-[#E2DFD8]">
           <table className="w-full border-collapse text-[14px]">
             <thead><tr>
-              <th className={`${th} sticky left-0 text-left`}>Famille</th><th className={th}>Atterrissage {anneeBase}</th><th className={th}>Évolution ISO %</th><th className={th}>Effet ISO</th><th className={th}>Agences</th><th className={th}>Excès de carnet</th><th className={th}>Résorption %</th><th className={th}>Boni portefeuille</th><th className={th}>Nouveaux dépts</th><th className={th}>Grands comptes</th><th className={`${th} bg-[#E3F1EA]`}>Budget {anneeBudget}</th><th className={th}>vs {anneeBase}</th><th className={th}>Commandes {anneeBudget} vs {anneeBase}</th>
+              <th className={`${th} sticky left-0 text-left`}>Famille</th><th className={th}>Atterrissage {anneeBase}</th><th className={th}>Évolution ISO %</th><th className={th}>Effet ISO</th><th className={th}>Agences</th><th className={th}>Variation carnet {anneeBase}</th><th className={th}>Excès de carnet</th><th className={th}>Résorption %</th><th className={th}>Boni portefeuille (k€)</th><th className={th}>Nouveaux dépts</th><th className={th}>Grands comptes</th><th className={`${th} bg-[#E3F1EA]`}>Budget {anneeBudget}</th><th className={th}>vs {anneeBase}</th><th className={th}>Commandes {anneeBudget} vs {anneeBase}</th>
             </tr></thead>
             <tbody>
               {lignes.map((l) => {
@@ -358,9 +362,41 @@ export default function BudgetPage() {
                   <tr key={l.famille}>
                     <td className={td0}>{l.famille}</td><td className={td}>{k(l.atterrissage)}</td>
                     <td className={td}><Champ label={`Évolution ${l.famille}`} value={h.evolution[l.famille] ?? 0} step={0.5} onChange={(v) => maj((x) => ({ ...x, evolution: { ...x.evolution, [l.famille]: v } }))} /></td>
-                    <td className={td} style={{ color: l.effetIso < 0 ? CORAIL : undefined }}>{sk(l.effetIso)}</td><td className={td}>{sk(l.agences)}</td><td className={td}>{k(l.exces)}</td>
-                    <td className={td}><Champ label={`Résorption ${l.famille}`} value={h.resorption[l.famille] ?? 0} step={5} onChange={(v) => maj((x) => ({ ...x, resorption: { ...x.resorption, [l.famille]: v } }))} /></td>
-                    <td className={td}>{sk(l.boni)}</td><td className={td}>{sk(l.depts)}</td><td className={td}>{sk(l.grandsComptes)}</td>
+                    <td className={td} style={{ color: l.effetIso < 0 ? CORAIL : undefined }}>{sk(l.effetIso)}</td><td className={td}>{sk(l.agences)}</td><td className={td} style={{ color: l.varCarnet < 0 ? CORAIL : undefined }}>{sk(l.varCarnet)}</td><td className={td}>{k(l.exces)}</td>
+                    <td className={td}>
+                      <Champ
+                        label={`Résorption ${l.famille}`}
+                        value={resorptionEffective(l, h.resorption[l.famille] ?? 0)}
+                        step={5}
+                        onChange={(v) => maj((x) => {
+                          const boniK = { ...x.boniK }
+                          delete boniK[l.famille]
+                          return { ...x, resorption: { ...x.resorption, [l.famille]: v }, boniK }
+                        })}
+                      />
+                    </td>
+                    <td className={td}>
+                      <span className="inline-flex items-center gap-1">
+                        <Champ
+                          label={`Boni portefeuille ${l.famille} en k€`}
+                          title={l.boni > Math.max(0, l.carnetFin) ? `Supérieur au carnet estimé au 31/12 (${k(l.carnetFin)} k€)` : 'Montant récupéré sur le carnet en k€'}
+                          value={Math.round(l.boni / 1000)}
+                          step={50}
+                          width="6em"
+                          accent={l.boniSaisi}
+                          onChange={(v) => maj((x) => ({ ...x, boniK: { ...x.boniK, [l.famille]: v } }))}
+                        />
+                        {l.boniSaisi && (
+                          <button
+                            onClick={() => maj((x) => { const boniK = { ...x.boniK }; delete boniK[l.famille]; return { ...x, boniK } })}
+                            title="Revenir au calcul par le % de résorption"
+                            aria-label={`Revenir au % pour ${l.famille}`}
+                            className="rounded px-1 text-[15px] text-[#00725F] hover:bg-[#E3F1EA]"
+                          >↺</button>
+                        )}
+                      </span>
+                      {l.boni > Math.max(0, l.carnetFin) && <div className="text-[11px]" style={{ color: CORAIL }}>&gt; carnet 31/12</div>}
+                    </td><td className={td}>{sk(l.depts)}</td><td className={td}>{sk(l.grandsComptes)}</td>
                     <td className={`${td} bg-[#F1F8F4] font-bold`}>{k(l.budget)}</td><td className={td}>{l.atterrissage > 0 ? pc(l.budget / l.atterrissage - 1) : '—'}</td>
                     <td className={td} style={{ color: oc < -0.03 ? CORAIL : undefined }}>{l.commandesN > 0 ? pc(oc) : '—'}</td>
                   </tr>
@@ -368,7 +404,7 @@ export default function BudgetPage() {
               })}
             </tbody>
             <tfoot><tr>
-              <td className={`${tf} sticky left-0 bg-white text-left`}>Total k€</td><td className={tf}>{k(T.atterrissage)}</td><td className={tf}>{pc(T.effetIso / T.atterrissage)}</td><td className={tf}>{sk(T.effetIso)}</td><td className={tf}>{sk(T.agences)}</td><td className={tf}>{k(T.exces)}</td><td className={tf}></td><td className={tf}>{sk(T.boni)}</td><td className={tf}>{sk(T.depts)}</td><td className={tf}>{sk(T.grandsComptes)}</td><td className={`${tf} bg-[#F1F8F4]`}>{k(T.budget)}</td><td className={tf}>{pc(T.budget / T.atterrissage - 1)}</td><td className={tf}>{pc(T.commandesN1 / T.commandesN - 1)}</td>
+              <td className={`${tf} sticky left-0 bg-white text-left`}>Total k€</td><td className={tf}>{k(T.atterrissage)}</td><td className={tf}>{pc(T.effetIso / T.atterrissage)}</td><td className={tf}>{sk(T.effetIso)}</td><td className={tf}>{sk(T.agences)}</td><td className={tf}>{sk(T.varCarnet)}</td><td className={tf}>{k(T.exces)}</td><td className={tf}></td><td className={tf}>{sk(T.boni)}</td><td className={tf}>{sk(T.depts)}</td><td className={tf}>{sk(T.grandsComptes)}</td><td className={`${tf} bg-[#F1F8F4]`}>{k(T.budget)}</td><td className={tf}>{pc(T.budget / T.atterrissage - 1)}</td><td className={tf}>{pc(T.commandesN1 / T.commandesN - 1)}</td>
             </tr></tfoot>
           </table>
         </div>
