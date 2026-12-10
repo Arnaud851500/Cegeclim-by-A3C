@@ -32,12 +32,18 @@ export type BaseFamille = {
   carnet: number
   carnet_debut: number
   part_hitachi: number
+  /** CA facturé des années précédentes (clé = année). */
+  historique: Record<string, number>
+  /** CA facturé N et N-1 de janvier au dernier mois complet de N. */
+  n_periode: number
+  n1_periode: number
 }
 
 export type BaseBudget = {
   annee: number
   photo: string
   derniere_facture: string | null
+  mois_clos: number
   familles: BaseFamille[]
   agences: { agence: string; famille: string; ca: number }[]
 }
@@ -80,6 +86,11 @@ export type LigneBudget = {
   achatsN: number
   achats: number
   partHitachi: number
+  historique: Record<string, number>
+  /** Évolution N/N-1 à période égale (janvier → dernier mois complet). */
+  evolPeriode: number
+  /** Atterrissage N vs facturé N-1. */
+  evolAtterrissage: number
 }
 
 export const ORDRE_FAMILLES = ['R/R', 'R/O', 'PV', 'ECS', 'DRV', 'R_ZONE', 'ACC', 'SAV', 'TECH', 'DIV']
@@ -189,6 +200,9 @@ export function calculerBudget(base: BaseBudget, h: Hypotheses) {
       achatsN: atterrissage * (1 - tauxMarge),
       achats: budget * (1 - tauxMarge) + n(h.stockK[f.famille]) * 1000,
       partHitachi: n(f.part_hitachi),
+      historique: f.historique ?? {},
+      evolPeriode: f.n1_periode ? f.n_periode / f.n1_periode - 1 : NaN,
+      evolAtterrissage: n(f.historique?.[String(base.annee - 1)]) ? atterrissage / n(f.historique[String(base.annee - 1)]) - 1 : NaN,
     }
   })
 
@@ -214,6 +228,11 @@ export function calculerBudget(base: BaseBudget, h: Hypotheses) {
     achats: somme('achats'),
     achatsHitachiN: lignes.reduce((a, l) => a + l.achatsN * l.partHitachi, 0),
     achatsHitachi: lignes.reduce((a, l) => a + l.achats * l.partHitachi, 0),
+    historique: Object.fromEntries(
+      [3, 2, 1].map((d) => String(base.annee - d)).map((a) => [a, lignes.reduce((s, l) => s + n(l.historique[a]), 0)]),
+    ) as Record<string, number>,
+    nPeriode: base.familles.reduce((a, f) => a + f.n_periode, 0),
+    n1Periode: base.familles.reduce((a, f) => a + f.n1_periode, 0),
   }
   return { lignes, totaux }
 }
@@ -236,7 +255,11 @@ export async function chargerBase(annee: number): Promise<BaseBudget> {
       carnet: n(f.carnet),
       carnet_debut: n(f.carnet_debut),
       part_hitachi: n(f.part_hitachi),
+      historique: Object.fromEntries(Object.entries(f.historique ?? {}).map(([a, v]) => [a, n(v)])),
+      n_periode: n(f.n_periode),
+      n1_periode: n(f.n1_periode),
     })),
+    mois_clos: n(b.mois_clos) || 12,
     agences: (b.agences ?? []).map((a) => ({ agence: a.agence, famille: a.famille, ca: n(a.ca) })),
   }
 }

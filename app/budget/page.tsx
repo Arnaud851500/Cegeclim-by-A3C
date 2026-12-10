@@ -49,6 +49,7 @@ const num = (s: string) => {
 /** % de résorption réellement appliqué (dérivé du montant quand le boni est saisi en k€). */
 const resorptionEffective = (l: { boni: number; exces: number; boniSaisi: boolean }, pctSaisi: number) =>
   l.boniSaisi ? (l.exces > 0 ? Math.round((l.boni / l.exces) * 100) : 0) : pctSaisi
+const MOIS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.']
 const fmtDate = (iso: string | null) => (iso ? new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString('fr-FR') : '—')
 
 function Champ({ value, onChange, step = 1, width = '5.2em', label, accent = false, title }: { value: number; onChange: (v: number) => void; step?: number; width?: string; label: string; accent?: boolean; title?: string }) {
@@ -224,6 +225,12 @@ export default function BudgetPage() {
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(t2), `Budget ${anneeBudget}`)
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(t1), `Atterrissage ${anneeBase}`)
+    const ans = [3, 2, 1].map((d) => String(anneeBase - d))
+    const t0 = [
+      ['Famille', ...ans, `Atterrissage ${anneeBase}`, `Évolution ${anneeBase}/${anneeBase - 1} à période égale`, `Évolution ISO ${anneeBudget} retenue %`],
+      ...res.lignes.map((l) => [l.famille, ...ans.map((a) => r(l.historique[a] ?? 0)), r(l.atterrissage), Number.isFinite(l.evolPeriode) ? Math.round(l.evolPeriode * 1000) / 10 : '', h.evolution[l.famille] ?? 0]),
+    ]
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(t0), 'Historique')
     XLSX.writeFile(wb, `budget_${anneeBudget}_${nom.replace(/[^\w-]+/g, '_')}.xlsx`)
   }
 
@@ -242,6 +249,10 @@ export default function BudgetPage() {
     { label: 'Grands comptes', court: 'GC', v: T.grandsComptes },
     { label: `Budget ${anneeBudget}`, court: String(anneeBudget), v: T.budget, total: true },
   ]
+  const annees = [3, 2, 1].map((d) => String(anneeBase - d))
+  const periode = base.mois_clos >= 12 ? 'année' : `janv.–${MOIS[base.mois_clos - 1]}`
+  const evol = (a: number, b: number) => (b ? a / b - 1 : NaN)
+  const couleurEvol = (v: number) => (v < -0.03 ? CORAIL : v > 0.03 ? '#00725F' : undefined)
   const th = 'px-2.5 py-2 text-right align-bottom text-[13px] font-semibold text-[#53665F] bg-[#F2F6F3]'
   const td = 'px-2.5 py-1.5 text-right tabular-nums whitespace-nowrap border-b border-[#E6ECE8]'
   const td0 = 'px-2.5 py-1.5 text-left font-medium whitespace-nowrap border-b border-[#E6ECE8] sticky left-0 bg-white'
@@ -346,6 +357,47 @@ export default function BudgetPage() {
         )}
       </section>
 
+      {/* Historique */}
+      <section className={carte}>
+        <h2 className="text-[22px] font-bold tracking-tight">Historique du CA facturé par famille</h2>
+        <p className="mt-1 max-w-4xl text-[15px] text-[#3A4A44]">Repère pour caler l’évolution à ISO périmètre : CA facturé des trois années précédentes, atterrissage {anneeBase}, et évolution {anneeBase}/{anneeBase - 1} à période égale ({periode}), qui ne dépend pas des hypothèses de fin d’année.</p>
+        <div className="mt-3 overflow-x-auto rounded-lg border border-[#E2DFD8]">
+          <table className="w-full border-collapse text-[14px]">
+            <thead><tr>
+              <th className={`${th} sticky left-0 text-left`}>Famille</th>
+              {annees.map((a) => <th key={a} className={th}>{a}</th>)}
+              <th className={`${th} bg-[#E3F1EA]`}>Atterrissage {anneeBase}</th>
+              {annees.slice(1).map((a, i) => <th key={a} className={th}>{a.slice(2)}/{annees[i].slice(2)}</th>)}
+              <th className={th}>{String(anneeBase).slice(2)}/{annees[2].slice(2)} atterrissage</th>
+              <th className={th}>{String(anneeBase).slice(2)}/{annees[2].slice(2)} {periode}</th>
+              <th className={`${th} bg-[#E3F1EA]`}>Évolution ISO {anneeBudget} retenue</th>
+            </tr></thead>
+            <tbody>
+              {lignes.map((l) => (
+                <tr key={l.famille}>
+                  <td className={td0}>{l.famille}</td>
+                  {annees.map((a) => <td key={a} className={td}>{k(l.historique[a] ?? 0)}</td>)}
+                  <td className={`${td} bg-[#F1F8F4] font-bold`}>{k(l.atterrissage)}</td>
+                  {annees.slice(1).map((a, i) => { const v = evol(l.historique[a] ?? 0, l.historique[annees[i]] ?? 0); return <td key={a} className={td} style={{ color: couleurEvol(v) }}>{pc(v)}</td> })}
+                  <td className={td} style={{ color: couleurEvol(l.evolAtterrissage) }}>{pc(l.evolAtterrissage)}</td>
+                  <td className={`${td} font-semibold`} style={{ color: couleurEvol(l.evolPeriode) }}>{pc(l.evolPeriode)}</td>
+                  <td className={`${td} bg-[#F1F8F4] font-bold`}>{pc(l.evolution)}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot><tr>
+              <td className={`${tf} sticky left-0 bg-white text-left`}>Total k€</td>
+              {annees.map((a) => <td key={a} className={tf}>{k(T.historique[a] ?? 0)}</td>)}
+              <td className={`${tf} bg-[#F1F8F4]`}>{k(T.atterrissage)}</td>
+              {annees.slice(1).map((a, i) => <td key={a} className={tf}>{pc(evol(T.historique[a] ?? 0, T.historique[annees[i]] ?? 0))}</td>)}
+              <td className={tf}>{pc(evol(T.atterrissage, T.historique[annees[2]] ?? 0))}</td>
+              <td className={tf}>{pc(evol(T.nPeriode, T.n1Periode))}</td>
+              <td className={`${tf} bg-[#F1F8F4]`}>{pc(T.effetIso / T.atterrissage)}</td>
+            </tr></tfoot>
+          </table>
+        </div>
+      </section>
+
       {/* 3. Construction */}
       <section className={carte}>
         <h2 className="text-[22px] font-bold tracking-tight">3. Construction {anneeBudget} par famille</h2>
@@ -353,7 +405,7 @@ export default function BudgetPage() {
         <div className="mt-3 overflow-x-auto rounded-lg border border-[#E2DFD8]">
           <table className="w-full border-collapse text-[14px]">
             <thead><tr>
-              <th className={`${th} sticky left-0 text-left`}>Famille</th><th className={th}>Atterrissage {anneeBase}</th><th className={th}>Évolution ISO %</th><th className={th}>Effet ISO</th><th className={th}>Agences</th><th className={th}>Variation carnet {anneeBase}</th><th className={th}>Excès de carnet</th><th className={th}>Résorption %</th><th className={th}>Boni portefeuille (k€)</th><th className={th}>Nouveaux dépts</th><th className={th}>Grands comptes</th><th className={`${th} bg-[#E3F1EA]`}>Budget {anneeBudget}</th><th className={th}>vs {anneeBase}</th><th className={th}>Commandes {anneeBudget} vs {anneeBase}</th>
+              <th className={`${th} sticky left-0 text-left`}>Famille</th><th className={th}>Atterrissage {anneeBase}</th><th className={th}>Repère {String(anneeBase).slice(2)}/{String(anneeBase - 1).slice(2)} {periode}</th><th className={th}>Évolution ISO %</th><th className={th}>Effet ISO</th><th className={th}>Agences</th><th className={th}>Variation carnet {anneeBase}</th><th className={th}>Excès de carnet</th><th className={th}>Résorption %</th><th className={th}>Boni portefeuille (k€)</th><th className={th}>Nouveaux dépts</th><th className={th}>Grands comptes</th><th className={`${th} bg-[#E3F1EA]`}>Budget {anneeBudget}</th><th className={th}>vs {anneeBase}</th><th className={th}>Commandes {anneeBudget} vs {anneeBase}</th>
             </tr></thead>
             <tbody>
               {lignes.map((l) => {
@@ -361,6 +413,7 @@ export default function BudgetPage() {
                 return (
                   <tr key={l.famille}>
                     <td className={td0}>{l.famille}</td><td className={td}>{k(l.atterrissage)}</td>
+                    <td className={td} style={{ color: couleurEvol(l.evolPeriode) }}>{pc(l.evolPeriode)}</td>
                     <td className={td}><Champ label={`Évolution ${l.famille}`} value={h.evolution[l.famille] ?? 0} step={0.5} onChange={(v) => maj((x) => ({ ...x, evolution: { ...x.evolution, [l.famille]: v } }))} /></td>
                     <td className={td} style={{ color: l.effetIso < 0 ? CORAIL : undefined }}>{sk(l.effetIso)}</td><td className={td}>{sk(l.agences)}</td><td className={td} style={{ color: l.varCarnet < 0 ? CORAIL : undefined }}>{sk(l.varCarnet)}</td><td className={td}>{k(l.exces)}</td>
                     <td className={td}>
@@ -404,7 +457,7 @@ export default function BudgetPage() {
               })}
             </tbody>
             <tfoot><tr>
-              <td className={`${tf} sticky left-0 bg-white text-left`}>Total k€</td><td className={tf}>{k(T.atterrissage)}</td><td className={tf}>{pc(T.effetIso / T.atterrissage)}</td><td className={tf}>{sk(T.effetIso)}</td><td className={tf}>{sk(T.agences)}</td><td className={tf}>{sk(T.varCarnet)}</td><td className={tf}>{k(T.exces)}</td><td className={tf}></td><td className={tf}>{sk(T.boni)}</td><td className={tf}>{sk(T.depts)}</td><td className={tf}>{sk(T.grandsComptes)}</td><td className={`${tf} bg-[#F1F8F4]`}>{k(T.budget)}</td><td className={tf}>{pc(T.budget / T.atterrissage - 1)}</td><td className={tf}>{pc(T.commandesN1 / T.commandesN - 1)}</td>
+              <td className={`${tf} sticky left-0 bg-white text-left`}>Total k€</td><td className={tf}>{k(T.atterrissage)}</td><td className={tf}>{pc(evol(T.nPeriode, T.n1Periode))}</td><td className={tf}>{pc(T.effetIso / T.atterrissage)}</td><td className={tf}>{sk(T.effetIso)}</td><td className={tf}>{sk(T.agences)}</td><td className={tf}>{sk(T.varCarnet)}</td><td className={tf}>{k(T.exces)}</td><td className={tf}></td><td className={tf}>{sk(T.boni)}</td><td className={tf}>{sk(T.depts)}</td><td className={tf}>{sk(T.grandsComptes)}</td><td className={`${tf} bg-[#F1F8F4]`}>{k(T.budget)}</td><td className={tf}>{pc(T.budget / T.atterrissage - 1)}</td><td className={tf}>{pc(T.commandesN1 / T.commandesN - 1)}</td>
             </tr></tfoot>
           </table>
         </div>
