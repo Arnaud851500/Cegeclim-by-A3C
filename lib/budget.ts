@@ -15,9 +15,21 @@
 //                      + boni portefeuille (excès de carnet × % résorption ;
 //                        carnet normal = carnet 01/01 × (1 + évolution) ;
 //                        ou montant saisi en k€ par famille, prioritaire sur le %)
-//                      + nouveaux départements + grands comptes
+//                      + nouveaux départements + transferts grands comptes Hitachi
+//                      − clients sortants (CA N du client × % de perte ; l'évolution
+//                        ISO s'applique à l'atterrissage hors CA perdu)
 //   Commandes N+1 implicites = budget − boni portefeuille
-//   Achats N+1 à ISO stock = budget × (1 − taux de marge N) + variation de stock
+//   Achats N+1 à ISO stock = budget × (1 − taux de marge N hors clients sortants)
+//                      (le CA conservé d'un client sortant garde sa propre marge)
+//                      + variation de stock
+//
+// ÉVOLUTION (11/12/2026) : clients sortants (RPC get_budget_clients, migration
+// 20261211_budget_clients_sortants.sql) et détail par agence (familles_agence,
+// migration 20261211b_budget_detail_agence.sql). En vue agence : même calcul sur
+// les chiffres de l'agence ; le boni portefeuille de chaque famille est réparti au
+// prorata de l'excès de carnet des agences ; nouveaux départements et transferts
+// grands comptes restent « non répartis ». La somme des agences + non réparti
+// redonne le budget entreprise.
 // ============================================================================
 
 import { supabase } from '@/lib/supabaseClient'
@@ -46,6 +58,17 @@ export type BaseBudget = {
   mois_clos: number
   familles: BaseFamille[]
   agences: { agence: string; famille: string; ca: number }[]
+  /** Mêmes grandeurs par agence × famille ; la somme redonne « familles ». */
+  familles_agence: (BaseFamille & { agence: string })[]
+}
+
+/** Client dont le CA ne sera plus fait en N+1 (CA / marge N par agence × famille). */
+export type ClientData = {
+  code: string
+  nom: string
+  ca: number
+  marge: number
+  lignes: { agence: string; famille: string; ca: number; marge: number }[]
 }
 
 export type Hypotheses = {
@@ -59,6 +82,8 @@ export type Hypotheses = {
   depts: { montantK: number; mois: number; mix: Record<string, number> }
   grandsComptes: { montantK: number; mix: Record<string, number> }
   stockK: Record<string, number>
+  /** Clients sortants : % du CA N perdu en N+1. */
+  clientsSortants: { code: string; nom: string; pct: number }[]
 }
 
 export type LigneBudget = {
@@ -74,6 +99,8 @@ export type LigneBudget = {
   evolution: number
   effetIso: number
   agences: number
+  /** CA perdu sur les clients sortants (positif = perte). */
+  perte: number
   carnetNormal: number
   exces: number
   boni: number
@@ -83,6 +110,8 @@ export type LigneBudget = {
   budget: number
   commandesN1: number
   tauxMarge: number
+  /** Taux de marge N de la famille hors clients sortants (celui des achats N+1). */
+  tauxMargeHors: number
   achatsN: number
   achats: number
   partHitachi: number
@@ -128,6 +157,7 @@ export function hypothesesParDefaut(base: BaseBudget): Hypotheses {
     depts: { montantK: 1000, mois: 12, mix: {} },
     grandsComptes: { montantK: 0, mix: Object.fromEntries(fams.map((f) => [f, 0])) },
     stockK: {},
+    clientsSortants: [{ code: 'C0129', nom: 'LE COMPTOIR CVC', pct: 100 }],
   }
   h.depts.mix = mixAtterrissage(base, h)
   return h
@@ -151,35 +181,97 @@ export function completerHypotheses(base: BaseBudget, saved: Partial<Hypotheses>
       mix: { ...d.grandsComptes.mix, ...(saved.grandsComptes?.mix ?? {}) },
     },
     stockK: { ...(saved.stockK ?? {}) },
+    clientsSortants: saved.clientsSortants ?? d.clientsSortants,
   }
 }
 
-export function calculerBudget(base: BaseBudget, h: Hypotheses) {
-  const caAgence = new Map<string, number>()
-  base.agences.forEach((a) => caAgence.set(`${a.agence}|${a.famille}`, n(a.ca)))
+const sortie = (f: BaseFamille, h: Hypotheses) => (f.pl * n(h.tauxPl)) / 100 + (f.cdc_fin * n(h.tauxCdc)) / 100
+const atterrissageDe = (f: BaseFamille, h: Hypotheses) => f.facture + f.expedie + sortie(f, h)
+const excesDe = (f: BaseFamille, h: Hypotheses) =>
+  Math.max(0, f.carnet - sortie(f, h) - f.carnet_debut * (1 + n(h.evolution[f.famille]) / 100))
 
-  const lignes: LigneBudget[] = trierFamilles(base.familles).map((f) => {
+type Sortants = { perte: number; ca: number; marge: number; retenuCa: number; retenuMarge: number }
+
+/** Clients sortants cumulés par famille, pour une agence ou pour l'entreprise (agence = null). */
+function sortantsParFamille(h: Hypotheses, clients: ClientData[], agence: string | null) {
+  const pct = new Map(h.clientsSortants.map((c) => [c.code, Math.min(100, Math.max(0, n(c.pct))) / 100]))
+  const m = new Map<string, Sortants>()
+  clients.forEach((c) => {
+    const p = pct.get(c.code)
+    if (p == null) return
+    c.lignes.forEach((l) => {
+      if (agence != null && l.agence !== agence) return
+      const x = m.get(l.famille) ?? { perte: 0, ca: 0, marge: 0, retenuCa: 0, retenuMarge: 0 }
+      x.perte += n(l.ca) * p
+      x.ca += n(l.ca)
+      x.marge += n(l.marge)
+      x.retenuCa += n(l.ca) * (1 - p)
+      x.retenuMarge += n(l.marge) * (1 - p)
+      m.set(l.famille, x)
+    })
+  })
+  return m
+}
+
+function calculerLignes(
+  base: BaseBudget,
+  familles: BaseFamille[],
+  h: Hypotheses,
+  clients: ClientData[],
+  agence: string | null,
+  boniEntreprise: Map<string, number> | null,
+): LigneBudget[] {
+  const sortants = sortantsParFamille(h, clients, agence)
+  const sortantsAg = new Map<string, Map<string, Sortants>>()
+  const sortantsDe = (ag: string) => {
+    if (!sortantsAg.has(ag)) sortantsAg.set(ag, sortantsParFamille(h, clients, ag))
+    return sortantsAg.get(ag)!
+  }
+  // Développement d'agence : % appliqué à l'atterrissage de l'agence hors clients sortants.
+  const devAgence = (fam: string) =>
+    h.agences.reduce((a, x) => {
+      if (agence != null && x.agence !== agence) return a
+      const r = base.familles_agence.find((y) => y.agence === x.agence && y.famille === fam)
+      if (!r) return a
+      return a + (atterrissageDe(r, h) - (sortantsDe(x.agence).get(fam)?.perte ?? 0)) * (n(x.pct) / 100)
+    }, 0)
+  // Répartition du boni entreprise au prorata de l'excès de carnet des agences.
+  const excesTotal = new Map<string, number>()
+  if (agence != null) base.familles_agence.forEach((r) => excesTotal.set(r.famille, (excesTotal.get(r.famille) ?? 0) + excesDe(r, h)))
+
+  return trierFamilles(familles).map((f) => {
     const g = n(h.evolution[f.famille]) / 100
-    const sortie = (f.pl * n(h.tauxPl)) / 100 + (f.cdc_fin * n(h.tauxCdc)) / 100
-    const atterrissage = f.facture + f.expedie + sortie
-    const carnetFin = f.carnet - sortie
+    const so = sortie(f, h)
+    const atterrissage = f.facture + f.expedie + so
+    const carnetFin = f.carnet - so
     const varCarnet = carnetFin - f.carnet_debut
-    const echelle = f.facture ? atterrissage / f.facture : 1
-    const agences = h.agences.reduce((a, x) => a + (caAgence.get(`${x.agence}|${f.famille}`) ?? 0) * echelle * (n(x.pct) / 100), 0)
     const carnetNormal = f.carnet_debut * (1 + g)
     const exces = Math.max(0, carnetFin - carnetNormal)
     const boniSaisi = h.boniK?.[f.famille] != null && Number.isFinite(h.boniK[f.famille])
-    const boni = boniSaisi ? n(h.boniK[f.famille]) * 1000 : (exces * n(h.resorption[f.famille])) / 100
-    const depts = (n(h.depts.montantK) * 1000 * (n(h.depts.mois) / 12) * n(h.depts.mix[f.famille])) / 100
-    const grandsComptes = (n(h.grandsComptes.montantK) * 1000 * n(h.grandsComptes.mix[f.famille])) / 100
-    const effetIso = atterrissage * g
-    const budget = atterrissage + effetIso + agences + boni + depts + grandsComptes
+    let boni = boniSaisi ? n(h.boniK[f.famille]) * 1000 : (exces * n(h.resorption[f.famille])) / 100
+    if (agence != null && boniEntreprise) {
+      const tot = excesTotal.get(f.famille) ?? 0
+      boni = tot > 0 ? ((boniEntreprise.get(f.famille) ?? 0) * exces) / tot : 0
+    }
+    const cs = sortants.get(f.famille) ?? { perte: 0, ca: 0, marge: 0, retenuCa: 0, retenuMarge: 0 }
+    const perte = cs.perte
+    const effetIso = (atterrissage - perte) * g
+    const agences = devAgence(f.famille)
+    const depts = agence != null ? 0 : (n(h.depts.montantK) * 1000 * (n(h.depts.mois) / 12) * n(h.depts.mix[f.famille])) / 100
+    const grandsComptes = agence != null ? 0 : (n(h.grandsComptes.montantK) * 1000 * n(h.grandsComptes.mix[f.famille])) / 100
+    const budget = atterrissage - perte + effetIso + agences + boni + depts + grandsComptes
     const tauxMarge = f.facture ? f.marge / f.facture : 0
+    const caHors = f.facture - cs.ca
+    const tauxMargeHors = caHors > 0 ? (f.marge - cs.marge) / caHors : tauxMarge
+    const tauxRetenu = cs.retenuCa ? cs.retenuMarge / cs.retenuCa : tauxMarge
+    const achats =
+      (budget - cs.retenuCa) * (1 - tauxMargeHors) + cs.retenuCa * (1 - tauxRetenu) + (agence != null ? 0 : n(h.stockK[f.famille]) * 1000)
+    const h1 = n(f.historique?.[String(base.annee - 1)])
     return {
       famille: f.famille,
       facture: f.facture,
       expedie: f.expedie,
-      sortie,
+      sortie: so,
       atterrissage,
       carnetDebut: f.carnet_debut,
       carnetFin,
@@ -188,6 +280,7 @@ export function calculerBudget(base: BaseBudget, h: Hypotheses) {
       evolution: g,
       effetIso,
       agences,
+      perte,
       carnetNormal,
       exces,
       boni,
@@ -197,17 +290,20 @@ export function calculerBudget(base: BaseBudget, h: Hypotheses) {
       budget,
       commandesN1: budget - boni,
       tauxMarge,
+      tauxMargeHors,
       achatsN: atterrissage * (1 - tauxMarge),
-      achats: budget * (1 - tauxMarge) + n(h.stockK[f.famille]) * 1000,
+      achats,
       partHitachi: n(f.part_hitachi),
       historique: f.historique ?? {},
       evolPeriode: f.n1_periode ? f.n_periode / f.n1_periode - 1 : NaN,
-      evolAtterrissage: n(f.historique?.[String(base.annee - 1)]) ? atterrissage / n(f.historique[String(base.annee - 1)]) - 1 : NaN,
+      evolAtterrissage: h1 ? atterrissage / h1 - 1 : NaN,
     }
   })
+}
 
+function totaliser(base: BaseBudget, lignes: LigneBudget[], familles: BaseFamille[]) {
   const somme = (k: keyof LigneBudget) => lignes.reduce((a, l) => a + (l[k] as number), 0)
-  const totaux = {
+  return {
     facture: somme('facture'),
     expedie: somme('expedie'),
     sortie: somme('sortie'),
@@ -218,6 +314,7 @@ export function calculerBudget(base: BaseBudget, h: Hypotheses) {
     commandesN: somme('commandesN'),
     effetIso: somme('effetIso'),
     agences: somme('agences'),
+    perte: somme('perte'),
     exces: somme('exces'),
     boni: somme('boni'),
     depts: somme('depts'),
@@ -231,10 +328,49 @@ export function calculerBudget(base: BaseBudget, h: Hypotheses) {
     historique: Object.fromEntries(
       [3, 2, 1].map((d) => String(base.annee - d)).map((a) => [a, lignes.reduce((s, l) => s + n(l.historique[a]), 0)]),
     ) as Record<string, number>,
-    nPeriode: base.familles.reduce((a, f) => a + f.n_periode, 0),
-    n1Periode: base.familles.reduce((a, f) => a + f.n1_periode, 0),
+    nPeriode: familles.reduce((a, f) => a + f.n_periode, 0),
+    n1Periode: familles.reduce((a, f) => a + f.n1_periode, 0),
   }
-  return { lignes, totaux }
+}
+
+/**
+ * Budget par famille, pour l'entreprise (agence = null) ou pour une agence.
+ * En vue agence, la part Hitachi est celle de l'agence quand elle existe.
+ */
+export function calculerBudget(base: BaseBudget, h: Hypotheses, clients: ClientData[] = [], agence: string | null = null) {
+  const lignesEnt = calculerLignes(base, base.familles, h, clients, null, null)
+  if (agence == null) return { lignes: lignesEnt, totaux: totaliser(base, lignesEnt, base.familles) }
+  const boniEnt = new Map(lignesEnt.map((l) => [l.famille, l.boni]))
+  const fams = base.familles_agence.filter((f) => f.agence === agence)
+  const lignes = calculerLignes(base, fams, h, clients, agence, boniEnt)
+  return { lignes, totaux: totaliser(base, lignes, fams) }
+}
+
+export type LigneAgence = {
+  agence: string
+  atterrissage: number
+  varCarnet: number
+  perte: number
+  effetIso: number
+  agences: number
+  boni: number
+  budget: number
+  achats: number
+}
+
+/** Récapitulatif par agence (+ « non réparti » : nouveaux départements et transferts grands comptes). */
+export function calculerParAgence(base: BaseBudget, h: Hypotheses, clients: ClientData[] = []) {
+  const ent = calculerBudget(base, h, clients, null)
+  const ags = Array.from(new Set(base.familles_agence.map((f) => f.agence))).sort((a, b) => a.localeCompare(b, 'fr'))
+  const lignes: LigneAgence[] = ags
+    .map((ag) => {
+      const t = calculerBudget(base, h, clients, ag).totaux
+      return { agence: ag, atterrissage: t.atterrissage, varCarnet: t.varCarnet, perte: t.perte, effetIso: t.effetIso, agences: t.agences, boni: t.boni, budget: t.budget, achats: t.achats }
+    })
+    .filter((l) => Math.abs(l.atterrissage) + Math.abs(l.budget) > 1000)
+    .sort((a, b) => b.budget - a.budget)
+  const nonReparti = ent.totaux.depts + ent.totaux.grandsComptes
+  return { lignes, nonReparti, entreprise: ent.totaux }
 }
 
 export type Scenario = { id: number; nom: string; data: Partial<Hypotheses>; updated_by: string | null; updated_at: string }
@@ -246,6 +382,21 @@ export async function chargerBase(annee: number): Promise<BaseBudget> {
   return {
     ...b,
     familles: (b.familles ?? []).map((f) => ({
+      famille: f.famille,
+      facture: n(f.facture),
+      marge: n(f.marge),
+      expedie: n(f.expedie),
+      pl: n(f.pl),
+      cdc_fin: n(f.cdc_fin),
+      carnet: n(f.carnet),
+      carnet_debut: n(f.carnet_debut),
+      part_hitachi: n(f.part_hitachi),
+      historique: Object.fromEntries(Object.entries(f.historique ?? {}).map(([a, v]) => [a, n(v)])),
+      n_periode: n(f.n_periode),
+      n1_periode: n(f.n1_periode),
+    })),
+    familles_agence: (b.familles_agence ?? []).map((f) => ({
+      agence: f.agence,
       famille: f.famille,
       facture: n(f.facture),
       marge: n(f.marge),
@@ -287,4 +438,22 @@ export async function enregistrerScenario(anneeBudget: number, nom: string, h: H
 export async function supprimerScenario(id: number) {
   const { error } = await supabase.from('budget_hypotheses').delete().eq('id', id)
   if (error) throw error
+}
+
+/** CA / marge N par agence × famille des clients donnés (codes) ou trouvés (recherche). */
+export async function chargerClients(annee: number, codes: string[] | null, recherche: string | null = null): Promise<ClientData[]> {
+  if ((!codes || codes.length === 0) && !recherche) return []
+  const { data, error } = await supabase.rpc('get_budget_clients', {
+    p_annee: annee,
+    p_codes: codes && codes.length ? codes : null,
+    p_recherche: recherche,
+  })
+  if (error) throw error
+  return ((data ?? []) as ClientData[]).map((c) => ({
+    code: c.code,
+    nom: c.nom,
+    ca: n(c.ca),
+    marge: n(c.marge),
+    lignes: (c.lignes ?? []).map((l) => ({ agence: l.agence, famille: l.famille, ca: n(l.ca), marge: n(l.marge) })),
+  }))
 }

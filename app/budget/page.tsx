@@ -20,7 +20,9 @@ import * as XLSX from 'xlsx'
 import { supabase } from '@/lib/supabaseClient'
 import {
   calculerBudget,
+  calculerParAgence,
   chargerBase,
+  chargerClients,
   chargerScenarios,
   completerHypotheses,
   enregistrerScenario,
@@ -28,6 +30,7 @@ import {
   mixAtterrissage,
   supprimerScenario,
   type BaseBudget,
+  type ClientData,
   type Hypotheses,
   type Scenario,
 } from '@/lib/budget'
@@ -148,6 +151,11 @@ export default function BudgetPage() {
   const [erreur, setErreur] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [agenceAjout, setAgenceAjout] = useState('')
+  /** Périmètre affiché dans les tableaux : '' = entreprise, sinon une agence. */
+  const [perimetre, setPerimetre] = useState('')
+  const [clients, setClients] = useState<ClientData[]>([])
+  const [recherche, setRecherche] = useState('')
+  const [trouves, setTrouves] = useState<ClientData[]>([])
   const [cleP, setCleP] = useState<string>(() => {
     try {
       const v = typeof window !== 'undefined' ? window.localStorage.getItem(CLE_PALETTE) : null
@@ -182,22 +190,43 @@ export default function BudgetPage() {
 
   useEffect(() => { void charger() }, [charger])
 
+  // Données (CA / marge par agence × famille) des clients sortants retenus dans les hypothèses.
+  const codesSortants = (h?.clientsSortants ?? []).map((c) => c.code).sort().join('|')
+  useEffect(() => {
+    let annule = false
+    const codes = codesSortants ? codesSortants.split('|') : []
+    chargerClients(anneeBase, codes)
+      .then((c) => { if (!annule) setClients(c) })
+      .catch((e) => { if (!annule) setErreur((e as { message?: string })?.message ?? 'Clients sortants indisponibles') })
+    return () => { annule = true }
+  }, [anneeBase, codesSortants])
+
+  const chercherClient = async () => {
+    const q = recherche.trim()
+    if (q.length < 2) return
+    try {
+      setTrouves(await chargerClients(anneeBase, null, q))
+    } catch (e) {
+      setErreur((e as { message?: string })?.message ?? 'Recherche impossible')
+    }
+  }
+
   const maj = (f: (x: Hypotheses) => Hypotheses) => {
     setH((x) => (x ? f(x) : x))
     setModifie(true)
   }
 
-  const res = useMemo(() => (base && h ? calculerBudget(base, h) : null), [base, h])
+  const resEnt = useMemo(() => (base && h ? calculerBudget(base, h, clients, null) : null), [base, h, clients])
+  const res = useMemo(
+    () => (base && h ? (perimetre ? calculerBudget(base, h, clients, perimetre) : resEnt) : null),
+    [base, h, clients, perimetre, resEnt],
+  )
+  const parAgence = useMemo(() => (base && h ? calculerParAgence(base, h, clients) : null), [base, h, clients])
   const agencesDispo = useMemo(() => (base ? Array.from(new Set(base.agences.map((a) => a.agence))).sort((a, b) => a.localeCompare(b, 'fr')) : []), [base])
   const caAgence = useCallback(
-    (agence: string, pct: number) => {
-      if (!res || !base) return 0
-      return res.lignes.reduce((a, l) => {
-        const ca = base.agences.find((x) => x.agence === agence && x.famille === l.famille)?.ca ?? 0
-        return a + ca * (l.facture ? l.atterrissage / l.facture : 1) * (pct / 100)
-      }, 0)
-    },
-    [res, base],
+    (agence: string, pct: number) =>
+      base && h ? calculerBudget(base, { ...h, agences: [{ agence, pct }] }, clients, agence).totaux.agences : 0,
+    [base, h, clients],
   )
 
   const choisirScenario = (n: string) => {
@@ -244,8 +273,9 @@ export default function BudgetPage() {
       ...res.lignes.map((l) => [l.famille, r(l.facture), r(l.expedie), r(l.sortie), r(l.atterrissage), r(l.carnetDebut), r(l.carnetFin), r(l.varCarnet), r(l.commandesN)]),
     ]
     const t2 = [
-      ['Famille', `Atterrissage ${anneeBase}`, 'Évolution ISO %', 'Effet ISO', 'Développement agence', 'Excès de carnet', 'Résorption %', 'Boni portefeuille', 'Nouveaux départements', 'Transferts grands comptes Hitachi', `Budget ${anneeBudget}`, `Commandes ${anneeBudget} implicites`, 'Taux de marge', `Achats ${anneeBudget}`, 'Part Hitachi', `Achats Hitachi ${anneeBudget}`],
-      ...res.lignes.map((l) => [l.famille, r(l.atterrissage), h.evolution[l.famille] ?? 0, r(l.effetIso), r(l.agences), r(l.exces), resorptionEffective(l, h.resorption[l.famille] ?? 0), r(l.boni), r(l.depts), r(l.grandsComptes), r(l.budget), r(l.commandesN1), Math.round(l.tauxMarge * 1000) / 10, r(l.achats), Math.round(l.partHitachi * 100), r(l.achats * l.partHitachi)]),
+      [perimetre ? `Agence ${perimetre}` : 'Entreprise'],
+      ['Famille', `Atterrissage ${anneeBase}`, 'Clients sortants', 'Évolution ISO %', 'Effet ISO', 'Développement agence', 'Excès de carnet', 'Résorption %', 'Boni portefeuille', 'Nouveaux départements', 'Transferts grands comptes Hitachi', `Budget ${anneeBudget}`, `Commandes ${anneeBudget} implicites`, 'Taux de marge', 'Taux de marge hors clients sortants', `Achats ${anneeBudget}`, 'Part Hitachi', `Achats Hitachi ${anneeBudget}`],
+      ...res.lignes.map((l) => [l.famille, r(l.atterrissage), r(-l.perte), h.evolution[l.famille] ?? 0, r(l.effetIso), r(l.agences), r(l.exces), resorptionEffective(l, h.resorption[l.famille] ?? 0), r(l.boni), r(l.depts), r(l.grandsComptes), r(l.budget), r(l.commandesN1), Math.round(l.tauxMarge * 1000) / 10, Math.round(l.tauxMargeHors * 1000) / 10, r(l.achats), Math.round(l.partHitachi * 100), r(l.achats * l.partHitachi)]),
     ]
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(t2), `Budget ${anneeBudget}`)
@@ -256,24 +286,43 @@ export default function BudgetPage() {
       ...res.lignes.map((l) => [l.famille, ...ans.map((a) => r(l.historique[a] ?? 0)), r(l.atterrissage), Number.isFinite(l.evolPeriode) ? Math.round(l.evolPeriode * 1000) / 10 : '', h.evolution[l.famille] ?? 0]),
     ]
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(t0), 'Historique')
+    if (parAgence) {
+      const t3 = [
+        ['Agence', `Atterrissage ${anneeBase}`, 'Variation carnet', 'Clients sortants', 'Effet ISO', 'Développement agence', 'Boni portefeuille', `Budget ${anneeBudget}`, 'Évolution %'],
+        ...parAgence.lignes.map((a) => [a.agence, r(a.atterrissage), r(a.varCarnet), r(-a.perte), r(a.effetIso), r(a.agences), r(a.boni), r(a.budget), a.atterrissage ? Math.round((a.budget / a.atterrissage - 1) * 1000) / 10 : '']),
+        ['Non réparti (nouveaux départements, transferts grands comptes Hitachi)', '', '', '', '', '', '', r(parAgence.nonReparti), ''],
+        ['Entreprise', r(parAgence.entreprise.atterrissage), r(parAgence.entreprise.varCarnet), r(-parAgence.entreprise.perte), r(parAgence.entreprise.effetIso), r(parAgence.entreprise.agences), r(parAgence.entreprise.boni), r(parAgence.entreprise.budget), ''],
+      ]
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(t3), 'Par agence')
+    }
     XLSX.writeFile(wb, `budget_${anneeBudget}_${nom.replace(/[^\w-]+/g, '_')}.xlsx`)
   }
 
   if (chargement && !base) return <div className="p-8 text-[#53665F]">Calcul de l’atterrissage {anneeBase} (facturé, BL, carnet)…</div>
   if (erreur && !base) return <div className="m-8 rounded-xl border border-[#E5533D] bg-[#FDF1EE] p-5 text-[#7A2A1C]">{erreur}</div>
-  if (!base || !h || !res) return null
+  if (!base || !h || !res || !resEnt) return null
 
   const { lignes, totaux: T } = res
-  const rr = lignes.find((l) => l.famille === 'R/R')
+  const TE = resEnt.totaux
+  const vueAgence = perimetre !== ''
+  const rr = resEnt.lignes.find((l) => l.famille === 'R/R')
   const etapes = [
-    { label: `Atterrissage ${anneeBase}`, court: String(anneeBase), v: T.atterrissage, total: true },
-    { label: 'Marché ISO', court: 'Marché', v: T.effetIso },
-    { label: 'Développement\nagence', court: 'Agences', v: T.agences },
-    { label: 'Portefeuille', court: 'Carnet', v: T.boni },
-    { label: 'Nouveaux\ndépartements', court: 'Dépts', v: T.depts },
-    { label: 'Transferts grands\ncomptes Hitachi', court: 'GC Hitachi', v: T.grandsComptes },
-    { label: `Budget ${anneeBudget}`, court: String(anneeBudget), v: T.budget, total: true },
+    { label: `Atterrissage ${anneeBase}`, court: String(anneeBase), v: TE.atterrissage, total: true },
+    { label: 'Clients\nsortants', court: 'Sortants', v: -TE.perte },
+    { label: 'Marché ISO', court: 'Marché', v: TE.effetIso },
+    { label: 'Développement\nagence', court: 'Agences', v: TE.agences },
+    { label: 'Portefeuille', court: 'Carnet', v: TE.boni },
+    { label: 'Nouveaux\ndépartements', court: 'Dépts', v: TE.depts },
+    { label: 'Transferts grands\ncomptes Hitachi', court: 'GC Hitachi', v: TE.grandsComptes },
+    { label: `Budget ${anneeBudget}`, court: String(anneeBudget), v: TE.budget, total: true },
   ]
+  const titrePerimetre = vueAgence ? `Agence ${perimetre}` : 'Entreprise'
+  const bandeauVue = vueAgence ? (
+    <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md bg-[#FFF4DC] px-3 py-1.5 text-[13px] text-[#6B4E12]">
+      Vue <b>{titrePerimetre}</b> · hypothèses communes à l’entreprise ; boni portefeuille réparti au prorata de l’excès de carnet de l’agence ; nouveaux départements et transferts grands comptes non répartis.
+      <button onClick={() => setPerimetre('')} className="ml-auto rounded border border-[#D9B25A] px-2 py-0.5">Revenir à l’entreprise</button>
+    </div>
+  ) : null
   const annees = [3, 2, 1].map((d) => String(anneeBase - d))
   const periode = base.mois_clos >= 12 ? 'année' : `janv.–${MOIS[base.mois_clos - 1]}`
   const evol = (a: number, b: number) => (b ? a / b - 1 : NaN)
@@ -291,7 +340,7 @@ export default function BudgetPage() {
         <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
           <div className="max-w-5xl">
             <h1 className="text-[28px] font-bold leading-tight tracking-tight md:text-[38px]">
-              Budget {anneeBudget} à {M(T.budget)} ({pc(T.budget / T.atterrissage - 1)}), dont {M(T.boni)} tirés du carnet accumulé en {anneeBase}
+              Budget {anneeBudget} à {M(TE.budget)} ({pc(TE.budget / TE.atterrissage - 1)}), dont {M(TE.boni)} tirés du carnet accumulé en {anneeBase}
             </h1>
             <p className="mt-2 text-[15px]" style={{ color: pal.doux }}>
               Atterrissage {anneeBase} = facturé + expédié non facturé + reste à sortir d’ici le 31/12, par famille. Dernière facture : {fmtDate(base.derniere_facture)} · photo du portefeuille : {fmtDate(base.photo)}.
@@ -316,8 +365,8 @@ export default function BudgetPage() {
           </div>
         </div>
         <Pont etapes={etapes} p={pal} />
-        <div className="mt-2 grid grid-cols-2 gap-y-3 border-t pt-3 sm:grid-cols-5" style={{ borderColor: pal.trait }}>
-          {[[M(T.atterrissage), `Atterrissage ${anneeBase}`], [M(T.budget), `Budget ${anneeBudget}`], [pc(T.budget / T.atterrissage - 1), 'Évolution totale'], [`${sk(T.boni)} k€`, 'dont boni portefeuille'], [M(T.achatsHitachi), `Achats Hitachi ${anneeBudget}`]].map(([v, l]) => (
+        <div className="mt-2 grid grid-cols-2 gap-y-3 border-t pt-3 sm:grid-cols-3 lg:grid-cols-6" style={{ borderColor: pal.trait }}>
+          {[[M(TE.atterrissage), `Atterrissage ${anneeBase}`], [M(TE.budget), `Budget ${anneeBudget}`], [pc(TE.budget / TE.atterrissage - 1), 'Évolution totale'], [`${sk(-TE.perte)} k€`, 'clients sortants'], [`${sk(TE.boni)} k€`, 'dont boni portefeuille'], [M(TE.achatsHitachi), `Achats Hitachi ${anneeBudget}`]].map(([v, l]) => (
             <div key={l}>
               <div className="text-[26px] font-bold leading-tight whitespace-nowrap" style={{ color: pal.chiffre }}>{v}</div>
               <div className="text-[13px]" style={{ color: pal.doux }}>{l}</div>
@@ -338,6 +387,12 @@ export default function BudgetPage() {
         {scenarios.some((s) => s.nom === nom) && <button onClick={supprimer} className="rounded-md border border-[#CFCAC0] px-3 py-1.5 text-[#53665F]">Supprimer</button>}
         <button onClick={() => { setH(hypothesesParDefaut(base)); setModifie(true) }} className="rounded-md border border-[#CFCAC0] px-3 py-1.5 text-[#53665F]">Hypothèses de départ</button>
         <button onClick={exporter} className="rounded-md border border-[#00725F] px-3 py-1.5 font-semibold text-[#00725F]">Export Excel</button>
+        <span className="mx-1 h-6 border-l border-[#E2DFD8]" />
+        <label htmlFor="perimetre" className="text-[14px] font-semibold">Périmètre</label>
+        <select id="perimetre" value={perimetre} onChange={(e) => setPerimetre(e.target.value)} className="rounded-md border border-[#CFCAC0] bg-white px-2 py-1.5">
+          <option value="">Entreprise</option>
+          {(parAgence?.lignes ?? []).map((a) => <option key={a.agence} value={a.agence}>{a.agence}</option>)}
+        </select>
         <span className="text-[13px] text-[#53665F]">
           {message ?? (modifie ? 'Modifications non enregistrées' : (() => { const s = scenarios.find((x) => x.nom === nom); return s ? `Enregistré le ${new Date(s.updated_at).toLocaleString('fr-FR')}${s.updated_by ? ` par ${s.updated_by}` : ''}` : 'Hypothèses de départ' })())}
         </span>
@@ -346,7 +401,8 @@ export default function BudgetPage() {
 
       {/* 1. Atterrissage */}
       <section className={carte}>
-        <h2 className="text-[22px] font-bold tracking-tight">1. Atterrissage {anneeBase} et évolution du carnet de commandes</h2>
+        <h2 className="text-[22px] font-bold tracking-tight">1. Atterrissage {anneeBase} et évolution du carnet de commandes · {titrePerimetre}</h2>
+        {bandeauVue}
         <p className="mt-1 max-w-4xl text-[15px] text-[#3A4A44]">Carnet au 01/01 reconstitué (commandes antérieures facturées depuis + encore ouvertes). Carnet au 31/12 estimé = carnet du jour − ce qui sortira d’ici fin d’année.</p>
         <div className="my-3 flex flex-wrap items-center gap-3 text-[14px] text-[#53665F]">
           <span>Sortie des préparations (PL) avant le 31/12</span>
@@ -395,7 +451,7 @@ export default function BudgetPage() {
 
       {/* Historique */}
       <section className={carte}>
-        <h2 className="text-[22px] font-bold tracking-tight">Historique du CA facturé par famille</h2>
+        <h2 className="text-[22px] font-bold tracking-tight">Historique du CA facturé par famille · {titrePerimetre}</h2>
         <p className="mt-1 max-w-4xl text-[15px] text-[#3A4A44]">Repère pour caler l’évolution à ISO périmètre : CA facturé des trois années précédentes, atterrissage {anneeBase}, et évolution {anneeBase}/{anneeBase - 1} à période égale ({periode}), qui ne dépend pas des hypothèses de fin d’année.</p>
         <div className="mt-3 overflow-x-auto rounded-lg border border-[#E2DFD8]">
           <table className="w-full border-collapse text-[14px]">
@@ -436,12 +492,13 @@ export default function BudgetPage() {
 
       {/* 3. Construction */}
       <section className={carte}>
-        <h2 className="text-[22px] font-bold tracking-tight">3. Construction {anneeBudget} par famille</h2>
+        <h2 className="text-[22px] font-bold tracking-tight">3. Construction {anneeBudget} par famille · {titrePerimetre}</h2>
+        {bandeauVue}
         <p className="mt-1 max-w-4xl text-[15px] text-[#3A4A44]">Évolution % : hypothèse à ISO périmètre et ISO marché, sur l’atterrissage. Résorption : part de l’excès de carnet facturée en {anneeBudget} ; carnet normal = carnet au 01/01 × (1 + évolution). Le boni peut aussi se saisir directement en k€ (cadre vert) : il prime alors sur le %, qui s’affiche en conséquence ; ↺ revient au calcul par le %.</p>
         <div className="mt-3 overflow-x-auto rounded-lg border border-[#E2DFD8]">
           <table className="w-full border-collapse text-[14px]">
             <thead><tr>
-              <th className={`${th} sticky left-0 text-left`}>Famille</th><th className={th}>Atterrissage {anneeBase}</th><th className={th}>Repère {String(anneeBase).slice(2)}/{String(anneeBase - 1).slice(2)} {periode}</th><th className={th}>Évolution ISO %</th><th className={th}>Effet ISO</th><th className={th}>Développement agence</th><th className={th}>Variation carnet {anneeBase}</th><th className={th}>Excès de carnet</th><th className={th}>Résorption %</th><th className={th}>Boni portefeuille (k€)</th><th className={th}>Nouveaux dépts</th><th className={th}>Transferts GC Hitachi</th><th className={`${th} bg-[#E3F1EA]`}>Budget {anneeBudget}</th><th className={th}>vs {anneeBase}</th><th className={th}>Commandes {anneeBudget} vs {anneeBase}</th>
+              <th className={`${th} sticky left-0 text-left`}>Famille</th><th className={th}>Atterrissage {anneeBase}</th><th className={th}>Clients sortants</th><th className={th}>Repère {String(anneeBase).slice(2)}/{String(anneeBase - 1).slice(2)} {periode}</th><th className={th}>Évolution ISO %</th><th className={th}>Effet ISO</th><th className={th}>Développement agence</th><th className={th}>Variation carnet {anneeBase}</th><th className={th}>Excès de carnet</th><th className={th}>Résorption %</th><th className={th}>Boni portefeuille (k€)</th><th className={th}>Nouveaux dépts</th><th className={th}>Transferts GC Hitachi</th><th className={`${th} bg-[#E3F1EA]`}>Budget {anneeBudget}</th><th className={th}>vs {anneeBase}</th><th className={th}>Commandes {anneeBudget} vs {anneeBase}</th>
             </tr></thead>
             <tbody>
               {lignes.map((l) => {
@@ -449,11 +506,12 @@ export default function BudgetPage() {
                 return (
                   <tr key={l.famille}>
                     <td className={td0}>{l.famille}</td><td className={td}>{k(l.atterrissage)}</td>
+                    <td className={td} style={{ color: l.perte > 0 ? CORAIL : undefined }}>{l.perte ? sk(-l.perte) : '—'}</td>
                     <td className={td} style={{ color: couleurEvol(l.evolPeriode) }}>{pc(l.evolPeriode)}</td>
                     <td className={td}><Champ label={`Évolution ${l.famille}`} value={h.evolution[l.famille] ?? 0} step={0.5} onChange={(v) => maj((x) => ({ ...x, evolution: { ...x.evolution, [l.famille]: v } }))} /></td>
                     <td className={td} style={{ color: l.effetIso < 0 ? CORAIL : undefined }}>{sk(l.effetIso)}</td><td className={td}>{sk(l.agences)}</td><td className={td} style={{ color: l.varCarnet < 0 ? CORAIL : undefined }}>{sk(l.varCarnet)}</td><td className={td}>{k(l.exces)}</td>
                     <td className={td}>
-                      <Champ
+                      {vueAgence ? (l.exces > 0 ? `${Math.round((l.boni / l.exces) * 100)} %` : '—') : <Champ
                         label={`Résorption ${l.famille}`}
                         value={resorptionEffective(l, h.resorption[l.famille] ?? 0)}
                         step={5}
@@ -462,10 +520,10 @@ export default function BudgetPage() {
                           delete boniK[l.famille]
                           return { ...x, resorption: { ...x.resorption, [l.famille]: v }, boniK }
                         })}
-                      />
+                      />}
                     </td>
                     <td className={td}>
-                      <span className="inline-flex items-center gap-1">
+                      {vueAgence ? sk(l.boni) : <><span className="inline-flex items-center gap-1">
                         <Champ
                           label={`Boni portefeuille ${l.famille} en k€`}
                           title={l.boni > Math.max(0, l.carnetFin) ? `Supérieur au carnet estimé au 31/12 (${k(l.carnetFin)} k€)` : 'Montant récupéré sur le carnet en k€'}
@@ -484,7 +542,7 @@ export default function BudgetPage() {
                           >↺</button>
                         )}
                       </span>
-                      {l.boni > Math.max(0, l.carnetFin) && <div className="text-[11px]" style={{ color: CORAIL }}>&gt; carnet 31/12</div>}
+                      {l.boni > Math.max(0, l.carnetFin) && <div className="text-[11px]" style={{ color: CORAIL }}>&gt; carnet 31/12</div>}</>}
                     </td><td className={td}>{sk(l.depts)}</td><td className={td}>{sk(l.grandsComptes)}</td>
                     <td className={`${td} bg-[#F1F8F4] font-bold`}>{k(l.budget)}</td><td className={td}>{l.atterrissage > 0 ? pc(l.budget / l.atterrissage - 1) : '—'}</td>
                     <td className={td} style={{ color: oc < -0.03 ? CORAIL : undefined }}>{l.commandesN > 0 ? pc(oc) : '—'}</td>
@@ -493,14 +551,104 @@ export default function BudgetPage() {
               })}
             </tbody>
             <tfoot><tr>
-              <td className={`${tf} sticky left-0 bg-white text-left`}>Total k€</td><td className={tf}>{k(T.atterrissage)}</td><td className={tf}>{pc(evol(T.nPeriode, T.n1Periode))}</td><td className={tf}>{pc(T.effetIso / T.atterrissage)}</td><td className={tf}>{sk(T.effetIso)}</td><td className={tf}>{sk(T.agences)}</td><td className={tf}>{sk(T.varCarnet)}</td><td className={tf}>{k(T.exces)}</td><td className={tf}></td><td className={tf}>{sk(T.boni)}</td><td className={tf}>{sk(T.depts)}</td><td className={tf}>{sk(T.grandsComptes)}</td><td className={`${tf} bg-[#F1F8F4]`}>{k(T.budget)}</td><td className={tf}>{pc(T.budget / T.atterrissage - 1)}</td><td className={tf}>{pc(T.commandesN1 / T.commandesN - 1)}</td>
+              <td className={`${tf} sticky left-0 bg-white text-left`}>Total k€</td><td className={tf}>{k(T.atterrissage)}</td><td className={tf}>{T.perte ? sk(-T.perte) : '—'}</td><td className={tf}>{pc(evol(T.nPeriode, T.n1Periode))}</td><td className={tf}>{pc(T.effetIso / (T.atterrissage - T.perte))}</td><td className={tf}>{sk(T.effetIso)}</td><td className={tf}>{sk(T.agences)}</td><td className={tf}>{sk(T.varCarnet)}</td><td className={tf}>{k(T.exces)}</td><td className={tf}></td><td className={tf}>{sk(T.boni)}</td><td className={tf}>{sk(T.depts)}</td><td className={tf}>{sk(T.grandsComptes)}</td><td className={`${tf} bg-[#F1F8F4]`}>{k(T.budget)}</td><td className={tf}>{pc(T.budget / T.atterrissage - 1)}</td><td className={tf}>{pc(T.commandesN1 / T.commandesN - 1)}</td>
             </tr></tfoot>
           </table>
         </div>
       </section>
 
+      {/* Budget par agence */}
+      {parAgence && (
+        <section className={carte}>
+          <h2 className="text-[22px] font-bold tracking-tight">Budget {anneeBudget} par agence</h2>
+          <p className="mt-1 max-w-4xl text-[15px] text-[#3A4A44]">Mêmes hypothèses appliquées aux chiffres de chaque agence (facturé et marge par agence du collaborateur, expédié et carnet par agence du document). Cliquer une agence pour voir son détail par famille dans les tableaux.</p>
+          <div className="mt-3 overflow-x-auto rounded-lg border border-[#E2DFD8]">
+            <table className="w-full border-collapse text-[14px]">
+              <thead><tr>
+                <th className={`${th} sticky left-0 text-left`}>Agence</th><th className={th}>Atterrissage {anneeBase}</th><th className={th}>Variation carnet</th><th className={th}>Clients sortants</th><th className={th}>Effet ISO</th><th className={th}>Développement agence</th><th className={th}>Boni portefeuille</th><th className={`${th} bg-[#E3F1EA]`}>Budget {anneeBudget}</th><th className={th}>vs {anneeBase}</th><th className={th}>Achats {anneeBudget}</th>
+              </tr></thead>
+              <tbody>
+                {parAgence.lignes.map((a) => (
+                  <tr key={a.agence} onClick={() => setPerimetre(a.agence === perimetre ? '' : a.agence)} className={`cursor-pointer hover:bg-[#F2F6F3] ${a.agence === perimetre ? 'bg-[#FFF4DC]' : ''}`}>
+                    <td className={`${td0} ${a.agence === perimetre ? 'bg-[#FFF4DC]' : ''} underline decoration-dotted underline-offset-2`}>{a.agence}</td>
+                    <td className={td}>{k(a.atterrissage)}</td>
+                    <td className={td} style={{ color: a.varCarnet < 0 ? CORAIL : undefined }}>{sk(a.varCarnet)}</td>
+                    <td className={td} style={{ color: a.perte > 0 ? CORAIL : undefined }}>{a.perte ? sk(-a.perte) : '—'}</td>
+                    <td className={td}>{sk(a.effetIso)}</td><td className={td}>{a.agences ? sk(a.agences) : '—'}</td><td className={td}>{sk(a.boni)}</td>
+                    <td className={`${td} bg-[#F1F8F4] font-bold`}>{k(a.budget)}</td>
+                    <td className={td} style={{ color: couleurEvol(evol(a.budget, a.atterrissage)) }}>{pc(evol(a.budget, a.atterrissage))}</td>
+                    <td className={td}>{k(a.achats)}</td>
+                  </tr>
+                ))}
+                <tr>
+                  <td className={`${td0} italic text-[#53665F]`}>Non réparti</td>
+                  <td className={`${td} text-left italic text-[#53665F]`} colSpan={6}>Nouveaux départements et transferts grands comptes Hitachi</td>
+                  <td className={`${td} bg-[#F1F8F4] font-bold`}>{sk(parAgence.nonReparti)}</td><td className={td}></td><td className={td}></td>
+                </tr>
+              </tbody>
+              <tfoot><tr>
+                <td className={`${tf} sticky left-0 bg-white text-left`}>Entreprise k€</td>
+                <td className={tf}>{k(parAgence.entreprise.atterrissage)}</td><td className={tf}>{sk(parAgence.entreprise.varCarnet)}</td><td className={tf}>{sk(-parAgence.entreprise.perte)}</td>
+                <td className={tf}>{sk(parAgence.entreprise.effetIso)}</td><td className={tf}>{sk(parAgence.entreprise.agences)}</td><td className={tf}>{sk(parAgence.entreprise.boni)}</td>
+                <td className={`${tf} bg-[#F1F8F4]`}>{k(parAgence.entreprise.budget)}</td><td className={tf}>{pc(evol(parAgence.entreprise.budget, parAgence.entreprise.atterrissage))}</td><td className={tf}>{k(parAgence.entreprise.achats)}</td>
+              </tr></tfoot>
+            </table>
+          </div>
+        </section>
+      )}
+
       {/* 4. Leviers */}
       <section className="grid gap-6 md:grid-cols-2 2xl:grid-cols-4">
+        <div className={`${carte} md:col-span-2 2xl:col-span-4`}>
+          <h3 className="text-[18px] font-bold">Clients sortants</h3>
+          <p className="mb-2 text-[13px] text-[#53665F]">Clients servis en {anneeBase} qui ne le seront plus en {anneeBudget} : leur CA est retiré de la base (avant l’évolution marché) et leur marge est exclue du taux de marge qui sert au budget achats. % de perte = part de leur CA {anneeBase} qui disparaît.</p>
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-[14px]">
+              <thead><tr>
+                <th className={`${th} text-left`}>Client</th><th className={th}>CA {anneeBase}</th><th className={th}>Taux de marge</th><th className={th}>Familles principales</th><th className={th}>Perte en {anneeBudget}</th><th className={th}>CA retiré</th><th className={th}></th>
+              </tr></thead>
+              <tbody>
+                {h.clientsSortants.length === 0 && <tr><td className={`${td} text-left text-[#53665F]`} colSpan={7}>Aucun client sortant.</td></tr>}
+                {h.clientsSortants.map((c, i) => {
+                  const d = clients.find((x) => x.code === c.code)
+                  const fams = d
+                    ? Object.entries(d.lignes.reduce<Record<string, number>>((a, l) => ({ ...a, [l.famille]: (a[l.famille] ?? 0) + l.ca }), {}))
+                        .sort((a, b) => b[1] - a[1]).slice(0, 3).map(([f, v]) => `${f} ${k(v)}`).join(' · ')
+                    : '…'
+                  return (
+                    <tr key={c.code}>
+                      <td className={`${td} text-left`}><b>{c.nom}</b> <span className="text-[#53665F]">{c.code}</span></td>
+                      <td className={td}>{d ? k(d.ca) : '…'}</td>
+                      <td className={td} style={{ color: d && d.ca && d.marge / d.ca < 0.2 ? CORAIL : undefined }}>{d && d.ca ? `${((d.marge / d.ca) * 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %` : '…'}</td>
+                      <td className={`${td} text-[#53665F]`}>{fams}</td>
+                      <td className={td}><Champ label={`Perte ${c.nom}`} value={c.pct} step={10} onChange={(v) => maj((x) => ({ ...x, clientsSortants: x.clientsSortants.map((y, j) => (j === i ? { ...y, pct: Math.min(100, Math.max(0, v)) } : y)) }))} /> %</td>
+                      <td className={td} style={{ color: CORAIL }}>{d ? sk((-d.ca * c.pct) / 100) : '…'}</td>
+                      <td className={td}><button onClick={() => maj((x) => ({ ...x, clientsSortants: x.clientsSortants.filter((_, j) => j !== i) }))} className="rounded-md border border-[#CFCAC0] px-2 py-0.5 text-[13px] text-[#53665F]">Retirer</button></td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+          <form className="mt-3 flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); void chercherClient() }}>
+            <input value={recherche} onChange={(e) => setRecherche(e.target.value)} placeholder="Code ou nom du client" aria-label="Rechercher un client" className="w-64 rounded-md border border-[#CFCAC0] px-2 py-1.5 text-[15px]" />
+            <button type="submit" className="rounded-md border border-[#00725F] px-3 py-1.5 text-[14px] font-semibold text-[#00725F]">Rechercher</button>
+            {trouves.length > 0 && <button type="button" onClick={() => setTrouves([])} className="text-[13px] text-[#53665F] underline">Fermer</button>}
+          </form>
+          {trouves.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-2">
+              {trouves.filter((t) => !h.clientsSortants.some((c) => c.code === t.code)).map((t) => (
+                <button
+                  key={t.code}
+                  onClick={() => { maj((x) => ({ ...x, clientsSortants: [...x.clientsSortants, { code: t.code, nom: t.nom, pct: 100 }] })); setTrouves([]); setRecherche('') }}
+                  className="rounded-full border border-[#CFCAC0] px-3 py-1 text-[13px] hover:bg-[#F2F6F3]"
+                >
+                  + {t.nom} ({t.code}) · {k(t.ca)} k€ · {t.ca ? `${((t.marge / t.ca) * 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %` : '—'}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         <div className={carte}>
           <h3 className="text-[18px] font-bold">Développement d’agences</h3>
           <p className="mb-2 text-[13px] text-[#53665F]">Croissance <b>en plus</b> de l’hypothèse marché, appliquée au CA {anneeBase} de l’agence dans chaque famille.</p>
@@ -579,25 +727,27 @@ export default function BudgetPage() {
 
       {/* 5. Achats */}
       <section className={carte}>
-        <h2 className="text-[22px] font-bold tracking-tight">5. Budget achats à ISO stock</h2>
-        <p className="mt-1 max-w-4xl text-[15px] text-[#3A4A44]">Achats = budget CA × (1 − taux de marge {anneeBase} de la famille) ± variation de stock voulue. Part Hitachi = part du coût des ventes {anneeBase} de la famille sur des articles de marque Hitachi.</p>
+        <h2 className="text-[22px] font-bold tracking-tight">5. Budget achats à ISO stock · {titrePerimetre}</h2>
+        {bandeauVue}
+        <p className="mt-1 max-w-4xl text-[15px] text-[#3A4A44]">Achats = budget CA × (1 − taux de marge {anneeBase} de la famille <b>hors clients sortants</b>) ± variation de stock voulue : la faible marge d’un client qui ne sera plus servi n’est pas reportée sur {anneeBudget}. Part Hitachi = part du coût des ventes {anneeBase} de la famille sur des articles de marque Hitachi.</p>
         <div className="mt-3 overflow-x-auto rounded-lg border border-[#E2DFD8]">
           <table className="w-full border-collapse text-[14px]">
             <thead><tr>
-              <th className={`${th} sticky left-0 text-left`}>Famille</th><th className={th}>Taux de marge {anneeBase}</th><th className={th}>Achats équivalents {anneeBase}</th><th className={th}>Variation de stock voulue (k€)</th><th className={`${th} bg-[#E3F1EA]`}>Achats {anneeBudget}</th><th className={th}>Part Hitachi</th><th className={th}>Achats Hitachi {anneeBase}</th><th className={`${th} bg-[#E3F1EA]`}>Achats Hitachi {anneeBudget}</th><th className={th}>Évolution</th>
+              <th className={`${th} sticky left-0 text-left`}>Famille</th><th className={th}>Taux de marge {anneeBase}</th><th className={th}>Taux de marge hors clients sortants</th><th className={th}>Achats équivalents {anneeBase}</th><th className={th}>Variation de stock voulue (k€)</th><th className={`${th} bg-[#E3F1EA]`}>Achats {anneeBudget}</th><th className={th}>Part Hitachi</th><th className={th}>Achats Hitachi {anneeBase}</th><th className={`${th} bg-[#E3F1EA]`}>Achats Hitachi {anneeBudget}</th><th className={th}>Évolution</th>
             </tr></thead>
             <tbody>
               {lignes.map((l) => (
                 <tr key={l.famille}>
-                  <td className={td0}>{l.famille}</td><td className={td}>{(l.tauxMarge * 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %</td><td className={td}>{k(l.achatsN)}</td>
-                  <td className={td}><Champ label={`Variation de stock ${l.famille}`} value={h.stockK[l.famille] ?? 0} step={10} onChange={(v) => maj((x) => ({ ...x, stockK: { ...x.stockK, [l.famille]: v } }))} /></td>
+                  <td className={td0}>{l.famille}</td><td className={td}>{(l.tauxMarge * 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %</td>
+                  <td className={td} style={{ fontWeight: Math.abs(l.tauxMargeHors - l.tauxMarge) > 0.0005 ? 700 : undefined }}>{(l.tauxMargeHors * 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %</td><td className={td}>{k(l.achatsN)}</td>
+                  <td className={td}>{vueAgence ? '—' : <Champ label={`Variation de stock ${l.famille}`} value={h.stockK[l.famille] ?? 0} step={10} onChange={(v) => maj((x) => ({ ...x, stockK: { ...x.stockK, [l.famille]: v } }))} />}</td>
                   <td className={`${td} bg-[#F1F8F4] font-bold`}>{k(l.achats)}</td><td className={td}>{Math.round(l.partHitachi * 100)} %</td><td className={td}>{k(l.achatsN * l.partHitachi)}</td>
                   <td className={`${td} bg-[#F1F8F4] font-bold`}>{k(l.achats * l.partHitachi)}</td><td className={td}>{l.partHitachi > 0 && l.achatsN > 0 ? pc(l.achats / l.achatsN - 1) : ''}</td>
                 </tr>
               ))}
             </tbody>
             <tfoot><tr>
-              <td className={`${tf} sticky left-0 bg-white text-left`}>Total k€</td><td className={tf}>{((1 - T.achatsN / T.atterrissage) * 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %</td><td className={tf}>{k(T.achatsN)}</td><td className={tf}></td><td className={`${tf} bg-[#F1F8F4]`}>{k(T.achats)}</td><td className={tf}>{T.achats ? Math.round((T.achatsHitachi / T.achats) * 100) : 0} %</td><td className={tf}>{k(T.achatsHitachiN)}</td><td className={`${tf} bg-[#F1F8F4]`}>{k(T.achatsHitachi)}</td><td className={tf}>{pc(T.achatsHitachi / T.achatsHitachiN - 1)}</td>
+              <td className={`${tf} sticky left-0 bg-white text-left`}>Total k€</td><td className={tf}>{((1 - T.achatsN / T.atterrissage) * 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %</td><td className={tf}>{T.budget ? ((1 - (T.achats - lignes.reduce((a, l) => a + (vueAgence ? 0 : (h.stockK[l.famille] ?? 0) * 1000), 0)) / T.budget) * 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 }) : '—'} %</td><td className={tf}>{k(T.achatsN)}</td><td className={tf}></td><td className={`${tf} bg-[#F1F8F4]`}>{k(T.achats)}</td><td className={tf}>{T.achats ? Math.round((T.achatsHitachi / T.achats) * 100) : 0} %</td><td className={tf}>{k(T.achatsHitachiN)}</td><td className={`${tf} bg-[#F1F8F4]`}>{k(T.achatsHitachi)}</td><td className={tf}>{pc(T.achatsHitachi / T.achatsHitachiN - 1)}</td>
             </tr></tfoot>
           </table>
         </div>
@@ -607,7 +757,8 @@ export default function BudgetPage() {
         <h2 className="text-[18px] font-bold text-[#0D1F1A]">Méthode et limites</h2>
         <p>Facturé : indicateur factures mensuel {anneeBase} (hors statistique exclu). Expédié non facturé : BL ouverts nets des BR. Reste à sortir : PL et CDC à date de livraison ≤ 31/12, pondérés par les taux saisis.</p>
         <p>Le carnet au 01/01 ne voit pas les commandes annulées depuis : il est sans doute un peu sous-estimé, donc la hausse du carnet un peu surestimée. Les BL de fin {anneeBase - 1} facturés en janvier sont dans le CA {anneeBase}, comme les BL de fin {anneeBase} le sont ici : l’effet se compense à peu près.</p>
-        <p>Le CA des agences est le facturé {anneeBase} par agence du collaborateur, mis à l’échelle de l’atterrissage de la famille. Les scénarios sont partagés entre les personnes qui ont accès à cet écran.</p>
+        <p>Développement agence : % appliqué à l’atterrissage {anneeBase} de l’agence (facturé par agence du collaborateur, expédié et carnet par agence du document), hors clients sortants. Vue agence : carnet au 01/01 réparti selon l’agence des lignes de facture, qui peut différer de celle du collaborateur. Les scénarios sont partagés entre les personnes qui ont accès à cet écran.</p>
+        <p>Clients sortants : CA et marge facturés {anneeBase} du client par agence et famille. Le CA conservé (perte &lt; 100 %) garde sa propre marge dans le calcul des achats.</p>
       </section>
     </div>
   )
