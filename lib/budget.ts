@@ -82,6 +82,9 @@ export type Hypotheses = {
   depts: { montantK: number; mois: number; mix: Record<string, number> }
   grandsComptes: { montantK: number; mix: Record<string, number> }
   stockK: Record<string, number>
+  /** Couverture de stock visée fin N+1 (mois de coût des ventes N+1) ; > 0 : remplace stockK
+   * (variation = stock cible − stock actuel). */
+  couvCible: Record<string, number>
   /** Clients sortants : % du CA N perdu en N+1. */
   clientsSortants: { code: string; nom: string; pct: number }[]
 }
@@ -157,6 +160,7 @@ export function hypothesesParDefaut(base: BaseBudget): Hypotheses {
     depts: { montantK: 1000, mois: 12, mix: {} },
     grandsComptes: { montantK: 0, mix: Object.fromEntries(fams.map((f) => [f, 0])) },
     stockK: {},
+    couvCible: {},
     clientsSortants: [{ code: 'C0129', nom: 'LE COMPTOIR CVC', pct: 100 }],
   }
   h.depts.mix = mixAtterrissage(base, h)
@@ -181,6 +185,7 @@ export function completerHypotheses(base: BaseBudget, saved: Partial<Hypotheses>
       mix: { ...d.grandsComptes.mix, ...(saved.grandsComptes?.mix ?? {}) },
     },
     stockK: { ...(saved.stockK ?? {}) },
+    couvCible: { ...(saved.couvCible ?? {}) },
     clientsSortants: saved.clientsSortants ?? d.clientsSortants,
   }
 }
@@ -456,4 +461,114 @@ export async function chargerClients(annee: number, codes: string[] | null, rech
     marge: n(c.marge),
     lignes: (c.lignes ?? []).map((l) => ({ agence: l.agence, famille: l.famille, ca: n(l.ca), marge: n(l.marge) })),
   }))
+}
+
+// ---------------------------------------------------------------------------
+// Stock et couverture (11/12/2026) — migration 20261211d_budget_stock_couverture.sql
+// Stock 01/01 N : import (référence [/ dépôt] / quantité / valeur du fichier, à défaut PUMP actuel)
+// ou saisie manuelle en k€ par famille (prioritaire). Stock actuel : SAGE.
+// Couverture (mois) = stock / coût des ventes (CA − marge) × 12.
+// ---------------------------------------------------------------------------
+
+export type StockFamille = {
+  famille: string
+  stockActuel: number
+  ouvertureImport: number | null
+  ouvertureSaisie: number | null
+  refs: number
+  refsInconnues: number
+  refsSansPrix: number
+  /** Coût des ventes N-1 (année civile). */
+  cogsN1: number
+  /** Coût des ventes des 12 derniers mois clos. */
+  cogs12m: number
+}
+
+export type StockBudget = {
+  moisClos: number
+  photoStock: string | null
+  import: { lignes: number; refs: number; le: string | null; par: string | null; valoriseFichier: number }
+  familles: StockFamille[]
+}
+
+/** Stock 01/01 retenu : la saisie prime sur l'import. */
+export const stockOuverture = (f: StockFamille) => f.ouvertureSaisie ?? f.ouvertureImport
+
+/** Couverture en mois (NaN si pas de coût des ventes). */
+export const couvertureMois = (stock: number, cogsAnnuel: number) => (cogsAnnuel > 0 ? (stock / cogsAnnuel) * 12 : NaN)
+
+export async function chargerStock(annee: number): Promise<StockBudget> {
+  const { data, error } = await supabase.rpc('get_budget_stock', { p_annee: annee })
+  if (error) throw error
+  const d = (data ?? {}) as Record<string, unknown>
+  const imp = (d.import ?? {}) as Record<string, unknown>
+  const nn = (v: unknown) => (v == null ? null : n(v))
+  return {
+    moisClos: n(d.mois_clos),
+    photoStock: (d.photo_stock as string) ?? null,
+    import: { lignes: n(imp.lignes), refs: n(imp.refs), le: (imp.le as string) ?? null, par: (imp.par as string) ?? null, valoriseFichier: n(imp.valorise_fichier) },
+    familles: trierFamilles(
+      ((d.familles ?? []) as Record<string, unknown>[]).map((f) => ({
+        famille: String(f.famille),
+        stockActuel: n(f.stock_actuel),
+        ouvertureImport: nn(f.ouverture_import),
+        ouvertureSaisie: nn(f.ouverture_saisie),
+        refs: n(f.refs),
+        refsInconnues: n(f.refs_inconnues),
+        refsSansPrix: n(f.refs_sans_prix),
+        cogsN1: n(f.cogs_n1),
+        cogs12m: n(f.cogs_12m),
+      })),
+    ),
+  }
+}
+
+/** Remplace l'import du stock au 01/01 de l'année (doublons additionnés en base). */
+export async function importerStockOuverture(annee: number, lignes: LigneStockImport[]) {
+  const { data, error } = await supabase.rpc('set_budget_stock_ouverture', { p_annee: annee, p_lignes: lignes })
+  if (error) throw error
+  return n(data)
+}
+
+/** Saisie manuelle du stock 01/01 d'une famille (k€) ; null efface la saisie (retour à l'import). */
+export async function saisirStockOuverture(annee: number, famille: string, valeurK: number | null) {
+  if (valeurK == null) {
+    const { error } = await supabase.from('budget_stock_ouverture_famille').delete().eq('annee', annee).eq('famille', famille)
+    if (error) throw error
+    return
+  }
+  const { error } = await supabase
+    .from('budget_stock_ouverture_famille')
+    .upsert({ annee, famille, valeur_k: valeurK, saisi_le: new Date().toISOString() }, { onConflict: 'annee,famille' })
+  if (error) throw error
+}
+
+export type LigneStockImport = { reference: string; depot: string; quantite: number; valeur: number | null }
+
+/** Lit une feuille (xlsx / csv) : colonnes référence, dépôt (facultatif), quantité et/ou valeur
+ * (ex. « Valeur brute globale 31.12.25 » de l'inventaire chiffré ; sans valeur : PUMP actuel). */
+export function lireFichierStock(rows: unknown[][]): { lignes: LigneStockImport[]; avecValeur: boolean; erreur: string | null } {
+  const norm = (v: unknown) =>
+    String(v ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '')
+  const estRef = (c: string) => /^(reference|references?articles?|ref|referencearticle|article|arref|codearticle)$/.test(c)
+  const iEntete = rows.findIndex((r) => Array.from(r ?? [], norm).some(estRef))
+  if (iEntete < 0) return { lignes: [], avecValeur: false, erreur: 'Colonne « Référence » introuvable (en-tête attendu : Référence, Dépôt, Quantité, Valeur).' }
+  const ent = Array.from(rows[iEntete], norm)
+  const iRef = ent.findIndex(estRef)
+  const iDep = ent.findIndex((c) => /^(depot|dep|depotnum|codedepot)$/.test(c))
+  const iQte = ent.findIndex((c) => /^(quantite|qte|qtes|qty|stock|stockreel|quantitestock|qtestock|qtesenstock|qteenstock)$/.test(c))
+  // Valeur brute en priorité (pas la décote ni la valeur nette), puis toute colonne « valeur ».
+  let iVal = ent.findIndex((c) => c.startsWith('valeurbrute'))
+  if (iVal < 0) iVal = ent.findIndex((c) => /^(valeur|valeurstock|montant|valeurglobale)/.test(c) && !/decote|nette/.test(c))
+  if (iQte < 0 && iVal < 0) return { lignes: [], avecValeur: false, erreur: 'Colonne « Quantité » ou « Valeur » introuvable.' }
+  const lignes = rows
+    .slice(iEntete + 1)
+    .map((r) => ({
+      reference: String(r[iRef] ?? '').trim(),
+      depot: iDep >= 0 ? String(r[iDep] ?? '').trim() : '',
+      quantite: iQte >= 0 ? n(r[iQte]) : 0,
+      valeur: iVal >= 0 && r[iVal] != null && r[iVal] !== '' ? n(r[iVal]) : null,
+    }))
+    .filter((l) => l.reference && !/^total/i.test(l.reference) && (l.quantite !== 0 || (l.valeur ?? 0) !== 0))
+  return { lignes, avecValeur: iVal >= 0, erreur: lignes.length ? null : 'Aucune ligne avec une quantité ou une valeur.' }
 }

@@ -13,6 +13,9 @@
  * Hypothèses partagées par scénario nommé (table budget_hypotheses).
  *
  * Calculs : lib/budget.ts. Données : migration 20261210_budget_construction.sql.
+ * ÉVOLUTION (11/12/2026) : section « Stock et couverture » (stock 01/01 importé par
+ * référence ou saisi par famille, stock actuel SAGE, couvertures, couverture cible
+ * fin N+1 qui fixe la variation de stock des achats). Migration 20261211d.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -24,7 +27,13 @@ import {
   chargerBase,
   chargerClients,
   chargerScenarios,
+  chargerStock,
   completerHypotheses,
+  couvertureMois,
+  importerStockOuverture,
+  lireFichierStock,
+  saisirStockOuverture,
+  stockOuverture,
   enregistrerScenario,
   hypothesesParDefaut,
   mixAtterrissage,
@@ -33,6 +42,7 @@ import {
   type ClientData,
   type Hypotheses,
   type Scenario,
+  type StockBudget,
 } from '@/lib/budget'
 
 
@@ -156,6 +166,9 @@ export default function BudgetPage() {
   const [clients, setClients] = useState<ClientData[]>([])
   const [recherche, setRecherche] = useState('')
   const [trouves, setTrouves] = useState<ClientData[]>([])
+  const [stock, setStock] = useState<StockBudget | null>(null)
+  const [stockErreur, setStockErreur] = useState<string | null>(null)
+  const [importEnCours, setImportEnCours] = useState(false)
   const [cleP, setCleP] = useState<string>(() => {
     try {
       const v = typeof window !== 'undefined' ? window.localStorage.getItem(CLE_PALETTE) : null
@@ -190,6 +203,50 @@ export default function BudgetPage() {
 
   useEffect(() => { void charger() }, [charger])
 
+  const rechargerStock = useCallback(async () => {
+    try {
+      setStock(await chargerStock(anneeBase))
+      setStockErreur(null)
+    } catch (e) {
+      setStockErreur((e as { message?: string })?.message ?? 'Stock indisponible')
+    }
+  }, [anneeBase])
+  useEffect(() => { void rechargerStock() }, [rechargerStock])
+
+  const importerFichier = async (fichier: File) => {
+    setImportEnCours(true)
+    setStockErreur(null)
+    try {
+      const wb = XLSX.read(await fichier.arrayBuffer())
+      // Plusieurs onglets (ex. inventaire Sage + versions retravaillées) : le dernier onglet lisible, avec valeur de préférence.
+      const lus = wb.SheetNames.map((nomF) => ({ nomF, ...lireFichierStock(XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[nomF], { header: 1, raw: true })) }))
+      const ok = lus.filter((x) => !x.erreur)
+      const choisi = [...ok].reverse().find((x) => x.avecValeur) ?? ok[ok.length - 1]
+      if (!choisi) throw new Error(lus[0]?.erreur ?? 'Fichier illisible')
+      const { lignes } = choisi
+      const total = lignes.reduce((a, l) => a + (l.valeur ?? 0), 0)
+      const resume = `Onglet « ${choisi.nomF} » : ${lignes.length} lignes${choisi.avecValeur ? `, valeur ${M(total)}` : ' (sans valeur : PUMP actuel)'}.`
+      if (!window.confirm(`${resume}\n${stock?.import.lignes ? `Remplacer l’import existant (${stock.import.lignes} lignes) ?` : 'Importer ?'}`)) return
+      const nb = await importerStockOuverture(anneeBase, lignes)
+      await rechargerStock()
+      setMessage(`Stock au 01/01/${anneeBase} importé : ${nb} lignes`)
+      setTimeout(() => setMessage(null), 4000)
+    } catch (e) {
+      setStockErreur(e instanceof Error ? e.message : (e as { message?: string })?.message ?? 'Import impossible')
+    } finally {
+      setImportEnCours(false)
+    }
+  }
+
+  const saisirOuverture = async (famille: string, valeurK: number | null) => {
+    try {
+      await saisirStockOuverture(anneeBase, famille, valeurK)
+      await rechargerStock()
+    } catch (e) {
+      setStockErreur((e as { message?: string })?.message ?? 'Saisie impossible')
+    }
+  }
+
   // Données (CA / marge par agence × famille) des clients sortants retenus dans les hypothèses.
   const codesSortants = (h?.clientsSortants ?? []).map((c) => c.code).sort().join('|')
   useEffect(() => {
@@ -216,12 +273,28 @@ export default function BudgetPage() {
     setModifie(true)
   }
 
-  const resEnt = useMemo(() => (base && h ? calculerBudget(base, h, clients, null) : null), [base, h, clients])
+  // Couverture cible fin N+1 : variation de stock = stock cible (mois × coût des ventes N+1) − stock actuel.
+  const achatsSansStock = useMemo(() => {
+    if (!base || !h) return {} as Record<string, number>
+    const r = calculerBudget(base, { ...h, stockK: {} }, clients, null)
+    return Object.fromEntries(r.lignes.map((l) => [l.famille, l.achats]))
+  }, [base, h, clients])
+  const stockActuel = useMemo(() => Object.fromEntries((stock?.familles ?? []).map((f) => [f.famille, f.stockActuel])), [stock])
+  const hCalc = useMemo(() => {
+    if (!h) return h
+    const derive = Object.entries(h.couvCible ?? {}).filter(([, m]) => m > 0)
+    if (!derive.length || !stock) return h
+    const stockK = { ...h.stockK }
+    derive.forEach(([f, m]) => { stockK[f] = Math.round(((m * (achatsSansStock[f] ?? 0)) / 12 - (stockActuel[f] ?? 0)) / 1000) })
+    return { ...h, stockK }
+  }, [h, stock, achatsSansStock, stockActuel])
+
+  const resEnt = useMemo(() => (base && hCalc ? calculerBudget(base, hCalc, clients, null) : null), [base, hCalc, clients])
   const res = useMemo(
-    () => (base && h ? (perimetre ? calculerBudget(base, h, clients, perimetre) : resEnt) : null),
-    [base, h, clients, perimetre, resEnt],
+    () => (base && hCalc ? (perimetre ? calculerBudget(base, hCalc, clients, perimetre) : resEnt) : null),
+    [base, hCalc, clients, perimetre, resEnt],
   )
-  const parAgence = useMemo(() => (base && h ? calculerParAgence(base, h, clients) : null), [base, h, clients])
+  const parAgence = useMemo(() => (base && hCalc ? calculerParAgence(base, hCalc, clients) : null), [base, hCalc, clients])
   const agencesDispo = useMemo(() => (base ? Array.from(new Set(base.agences.map((a) => a.agence))).sort((a, b) => a.localeCompare(b, 'fr')) : []), [base])
   const caAgence = useCallback(
     (agence: string, pct: number) =>
