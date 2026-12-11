@@ -73,6 +73,9 @@ export type AccessRights = {
   /** (2026-11-20) Écran « Engagement Hitachi » : profil Direction, profil « Piliers et visu large »,
    * membres des Piliers et Arnaud (rpc hitachi_engagement_autorise, même règle côté base). */
   can_engagement_hitachi: boolean
+  /** (2026-12-11) Écran « Construction du budget » : droit Contrats d'objectifs, administrateur
+   * ou liste nominative budget_acces (rpc budget_peut_acceder, même règle côté base). */
+  can_budget: boolean
 }
 
 type AccessContextType = {
@@ -228,6 +231,7 @@ export const defaultRights: AccessRights = {
   can_allocation_airh2o: false,
   can_piliers: false,
   can_engagement_hitachi: false,
+  can_budget: false,
 }
 
 const AccessContext = createContext<AccessContextType>({
@@ -290,8 +294,9 @@ const PAGE_ACCESS_CHECKS: Array<[string, keyof AccessRights]> = [
   ['/suivi-agences', 'can_suivi_agences'],
   // 25/11/2026 : contrats d'objectifs réservés à la direction (droit dédié)
   ['/objectifs/contrats', 'can_contrats_objectifs'],
-  // 10/12/2026 : construction du budget, réservée à la direction
-  ['/budget', 'can_contrats_objectifs'],
+  // 10/12/2026 : construction du budget, réservée à la direction ; 11/12/2026 : droit
+  // calculé can_budget (direction, administrateur ou liste nominative budget_acces)
+  ['/budget', 'can_budget'],
   // 26/11/2026 : analyse des ventes & devis (droit dédié)
   ['/analyse-ventes', 'can_analyse_ventes'],
   ['/objectifs', 'can_objectifs'],
@@ -518,6 +523,7 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
     // Réunion Piliers (19/11/2026) : droit nominatif tenu dans piliers_membres.
     let canPiliers = false
     let canHitachi = false
+    let canBudget = false
     if (result.email) {
       const { data: membre, error: piliersError } = await supabase.rpc('piliers_suis_membre')
       if (piliersError) console.error('ACCESS - piliers_suis_membre', piliersError)
@@ -525,12 +531,15 @@ export function AccessProvider({ children }: { children: React.ReactNode }) {
       const { data: hitachi, error: hitachiError } = await supabase.rpc('hitachi_engagement_autorise')
       if (hitachiError) console.error('ACCESS - hitachi_engagement_autorise', hitachiError)
       canHitachi = hitachi === true
+      const { data: budget, error: budgetError } = await supabase.rpc('budget_peut_acceder')
+      if (budgetError) console.error('ACCESS - budget_peut_acceder', budgetError)
+      canBudget = budget === true
     }
     setEmail(result.email)
     // Allocation AirH2O : vue complète + saisie (liste nominative) ou vue agence en lecture
     // (droit can_dashboard ou droit de profil can_allocation_airh2o) — 26/10/2026.
     // Hotline (02/11/2026) : l'expert a aussi la console et les tickets.
-    setRights({ ...result.rights, can_piliers: canPiliers, can_engagement_hitachi: canHitachi, can_hotline: result.rights.can_hotline || result.rights.can_hotline_expert, can_allocation_ro: peutVoirAllocationRo(result.email) || result.rights.can_allocation_airh2o || result.rights.can_dashboard })
+    setRights({ ...result.rights, can_piliers: canPiliers, can_engagement_hitachi: canHitachi, can_budget: canBudget, can_hotline: result.rights.can_hotline || result.rights.can_hotline_expert, can_allocation_ro: peutVoirAllocationRo(result.email) || result.rights.can_allocation_airh2o || result.rights.can_dashboard })
     setLoading(false)
   }, [])
 

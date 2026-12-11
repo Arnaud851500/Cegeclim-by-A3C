@@ -235,7 +235,7 @@ export const NAV_BLOCS: NavBloc[] = [
     iconBg: 'rgba(255,255,255,0.18)',
     pages: [
       { label: 'Suivi agences – commerciaux', path: '/suivi-agences', activeLabel: 'Suivi agences – commerciaux', accessKey: 'can_suivi_agences', description: 'CA facturé N-2 / N-1 / N par agence et collaborateur, évolution vs N-1 et vs entreprise, croix de positionnement trimestrielle, fiche détaillée — limité aux agences / collaborateurs autorisés.' },
-      { label: 'Construction du budget', path: '/budget', activeLabel: 'Construction du budget', accessKey: 'can_contrats_objectifs', description: 'Budget de CA de l’année suivante par famille : atterrissage de l’année (facturé, expédié, reste à sortir), évolution à ISO périmètre, agences, résorption du carnet de commandes, nouveaux départements, grands comptes, puis budget achats et part Hitachi. Scénarios partagés.' },
+      { label: 'Construction du budget', path: '/budget', activeLabel: 'Construction du budget', accessKey: 'can_budget', description: 'Budget de CA de l’année suivante par famille : atterrissage de l’année (facturé, expédié, reste à sortir), évolution à ISO périmètre, agences, résorption du carnet de commandes, nouveaux départements, grands comptes, puis budget achats et part Hitachi. Scénarios partagés.' },
       { label: 'Contrats d’objectifs', path: '/objectifs/contrats', activeLabel: 'Contrats d’objectifs', accessKey: 'can_contrats_objectifs', description: 'Contrat d’objectifs signé par chaque commercial : objectif CA, commission sur marge, avances, primes annuelles. Le commercial voit sa fiche ; la direction modifie, évalue et importe le classeur.' },
     ],
   },
