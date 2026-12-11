@@ -8,7 +8,7 @@
  * Part de l'atterrissage de l'année N par famille (facturé + expédié non facturé
  * + reste à sortir au 31/12), puis ajoute levier par levier : évolution à ISO
  * périmètre, développement d'agences, résorption du carnet de commandes accumulé,
- * nouveaux départements, grands comptes. Contrôle de cohérence : commandes
+ * nouveaux départements, transferts grands comptes Hitachi. Contrôle de cohérence : commandes
  * implicites N+1 vs N. Puis budget achats à ISO stock et part Hitachi.
  * Hypothèses partagées par scénario nommé (table budget_hypotheses).
  *
@@ -32,9 +32,17 @@ import {
   type Scenario,
 } from '@/lib/budget'
 
-const VERT = '#00463C'
-const LIME = '#E6F5C8'
-const MENTHE = '#7FD8B9'
+
+/** Palettes du bandeau (pont + chiffres clés), au choix de l'utilisateur, mémorisées dans le navigateur. */
+type Palette = { nom: string; fond: string; titre: string; doux: string; trait: string; total: string; pas: string; chiffre: string; bouton: string }
+const PALETTES: Record<string, Palette> = {
+  marine: { nom: 'Bleu nuit', fond: '#0F2A4A', titre: '#FFFFFF', doux: '#B8CBE0', trait: '#4E6F94', total: '#E8EEF6', pas: '#5DB2F0', chiffre: '#FFFFFF', bouton: '#0F2A4A' },
+  ardoise: { nom: 'Ardoise', fond: '#1F2730', titre: '#FFFFFF', doux: '#C3CCD6', trait: '#56626F', total: '#E9EDF1', pas: '#F2B84B', chiffre: '#F2B84B', bouton: '#1F2730' },
+  clair: { nom: 'Clair', fond: '#FFFFFF', titre: '#13233A', doux: '#5A6878', trait: '#CBD3DC', total: '#1F3A5F', pas: '#3B8FD9', chiffre: '#1F3A5F', bouton: '#1F3A5F' },
+  sable: { nom: 'Sable', fond: '#F3EEE4', titre: '#1E2B38', doux: '#5E6670', trait: '#CFC6B5', total: '#2E4A62', pas: '#C7782C', chiffre: '#2E4A62', bouton: '#2E4A62' },
+  vert: { nom: 'Vert', fond: '#00463C', titre: '#FFFFFF', doux: '#CFE3DA', trait: '#4F8A7D', total: '#E6F5C8', pas: '#7FD8B9', chiffre: '#E6F5C8', bouton: '#00463C' },
+}
+const CLE_PALETTE = 'budget-palette'
 const CORAIL = '#E5533D'
 const carte = 'rounded-2xl border border-[#E2DFD8] bg-white p-5'
 
@@ -68,9 +76,9 @@ function Champ({ value, onChange, step = 1, width = '5.2em', label, accent = fal
 }
 
 /** Pont 2026 → 2027 en cascade, axe tronqué pour rendre les étapes lisibles. */
-function Pont({ etapes }: { etapes: { label: string; court: string; v: number; total?: boolean }[] }) {
+function Pont({ etapes, p }: { etapes: { label: string; court: string; v: number; total?: boolean }[]; p: Palette }) {
   const ref = useRef<HTMLDivElement>(null)
-  const [taille, setTaille] = useState({ w: 900, h: 320 })
+  const [taille, setTaille] = useState({ w: 1200, h: 360 })
   useEffect(() => {
     const el = ref.current
     if (!el) return
@@ -80,7 +88,7 @@ function Pont({ etapes }: { etapes: { label: string; court: string; v: number; t
   }, [])
   const { w: W, h: H } = taille
   const petit = W < 560
-  const mT = 28, mB = 46, mL = 8, mR = 8
+  const mT = 28, mB = petit ? 46 : 64, mL = 8, mR = 8
   const barres = etapes.reduce<(typeof etapes[number] & { a: number; b: number })[]>((acc, e) => {
     const prec = acc.length ? acc[acc.length - 1].b : 0
     acc.push(e.total ? { ...e, a: 0, b: e.v } : { ...e, a: prec, b: prec + e.v })
@@ -94,7 +102,7 @@ function Pont({ etapes }: { etapes: { label: string; court: string; v: number; t
   const bw = (W - mL - mR) / barres.length
   const gap = bw * 0.22
   return (
-    <div ref={ref} className="relative h-[320px] w-full">
+    <div ref={ref} className="relative h-[320px] w-full xl:h-[380px]">
       <svg width={W} height={H} className="absolute inset-0" role="img" aria-label="Pont du chiffre d'affaires">
         {barres.map((b, i) => {
           const x = mL + i * bw + gap / 2
@@ -103,19 +111,21 @@ function Pont({ etapes }: { etapes: { label: string; court: string; v: number; t
           const bot = b.total ? H - mB : y(Math.min(b.a, b.b))
           return (
             <g key={b.label}>
-              <rect x={x} y={top} width={w} height={Math.max(2, bot - top)} rx={2} fill={b.total ? LIME : b.v < 0 ? CORAIL : MENTHE} />
-              {i < barres.length - 1 && <line x1={x + w} x2={x + bw} y1={y(b.b)} y2={y(b.b)} stroke="#8FB8AA" strokeDasharray="3 3" />}
-              <text x={x + w / 2} y={top - 8} textAnchor="middle" fill="#fff" fontWeight={600} fontSize={petit ? 12 : 14}>
+              <rect x={x} y={top} width={w} height={Math.max(2, bot - top)} rx={2} fill={b.total ? p.total : b.v < 0 ? CORAIL : p.pas} />
+              {i < barres.length - 1 && <line x1={x + w} x2={x + bw} y1={y(b.b)} y2={y(b.b)} stroke={p.trait} strokeDasharray="3 3" />}
+              <text x={x + w / 2} y={top - 8} textAnchor="middle" fill={p.titre} fontWeight={600} fontSize={petit ? 12 : 14}>
                 {b.total ? M(b.v) : sk(b.v)}
               </text>
-              <text x={x + w / 2} y={H - mB + 20} textAnchor="middle" fill="#CFE3DA" fontSize={petit ? 11 : 13}>
-                {petit ? b.court : b.label}
+              <text x={x + w / 2} y={H - mB + 20} textAnchor="middle" fill={p.doux} fontSize={petit ? 11 : 13}>
+                {(petit ? [b.court] : b.label.split('\n')).map((ligne, j) => (
+                  <tspan key={j} x={x + w / 2} dy={j === 0 ? 0 : 16}>{ligne}</tspan>
+                ))}
               </text>
             </g>
           )
         })}
-        <line x1={mL} x2={W - mR} y1={H - mB} y2={H - mB} stroke="#8FB8AA" />
-        <text x={W - mR} y={H - 6} textAnchor="end" fill="#A9C9BD" fontSize={12}>
+        <line x1={mL} x2={W - mR} y1={H - mB} y2={H - mB} stroke={p.trait} />
+        <text x={W - mR} y={H - 6} textAnchor="end" fill={p.doux} fontSize={12}>
           Axe tronqué à {M(y0)} · étapes en k€
         </text>
       </svg>
@@ -125,7 +135,9 @@ function Pont({ etapes }: { etapes: { label: string; court: string; v: number; t
 
 export default function BudgetPage() {
   const anneeCourante = new Date().getFullYear()
-  const [anneeBase, setAnneeBase] = useState(new Date().getMonth() >= 6 ? anneeCourante : anneeCourante - 1)
+  // Base = l'année qui se termine (jusqu'en juin, l'année précédente). Pas de choix d'une année passée :
+  // l'expédié et le carnet sont ceux du jour, ils n'ont de sens que pour l'année en cours de clôture.
+  const anneeBase = new Date().getMonth() >= 6 ? anneeCourante : anneeCourante - 1
   const anneeBudget = anneeBase + 1
   const [base, setBase] = useState<BaseBudget | null>(null)
   const [h, setH] = useState<Hypotheses | null>(null)
@@ -136,6 +148,19 @@ export default function BudgetPage() {
   const [erreur, setErreur] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [agenceAjout, setAgenceAjout] = useState('')
+  const [cleP, setCleP] = useState<string>(() => {
+    try {
+      const v = typeof window !== 'undefined' ? window.localStorage.getItem(CLE_PALETTE) : null
+      return v && PALETTES[v] ? v : 'marine'
+    } catch {
+      return 'marine'
+    }
+  })
+  const pal = PALETTES[cleP] ?? PALETTES.marine
+  const choisirPalette = (cle: string) => {
+    setCleP(cle)
+    try { window.localStorage.setItem(CLE_PALETTE, cle) } catch { /* navigateur sans stockage */ }
+  }
 
   const charger = useCallback(async () => {
     setChargement(true)
@@ -219,7 +244,7 @@ export default function BudgetPage() {
       ...res.lignes.map((l) => [l.famille, r(l.facture), r(l.expedie), r(l.sortie), r(l.atterrissage), r(l.carnetDebut), r(l.carnetFin), r(l.varCarnet), r(l.commandesN)]),
     ]
     const t2 = [
-      ['Famille', `Atterrissage ${anneeBase}`, 'Évolution ISO %', 'Effet ISO', 'Agences', 'Excès de carnet', 'Résorption %', 'Boni portefeuille', 'Nouveaux départements', 'Grands comptes', `Budget ${anneeBudget}`, `Commandes ${anneeBudget} implicites`, 'Taux de marge', `Achats ${anneeBudget}`, 'Part Hitachi', `Achats Hitachi ${anneeBudget}`],
+      ['Famille', `Atterrissage ${anneeBase}`, 'Évolution ISO %', 'Effet ISO', 'Développement agence', 'Excès de carnet', 'Résorption %', 'Boni portefeuille', 'Nouveaux départements', 'Transferts grands comptes Hitachi', `Budget ${anneeBudget}`, `Commandes ${anneeBudget} implicites`, 'Taux de marge', `Achats ${anneeBudget}`, 'Part Hitachi', `Achats Hitachi ${anneeBudget}`],
       ...res.lignes.map((l) => [l.famille, r(l.atterrissage), h.evolution[l.famille] ?? 0, r(l.effetIso), r(l.agences), r(l.exces), resorptionEffective(l, h.resorption[l.famille] ?? 0), r(l.boni), r(l.depts), r(l.grandsComptes), r(l.budget), r(l.commandesN1), Math.round(l.tauxMarge * 1000) / 10, r(l.achats), Math.round(l.partHitachi * 100), r(l.achats * l.partHitachi)]),
     ]
     const wb = XLSX.utils.book_new()
@@ -243,10 +268,10 @@ export default function BudgetPage() {
   const etapes = [
     { label: `Atterrissage ${anneeBase}`, court: String(anneeBase), v: T.atterrissage, total: true },
     { label: 'Marché ISO', court: 'Marché', v: T.effetIso },
-    { label: 'Agences', court: 'Agences', v: T.agences },
+    { label: 'Développement\nagence', court: 'Agences', v: T.agences },
     { label: 'Portefeuille', court: 'Carnet', v: T.boni },
-    { label: 'Nouveaux dépts', court: 'Dépts', v: T.depts },
-    { label: 'Grands comptes', court: 'GC', v: T.grandsComptes },
+    { label: 'Nouveaux\ndépartements', court: 'Dépts', v: T.depts },
+    { label: 'Transferts grands\ncomptes Hitachi', court: 'GC Hitachi', v: T.grandsComptes },
     { label: `Budget ${anneeBudget}`, court: String(anneeBudget), v: T.budget, total: true },
   ]
   const annees = [3, 2, 1].map((d) => String(anneeBase - d))
@@ -260,31 +285,42 @@ export default function BudgetPage() {
   const mixTotal = (m: Record<string, number>) => lignes.reduce((a, l) => a + (m[l.famille] ?? 0), 0)
 
   return (
-    <div className="mx-auto max-w-[1280px] space-y-6 p-4 text-[#0D1F1A] md:p-6">
+    <div className="mx-auto w-full max-w-[1920px] space-y-6 p-4 text-[#0D1F1A] md:p-6 xl:px-10">
       {/* En-tête : finding + pont */}
-      <section className="rounded-2xl p-5 text-white md:p-7" style={{ background: VERT }}>
+      <section className="rounded-2xl border p-5 md:p-7" style={{ background: pal.fond, color: pal.titre, borderColor: pal.fond === '#FFFFFF' ? '#E2DFD8' : pal.fond }}>
         <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
-          <div className="max-w-3xl">
+          <div className="max-w-5xl">
             <h1 className="text-[28px] font-bold leading-tight tracking-tight md:text-[38px]">
               Budget {anneeBudget} à {M(T.budget)} ({pc(T.budget / T.atterrissage - 1)}), dont {M(T.boni)} tirés du carnet accumulé en {anneeBase}
             </h1>
-            <p className="mt-2 text-[15px] text-[#CFE3DA]">
+            <p className="mt-2 text-[15px]" style={{ color: pal.doux }}>
               Atterrissage {anneeBase} = facturé + expédié non facturé + reste à sortir d’ici le 31/12, par famille. Dernière facture : {fmtDate(base.derniere_facture)} · photo du portefeuille : {fmtDate(base.photo)}.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2 text-[14px]">
-            <label className="text-[#CFE3DA]" htmlFor="anneeBase">Base</label>
-            <select id="anneeBase" value={anneeBase} onChange={(e) => setAnneeBase(Number(e.target.value))} className="rounded-md px-2 py-1.5 text-[#0D1F1A]">
-              {[anneeCourante - 1, anneeCourante].map((a) => <option key={a} value={a}>{a} → {a + 1}</option>)}
-            </select>
+          <div className="flex flex-wrap items-center gap-2 text-[14px]" role="radiogroup" aria-label="Couleurs du bandeau">
+            <span style={{ color: pal.doux }}>Couleurs</span>
+            {Object.entries(PALETTES).map(([cle, x]) => (
+              <button
+                key={cle}
+                role="radio"
+                aria-checked={cle === cleP}
+                title={x.nom}
+                onClick={() => choisirPalette(cle)}
+                className="flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[13px]"
+                style={{ borderColor: cle === cleP ? pal.titre : pal.trait, color: pal.titre, background: cle === cleP ? `${pal.trait}55` : 'transparent' }}
+              >
+                <span className="inline-block h-3.5 w-3.5 rounded-full border" style={{ background: x.fond, borderColor: x.trait }} />
+                {x.nom}
+              </button>
+            ))}
           </div>
         </div>
-        <Pont etapes={etapes} />
-        <div className="mt-2 grid grid-cols-2 gap-y-3 border-t border-[#2F6B5F] pt-3 sm:grid-cols-5">
+        <Pont etapes={etapes} p={pal} />
+        <div className="mt-2 grid grid-cols-2 gap-y-3 border-t pt-3 sm:grid-cols-5" style={{ borderColor: pal.trait }}>
           {[[M(T.atterrissage), `Atterrissage ${anneeBase}`], [M(T.budget), `Budget ${anneeBudget}`], [pc(T.budget / T.atterrissage - 1), 'Évolution totale'], [`${sk(T.boni)} k€`, 'dont boni portefeuille'], [M(T.achatsHitachi), `Achats Hitachi ${anneeBudget}`]].map(([v, l]) => (
             <div key={l}>
-              <div className="text-[26px] font-bold leading-tight whitespace-nowrap" style={{ color: LIME }}>{v}</div>
-              <div className="text-[13px] text-[#CFE3DA]">{l}</div>
+              <div className="text-[26px] font-bold leading-tight whitespace-nowrap" style={{ color: pal.chiffre }}>{v}</div>
+              <div className="text-[13px]" style={{ color: pal.doux }}>{l}</div>
             </div>
           ))}
         </div>
@@ -297,7 +333,7 @@ export default function BudgetPage() {
           {!scenarios.some((s) => s.nom === nom) && <option value="">{nom} (non enregistré)</option>}
           {scenarios.map((s) => <option key={s.id} value={s.nom}>{s.nom}</option>)}
         </select>
-        <button onClick={() => enregistrer(nom)} className="rounded-md px-3 py-1.5 font-semibold text-white" style={{ background: VERT }}>Enregistrer</button>
+        <button onClick={() => enregistrer(nom)} className="rounded-md px-3 py-1.5 font-semibold text-white" style={{ background: pal.bouton }}>Enregistrer</button>
         <button onClick={() => { const n = window.prompt('Nom du nouveau scénario', `${nom} bis`); if (n) void enregistrer(n) }} className="rounded-md border border-[#00725F] px-3 py-1.5 font-semibold text-[#00725F]">Enregistrer sous…</button>
         {scenarios.some((s) => s.nom === nom) && <button onClick={supprimer} className="rounded-md border border-[#CFCAC0] px-3 py-1.5 text-[#53665F]">Supprimer</button>}
         <button onClick={() => { setH(hypothesesParDefaut(base)); setModifie(true) }} className="rounded-md border border-[#CFCAC0] px-3 py-1.5 text-[#53665F]">Hypothèses de départ</button>
@@ -405,7 +441,7 @@ export default function BudgetPage() {
         <div className="mt-3 overflow-x-auto rounded-lg border border-[#E2DFD8]">
           <table className="w-full border-collapse text-[14px]">
             <thead><tr>
-              <th className={`${th} sticky left-0 text-left`}>Famille</th><th className={th}>Atterrissage {anneeBase}</th><th className={th}>Repère {String(anneeBase).slice(2)}/{String(anneeBase - 1).slice(2)} {periode}</th><th className={th}>Évolution ISO %</th><th className={th}>Effet ISO</th><th className={th}>Agences</th><th className={th}>Variation carnet {anneeBase}</th><th className={th}>Excès de carnet</th><th className={th}>Résorption %</th><th className={th}>Boni portefeuille (k€)</th><th className={th}>Nouveaux dépts</th><th className={th}>Grands comptes</th><th className={`${th} bg-[#E3F1EA]`}>Budget {anneeBudget}</th><th className={th}>vs {anneeBase}</th><th className={th}>Commandes {anneeBudget} vs {anneeBase}</th>
+              <th className={`${th} sticky left-0 text-left`}>Famille</th><th className={th}>Atterrissage {anneeBase}</th><th className={th}>Repère {String(anneeBase).slice(2)}/{String(anneeBase - 1).slice(2)} {periode}</th><th className={th}>Évolution ISO %</th><th className={th}>Effet ISO</th><th className={th}>Développement agence</th><th className={th}>Variation carnet {anneeBase}</th><th className={th}>Excès de carnet</th><th className={th}>Résorption %</th><th className={th}>Boni portefeuille (k€)</th><th className={th}>Nouveaux dépts</th><th className={th}>Transferts GC Hitachi</th><th className={`${th} bg-[#E3F1EA]`}>Budget {anneeBudget}</th><th className={th}>vs {anneeBase}</th><th className={th}>Commandes {anneeBudget} vs {anneeBase}</th>
             </tr></thead>
             <tbody>
               {lignes.map((l) => {
@@ -464,7 +500,7 @@ export default function BudgetPage() {
       </section>
 
       {/* 4. Leviers */}
-      <section className="grid gap-6 md:grid-cols-2">
+      <section className="grid gap-6 md:grid-cols-2 2xl:grid-cols-4">
         <div className={carte}>
           <h3 className="text-[18px] font-bold">Développement d’agences</h3>
           <p className="mb-2 text-[13px] text-[#53665F]">Croissance <b>en plus</b> de l’hypothèse marché, appliquée au CA {anneeBase} de l’agence dans chaque famille.</p>
@@ -507,15 +543,15 @@ export default function BudgetPage() {
         </div>
 
         <div className={carte}>
-          <h3 className="text-[18px] font-bold">Grands comptes tertiaires</h3>
+          <h3 className="text-[18px] font-bold">Transferts grands comptes Hitachi</h3>
           <div className="my-2 flex flex-wrap items-center gap-2 text-[14px] text-[#53665F]">
-            CA additionnel {anneeBudget} <Champ label="CA grands comptes" value={h.grandsComptes.montantK} step={50} width="6.5em" onChange={(v) => maj((x) => ({ ...x, grandsComptes: { ...x.grandsComptes, montantK: v } }))} /> k€
+            CA transféré en {anneeBudget} <Champ label="CA transferts grands comptes Hitachi" value={h.grandsComptes.montantK} step={50} width="6.5em" onChange={(v) => maj((x) => ({ ...x, grandsComptes: { ...x.grandsComptes, montantK: v } }))} /> k€
           </div>
           <p className="text-[13px] text-[#53665F]">Familles concernées (%) · total {mixTotal(h.grandsComptes.mix)} %</p>
           <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 sm:grid-cols-3">
             {lignes.map((l) => (
               <label key={l.famille} className="flex items-center justify-between gap-2 text-[14px]">{l.famille}
-                <Champ label={`Part ${l.famille} grands comptes`} value={h.grandsComptes.mix[l.famille] ?? 0} step={5} width="4.4em" onChange={(v) => maj((x) => ({ ...x, grandsComptes: { ...x.grandsComptes, mix: { ...x.grandsComptes.mix, [l.famille]: v } } }))} />
+                <Champ label={`Part ${l.famille} transferts grands comptes Hitachi`} value={h.grandsComptes.mix[l.famille] ?? 0} step={5} width="4.4em" onChange={(v) => maj((x) => ({ ...x, grandsComptes: { ...x.grandsComptes, mix: { ...x.grandsComptes.mix, [l.famille]: v } } }))} />
               </label>
             ))}
           </div>
