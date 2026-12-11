@@ -1188,6 +1188,20 @@ type ControleRow = {
   blg_livraison_principale_no: string | null
   sage_adresse_livraison_principale: string | null
   blg_adresse_livraison_principale: string | null
+  // Contacts par rôle — chaque entrée « Nom · e-mail · téléphone(s) ».
+  // CERFA : SAGE service CERFA ↔ BLG fonction « cerfa ».
+  sage_contacts_cerfa: string[] | null
+  blg_contacts_cerfa: string[] | null
+  // Facturation : SAGE n'a pas de contact de facturation → candidats = services
+  // FACTURE EMAIL / ADMINISTRATIF COMPTABLE / CERFA (suffixés du service) ;
+  // BLG = « Contacts de facturation » de la gestion (division).
+  sage_contacts_facturation: string[] | null
+  blg_contacts_facturation: string[] | null
+  // Télécommunication : onglet Télécommunication SAGE (e-mail, tél., fax, site)
+  // ↔ contacts BLG dont la fonction contient « commande » (info commande).
+  sage_telecommunication: string | null
+  sage_email: string | null
+  blg_contacts_commande: string[] | null
 }
 
 type Domaine = 'client' | 'article' | 'devis' | 'facture'
@@ -1231,7 +1245,13 @@ function nouvelleCondition(): FiltreCondition {
 function formatCellValue(v: unknown): string {
   if (v === null || v === undefined || v === '') return '—'
   if (typeof v === 'boolean') return v ? 'Oui' : 'Non'
-  if (Array.isArray(v)) return v.length ? v.map((x) => (typeof x === 'object' ? JSON.stringify(x) : String(x))).join(', ') : '—'
+  if (Array.isArray(v)) {
+    if (!v.length) return '—'
+    const items = v.map((x) => (typeof x === 'object' ? JSON.stringify(x) : String(x)))
+    // Contacts par rôle (« Nom · e-mail · tél. ») : séparateur distinct des
+    // virgules internes (plusieurs e-mails / téléphones BLG).
+    return items.join(items.some((x) => x.includes(' · ')) ? ' | ' : ', ')
+  }
   if (typeof v === 'object') return JSON.stringify(v)
   return String(v)
 }
@@ -1670,6 +1690,70 @@ function comparerContacts(sage: string[] | null, blg: string[] | null): Resultat
   return 'ok'
 }
 
+/** Contacts par rôle (CERFA, facturation, commande) : entrée « Nom · e-mail ·
+ * téléphone(s) » produite par la vue. Le nom SAGE de la liste facturation est
+ * suffixé du service « (CERFA) », retiré ici. */
+type ContactRole = { brut: string; nom: string; emails: string[] }
+function parserContactRole(brut: string): ContactRole {
+  const nom = brut.split(' · ')[0].replace(/\s*\([^)]*\)\s*$/, '').trim()
+  const emails = (brut.match(/[^\s,;·<>()|]+@[^\s,;·<>()|]+/g) || []).map((e) => e.toLowerCase())
+  return { brut, nom, emails }
+}
+/** Deux contacts se correspondent s'ils partagent un e-mail ou si leurs noms
+ * sont équivalents (ordre libre, une lettre d'écart tolérée). */
+function contactsRoleCorrespondent(a: ContactRole, b: ContactRole): boolean {
+  if (a.emails.some((e) => b.emails.includes(e))) return true
+  if (a.nom === '(sans nom)' || b.nom === '(sans nom)') return false
+  return nomsEquivalents(a.nom, b.nom)
+}
+function rapprocherContactsRole(sage: string[] | null, blg: string[] | null) {
+  const ls = (sage || []).map(parserContactRole)
+  const lb = (blg || []).map(parserContactRole)
+  const sageManquants = ls.filter((c) => !lb.some((b) => contactsRoleCorrespondent(c, b))).map((c) => c.brut)
+  const blgEnPlus = lb.filter((b) => !ls.some((c) => contactsRoleCorrespondent(c, b))).map((b) => b.brut)
+  return { sageManquants, blgEnPlus }
+}
+
+/** Contacts CERFA : rouge si un contact CERFA SAGE n'a pas d'équivalent CERFA
+ * dans BLG (ou si BLG n'en a aucun), orange si BLG a des contacts CERFA en
+ * plus (ou s'il n'y en a pas dans SAGE), vert sinon. */
+function comparerContactsCerfa(r: ControleRow): ResultatComparaison {
+  const s = r.sage_contacts_cerfa || []
+  const b = r.blg_contacts_cerfa || []
+  if (s.length === 0) return 'partiel'
+  if (b.length === 0) return 'ecart'
+  const { sageManquants, blgEnPlus } = rapprocherContactsRole(s, b)
+  if (sageManquants.length > 0) return 'ecart'
+  return blgEnPlus.length > 0 ? 'partiel' : 'ok'
+}
+
+/** Contact de facturation : SAGE n'a pas de contact de facturation explicite ;
+ * chaque contact de facturation BLG doit correspondre à un contact SAGE des
+ * services FACTURE EMAIL / ADMINISTRATIF COMPTABLE / CERFA.
+ *  - aucun contact de facturation BLG alors que SAGE a des candidats → rouge ;
+ *  - un contact de facturation BLG sans correspondance SAGE → rouge ;
+ *  - aucun candidat SAGE → orange ; sinon vert. */
+function comparerContactsFacturation(r: ControleRow): ResultatComparaison {
+  const s = r.sage_contacts_facturation || []
+  const b = r.blg_contacts_facturation || []
+  if (s.length === 0) return 'partiel'
+  if (b.length === 0) return 'ecart'
+  return rapprocherContactsRole(s, b).blgEnPlus.length > 0 ? 'ecart' : 'ok'
+}
+
+/** Télécommunication SAGE ↔ contact « commande » BLG : l'info commande doit
+ * être portée dans BLG par un contact dont la fonction contient « commande ».
+ *  - aucun contact commande dans BLG → rouge ;
+ *  - un contact commande porte l'e-mail de l'onglet Télécommunication → vert ;
+ *  - contact commande présent mais e-mail différent / e-mail SAGE vide → orange. */
+function comparerTelecomCommande(r: ControleRow): ResultatComparaison {
+  const b = (r.blg_contacts_commande || []).map(parserContactRole)
+  if (b.length === 0) return 'ecart'
+  const email = safeText(r.sage_email).toLowerCase()
+  if (!email) return 'partiel'
+  return b.some((c) => c.emails.includes(email)) ? 'ok' : 'partiel'
+}
+
 /** Adresse de livraison principale : SAGE et BLG désignent la même adresse
  * dès que le n° d'adresse concorde (li_principal SAGE ↔ mainDelivery BLG,
  * référence BLG "<tiers>-<li_no>-liv"). Le libellé n'est pas comparé : BLG
@@ -1704,6 +1788,9 @@ type PaireExport = {
   comparer?: (r: ControleRow) => ResultatComparaison
   /** Champ numérique : une valeur absente vaut 0 (0 ↔ vide = identique). */
   numerique?: boolean
+  /** La règle `comparer` décide aussi quand une valeur manque d'un côté
+   * (ex. contact CERFA présent dans SAGE mais absent de BLG = écart rouge). */
+  comparerSiVide?: boolean
 }
 
 
@@ -1809,6 +1896,18 @@ const EXPORT_PAIRES_COMPARAISON: PaireExport[] = [
   {
     numeroSage: 38, labelSage: 'Contacts (liste)', sageKey: 'sage_contacts_liste', numeroBlg: null, labelBlg: 'Contacts (liste)', blgKey: 'blg_contacts_liste', compareStrict: true,
     comparer: (r) => comparerContacts(r.sage_contacts_liste, r.blg_contacts_liste),
+  },
+  {
+    numeroSage: null, labelSage: 'Contacts CERFA', sageKey: 'sage_contacts_cerfa', numeroBlg: null, labelBlg: 'Contacts fonction « cerfa »', blgKey: 'blg_contacts_cerfa', compareStrict: true, comparerSiVide: true,
+    comparer: comparerContactsCerfa,
+  },
+  {
+    numeroSage: null, labelSage: 'Contact de facturation', sageKey: 'sage_contacts_facturation', numeroBlg: null, labelBlg: 'Contacts de facturation (gestion)', blgKey: 'blg_contacts_facturation', compareStrict: true, comparerSiVide: true,
+    comparer: comparerContactsFacturation,
+  },
+  {
+    numeroSage: null, labelSage: 'Télécommunication', sageKey: 'sage_telecommunication', numeroBlg: null, labelBlg: 'Contact « commande »', blgKey: 'blg_contacts_commande', compareStrict: true, comparerSiVide: true,
+    comparer: comparerTelecomCommande,
   },
 ]
 
@@ -2006,13 +2105,19 @@ function evaluerPaire(p: PaireExport, r: ControleRow, blgMaitre?: Set<string>): 
   if (!p.compareStrict) return 'affichage'
   // Champs numériques : "rien" vaut 0 des deux côtés (0 ↔ vide = identique),
   // donc pas d'orange "donnée manquante" — on passe directement à la règle.
-  if (p.numerique && p.comparer) return p.comparer(r)
+  if ((p.numerique || p.comparerSiVide) && p.comparer) return p.comparer(r)
   if (sVide || bVide) return 'partiel'
   if (p.comparer) return p.comparer(r)
   return normaliserPourExport(sv) === normaliserPourExport(bv) ? 'ok' : 'ecart'
 }
 
 type EvaluationsTiers = Record<string, Evaluation> // clé = sageKey de la paire
+
+function evaluerTiers(r: ControleRow, blgMaitre?: Set<string>): EvaluationsTiers {
+  const ev: EvaluationsTiers = {}
+  EXPORT_PAIRES_COMPARAISON.forEach((p) => { ev[p.sageKey] = evaluerPaire(p, r, blgMaitre) })
+  return ev
+}
 
 /** Nombre max de lignes rendues dans le tableau (le jeu complet reste chargé pour les compteurs et l'export). */
 const LIMITE_AFFICHAGE = 500
@@ -2087,6 +2192,90 @@ function ContactsRapprochement({ sage, blg }: { sage: string[] | null; blg: stri
   )
 }
 
+/** Bloc « contacts par rôle » de la fenêtre flottante (CERFA, facturation,
+ * commande) : listes SAGE / BLG côte à côte, avec les contacts sans
+ * correspondance de l'autre côté surlignés. */
+function ContactsRoleRapprochement({ titre, aide, sage, blg, resultat, sageSansEquivalent, blgSansEquivalent }: {
+  titre: string
+  aide: string
+  sage: string[]
+  blg: string[]
+  resultat: Evaluation
+  sageSansEquivalent: string[]
+  blgSansEquivalent: string[]
+}) {
+  const st = EVAL_STYLE[resultat]
+  const ligne = (c: string, i: number, signale: boolean, libelle: string, couleur: 'rouge' | 'orange') => (
+    <li key={i} className={`rounded px-2 py-0.5 ${signale ? (couleur === 'rouge' ? 'bg-red-50 font-semibold text-red-800' : 'bg-orange-50 text-orange-800') : 'text-[#111820]'}`}>
+      {c}
+      {signale && <span className={`ml-1 text-[10px] font-bold ${couleur === 'rouge' ? 'text-red-600' : 'text-orange-600'}`}>{libelle}</span>}
+    </li>
+  )
+  return (
+    <div className="mt-4 border-t border-[#E5E1D8] pt-3">
+      <div className="mb-1 flex flex-wrap items-center gap-2">
+        <div className="text-[10px] font-bold uppercase tracking-wide text-[#8A8474]">{titre} — {sage.length} SAGE / {blg.length} BLG</div>
+        <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${st.cellule}`}>{st.libelle}</span>
+      </div>
+      <p className="mb-2 text-[11px] text-[#8A8474]">{aide}</p>
+      <div className="grid grid-cols-2 gap-4 text-[12px]">
+        <div>
+          <div className="mb-1 font-semibold text-[#3A362E]">SAGE</div>
+          <ul className="space-y-0.5">
+            {sage.map((c, i) => ligne(c, i, sageSansEquivalent.includes(c), 'absent de BLG', 'rouge'))}
+            {sage.length === 0 && <li className="text-[#B3AD9E]">—</li>}
+          </ul>
+        </div>
+        <div>
+          <div className="mb-1 font-semibold text-[#3A362E]">BLG</div>
+          <ul className="space-y-0.5">
+            {blg.map((c, i) => ligne(c, i, blgSansEquivalent.includes(c), 'sans équivalent SAGE', 'orange'))}
+            {blg.length === 0 && <li className="text-[#B3AD9E]">—</li>}
+          </ul>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function ContactsParRole({ row, evals }: { row: ControleRow; evals: EvaluationsTiers }) {
+  const cerfa = rapprocherContactsRole(row.sage_contacts_cerfa, row.blg_contacts_cerfa)
+  const factu = rapprocherContactsRole(row.sage_contacts_facturation, row.blg_contacts_facturation)
+  const email = safeText(row.sage_email).toLowerCase()
+  const commande = row.blg_contacts_commande || []
+  return (
+    <>
+      <ContactsRoleRapprochement
+        titre="Contacts CERFA"
+        aide="SAGE : contacts du service CERFA. BLG : contacts liés dont la fonction est « cerfa ». Rapprochement par nom ou e-mail."
+        sage={row.sage_contacts_cerfa || []}
+        blg={row.blg_contacts_cerfa || []}
+        resultat={evals.sage_contacts_cerfa ?? 'vide'}
+        sageSansEquivalent={cerfa.sageManquants}
+        blgSansEquivalent={cerfa.blgEnPlus}
+      />
+      <ContactsRoleRapprochement
+        titre="Contact de facturation"
+        aide="SAGE n'a pas de contact de facturation : candidats = contacts des services FACTURE EMAIL, ADMINISTRATIF COMPTABLE et CERFA. BLG : « Contacts de facturation » de la gestion. Chaque contact de facturation BLG doit correspondre à un candidat SAGE."
+        sage={row.sage_contacts_facturation || []}
+        blg={row.blg_contacts_facturation || []}
+        resultat={evals.sage_contacts_facturation ?? 'vide'}
+        sageSansEquivalent={[]}
+        blgSansEquivalent={factu.blgEnPlus}
+      />
+      <ContactsRoleRapprochement
+        titre="Télécommunication → contact « commande »"
+        aide="SAGE : onglet Télécommunication de la fiche tiers. BLG : contacts dont la fonction contient « commande » — c'est ce contact qui doit porter l'info commande (e-mail de l'onglet Télécommunication)."
+        sage={row.sage_telecommunication ? [row.sage_telecommunication] : []}
+        blg={commande}
+        resultat={evals.sage_telecommunication ?? 'vide'}
+        sageSansEquivalent={commande.length === 0 && row.sage_telecommunication ? [row.sage_telecommunication] : []}
+        blgSansEquivalent={email ? commande.filter((c) => !parserContactRole(c).emails.includes(email)) : []}
+      />
+    </>
+  )
+}
+
 /** Fenêtre flottante : totalité des champs comparés pour un tiers. */
 function ClientComparaisonModal({ row, evals, onClose }: { row: ControleRow; evals: EvaluationsTiers; onClose: () => void }) {
   const { rouge, orange } = compterEcarts(evals)
@@ -2152,7 +2341,10 @@ function ClientComparaisonModal({ row, evals, onClose }: { row: ControleRow; eva
           </table>
 
           {row.statut_appariement === 'apparie' && (
-            <ContactsRapprochement sage={row.sage_contacts_liste} blg={row.blg_contacts_liste} />
+            <>
+              <ContactsRapprochement sage={row.sage_contacts_liste} blg={row.blg_contacts_liste} />
+              <ContactsParRole row={row} evals={evals} />
+            </>
           )}
 
           <div className="mt-4 grid grid-cols-2 gap-x-6 gap-y-1 border-t border-[#E5E1D8] pt-3 text-[12px] md:grid-cols-3">
@@ -2330,8 +2522,14 @@ function OngletComparaison() {
         if (batch.length < pageSize) break
         offset += pageSize
       }
-      setToutes(acc)
+      // La pagination (LIMIT/OFFSET) peut renvoyer deux fois le même tiers si
+      // les données bougent pendant le chargement (synchro BLG en cours) : on
+      // ne garde que la dernière version de chaque tiers.
+      const parTiers = new Map<string, ControleRow>()
+      acc.forEach((r) => parTiers.set(r.numero_tiers, r))
+      setToutes(Array.from(parTiers.values()))
       setLigneActive(null)
+      setClientOuvert((c) => (c ? parTiers.get(c.numero_tiers) ?? c : c))
     } catch (e) {
       if (id === chargementId.current) setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -2378,9 +2576,7 @@ function OngletComparaison() {
   const evaluations = useMemo(() => {
     const m = new Map<string, EvaluationsTiers>()
     toutes.forEach((r) => {
-      const ev: EvaluationsTiers = {}
-      EXPORT_PAIRES_COMPARAISON.forEach((p) => { ev[p.sageKey] = evaluerPaire(p, r, blgMaitre) })
-      m.set(r.numero_tiers, ev)
+      m.set(r.numero_tiers, evaluerTiers(r, blgMaitre))
     })
     return m
   }, [toutes, blgMaitre])
@@ -2908,7 +3104,9 @@ function OngletComparaison() {
       {clientOuvert && (
         <ClientComparaisonModal
           row={clientOuvert}
-          evals={evaluations.get(clientOuvert.numero_tiers) || {}}
+          // Verdict recalculé sur la ligne affichée : la fenêtre ne peut pas
+          // montrer des valeurs d'un chargement et le résultat d'un autre.
+          evals={evaluerTiers(clientOuvert, blgMaitre)}
           onClose={() => setClientOuvert(null)}
         />
       )}
