@@ -368,6 +368,17 @@ export default function BudgetPage() {
       ]
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(t3), 'Par agence')
     }
+    if (stock) {
+      const c = (v: number) => (Number.isFinite(v) ? Math.round(v * 10) / 10 : '')
+      const t4 = [
+        ['Famille', `Stock 01/01/${anneeBase}`, `Coût des ventes ${anneeBase - 1}`, 'Couverture 01/01 (mois)', 'Stock actuel', 'Coût des ventes 12 mois', 'Couverture actuelle (mois)', `Coût des ventes ${anneeBudget}`, `Couverture cible fin ${anneeBudget} (mois)`, `Variation de stock ${anneeBudget}`],
+        ...stock.familles.map((f) => {
+          const o = stockOuverture(f)
+          return [f.famille, o == null ? '' : r(o), r(f.cogsN1), o == null ? '' : c(couvertureMois(o, f.cogsN1)), r(f.stockActuel), r(f.cogs12m), c(couvertureMois(f.stockActuel, f.cogs12m)), r(achatsSansStock[f.famille] ?? 0), h.couvCible?.[f.famille] || '', r((hCalc?.stockK[f.famille] ?? 0) * 1000)]
+        }),
+      ]
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(t4), 'Stock et couverture')
+    }
     XLSX.writeFile(wb, `budget_${anneeBudget}_${nom.replace(/[^\w-]+/g, '_')}.xlsx`)
   }
 
@@ -798,11 +809,102 @@ export default function BudgetPage() {
         </div>
       </section>
 
+      {/* 4 bis. Stock et couverture */}
+      {!vueAgence && (
+        <section className={carte}>
+          <div className="flex flex-wrap items-baseline justify-between gap-3">
+            <h2 className="text-[22px] font-bold tracking-tight">Stock et couverture · Entreprise</h2>
+            <label className={`cursor-pointer rounded-md border border-[#CFCAC0] px-3 py-1.5 text-[14px] text-[#53665F] ${importEnCours ? 'opacity-60' : ''}`}>
+              {importEnCours ? 'Import…' : `Importer le stock au 01/01/${anneeBase} (xlsx, csv)`}
+              <input type="file" accept=".xlsx,.xls,.csv" className="hidden" disabled={importEnCours} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importerFichier(f) }} />
+            </label>
+          </div>
+          <p className="mt-1 max-w-5xl text-[15px] text-[#3A4A44]">
+            Couverture = stock ÷ coût des ventes (CA − marge) × 12, en mois. Stock au 01/01/{anneeBase} : import par référence (valeur du fichier, à défaut quantité × PUMP actuel) ou saisie en k€ par famille, qui prime. Stock actuel : SAGE ({fmtDate(stock?.photoStock ?? null)}).
+            Une <b>couverture cible fin {anneeBudget}</b> fixe la variation de stock du budget achats : stock cible (mois × coût des ventes {anneeBudget}) − stock actuel.
+          </p>
+          {stock?.import.lignes ? (
+            <p className="mt-1 text-[13px] text-[#53665F]">
+              Import : {stock.import.refs.toLocaleString('fr-FR')} références, {stock.import.valoriseFichier === stock.import.lignes ? 'valeur du fichier' : `${stock.import.valoriseFichier} valorisées par le fichier, le reste au PUMP actuel`} · {fmtDate(stock.import.le)}
+              {(() => { const inc = stock.familles.reduce((a, f) => a + f.refsInconnues, 0); const sp = stock.familles.reduce((a, f) => a + f.refsSansPrix, 0); return inc || sp ? ` · ${inc} références inconnues de SAGE, ${sp} sans prix` : '' })()}
+            </p>
+          ) : null}
+          {stockErreur && <p className="mt-2 rounded-md bg-[#FDF1EE] px-3 py-1.5 text-[13px] text-[#7A2A1C]">{stockErreur}</p>}
+          {stock && (
+            <div className="mt-3 overflow-x-auto rounded-lg border border-[#E2DFD8]">
+              <table className="w-full border-collapse text-[14px]">
+                <thead><tr>
+                  <th className={`${th} sticky left-0 text-left`}>Famille</th>
+                  <th className={th}>Stock 01/01/{anneeBase} (k€)</th><th className={th}>Saisie (k€)</th><th className={th}>Coût des ventes {anneeBase - 1}</th><th className={th}>Couverture 01/01 (mois)</th>
+                  <th className={th}>Stock actuel (k€)</th><th className={th}>Variation depuis 01/01</th><th className={th}>Coût des ventes 12 mois</th><th className={th}>Couverture actuelle (mois)</th>
+                  <th className={th}>Coût des ventes {anneeBudget}</th><th className={`${th} bg-[#E3F1EA]`}>Couverture cible fin {anneeBudget} (mois)</th><th className={th}>Stock cible (k€)</th><th className={th}>Variation de stock {anneeBudget} (k€)</th>
+                </tr></thead>
+                <tbody>
+                  {stock.familles.filter((f) => f.famille !== 'Inconnue' || f.refs > 0).map((f) => {
+                    const ouv = stockOuverture(f)
+                    const cv = achatsSansStock[f.famille] ?? 0
+                    const cible = h.couvCible?.[f.famille] ?? 0
+                    const stockCible = cible > 0 ? (cible * cv) / 12 : null
+                    const fmtM = (v: number) => (Number.isFinite(v) ? v.toLocaleString('fr-FR', { maximumFractionDigits: 1 }) : '—')
+                    return (
+                      <tr key={f.famille}>
+                        <td className={td0}>{f.famille}</td>
+                        <td className={td} title={f.ouvertureImport != null ? `Import : ${k(f.ouvertureImport)} k€` : undefined}>{ouv == null ? '—' : k(ouv)}</td>
+                        <td className={td}>
+                          <input
+                            key={`${f.famille}-${f.ouvertureSaisie ?? ''}`}
+                            type="number"
+                            aria-label={`Stock au 01/01 saisi ${f.famille}`}
+                            defaultValue={f.ouvertureSaisie == null ? '' : Math.round(f.ouvertureSaisie / 1000)}
+                            placeholder={f.ouvertureImport == null ? '' : 'import'}
+                            onBlur={(e) => { const v = e.target.value.trim(); const ancien = f.ouvertureSaisie == null ? '' : String(Math.round(f.ouvertureSaisie / 1000)); if (v !== ancien) void saisirOuverture(f.famille, v === '' ? null : num(v)) }}
+                            className="w-[5.2em] rounded-md border border-[#CFCAC0] px-2 py-1 text-right text-[15px] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#00725F]"
+                          />
+                        </td>
+                        <td className={td}>{k(f.cogsN1)}</td>
+                        <td className={`${td} font-semibold`}>{ouv == null ? '—' : fmtM(couvertureMois(ouv, f.cogsN1))}</td>
+                        <td className={td}>{k(f.stockActuel)}</td>
+                        <td className={td} style={{ color: ouv != null ? couleurEvol(-(f.stockActuel - ouv) / Math.max(1, ouv)) : undefined }}>{ouv == null ? '—' : sk(f.stockActuel - ouv)}</td>
+                        <td className={td}>{k(f.cogs12m)}</td>
+                        <td className={`${td} font-semibold`}>{fmtM(couvertureMois(f.stockActuel, f.cogs12m))}</td>
+                        <td className={td}>{k(cv)}</td>
+                        <td className={`${td} bg-[#F1F8F4]`}>
+                          <Champ label={`Couverture cible ${f.famille}`} value={cible} step={0.5} width="4.6em" accent={cible > 0} title="0 = pas de cible : variation de stock saisie dans le budget achats" onChange={(v) => maj((x) => ({ ...x, couvCible: { ...x.couvCible, [f.famille]: Math.max(0, v) } }))} />
+                        </td>
+                        <td className={td}>{stockCible == null ? '—' : k(stockCible)}</td>
+                        <td className={`${td} font-semibold`}>{stockCible == null ? <span className="text-[#8A958F]">{sk((h.stockK[f.famille] ?? 0) * 1000)} saisie</span> : sk(stockCible - f.stockActuel)}</td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+                <tfoot>{(() => {
+                  const F = stock.familles
+                  const ouvT = F.reduce((a, f) => a + (stockOuverture(f) ?? 0), 0)
+                  const avecOuv = F.some((f) => stockOuverture(f) != null)
+                  const n1 = F.reduce((a, f) => a + f.cogsN1, 0), c12 = F.reduce((a, f) => a + f.cogs12m, 0), act = F.reduce((a, f) => a + f.stockActuel, 0)
+                  const cvT = F.reduce((a, f) => a + (achatsSansStock[f.famille] ?? 0), 0)
+                  const varT = F.reduce((a, f) => a + (hCalc?.stockK[f.famille] ?? 0) * 1000, 0)
+                  const fm = (v: number) => (Number.isFinite(v) ? v.toLocaleString('fr-FR', { maximumFractionDigits: 1 }) : '—')
+                  return (
+                    <tr>
+                      <td className={`${tf} sticky left-0 bg-white text-left`}>Total k€</td>
+                      <td className={tf}>{avecOuv ? k(ouvT) : '—'}</td><td className={tf}></td><td className={tf}>{k(n1)}</td><td className={tf}>{avecOuv ? fm(couvertureMois(ouvT, n1)) : '—'}</td>
+                      <td className={tf}>{k(act)}</td><td className={tf}>{avecOuv ? sk(act - ouvT) : '—'}</td><td className={tf}>{k(c12)}</td><td className={tf}>{fm(couvertureMois(act, c12))}</td>
+                      <td className={tf}>{k(cvT)}</td><td className={`${tf} bg-[#F1F8F4]`}>{fm(couvertureMois(act + varT, cvT))}</td><td className={tf}>{k(act + varT)}</td><td className={tf}>{sk(varT)}</td>
+                    </tr>
+                  )
+                })()}</tfoot>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* 5. Achats */}
       <section className={carte}>
         <h2 className="text-[22px] font-bold tracking-tight">5. Budget achats à ISO stock · {titrePerimetre}</h2>
         {bandeauVue}
-        <p className="mt-1 max-w-4xl text-[15px] text-[#3A4A44]">Achats = budget CA × (1 − taux de marge {anneeBase} de la famille <b>hors clients sortants</b>) ± variation de stock voulue : la faible marge d’un client qui ne sera plus servi n’est pas reportée sur {anneeBudget}. Part Hitachi = part du coût des ventes {anneeBase} de la famille sur des articles de marque Hitachi.</p>
+        <p className="mt-1 max-w-4xl text-[15px] text-[#3A4A44]">Achats = budget CA × (1 − taux de marge {anneeBase} de la famille <b>hors clients sortants</b>) ± variation de stock voulue (saisie, ou fixée par la couverture cible) : la faible marge d’un client qui ne sera plus servi n’est pas reportée sur {anneeBudget}. Part Hitachi = part du coût des ventes {anneeBase} de la famille sur des articles de marque Hitachi.</p>
         <div className="mt-3 overflow-x-auto rounded-lg border border-[#E2DFD8]">
           <table className="w-full border-collapse text-[14px]">
             <thead><tr>
@@ -813,14 +915,14 @@ export default function BudgetPage() {
                 <tr key={l.famille}>
                   <td className={td0}>{l.famille}</td><td className={td}>{(l.tauxMarge * 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %</td>
                   <td className={td} style={{ fontWeight: Math.abs(l.tauxMargeHors - l.tauxMarge) > 0.0005 ? 700 : undefined }}>{(l.tauxMargeHors * 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %</td><td className={td}>{k(l.achatsN)}</td>
-                  <td className={td}>{vueAgence ? '—' : <Champ label={`Variation de stock ${l.famille}`} value={h.stockK[l.famille] ?? 0} step={10} onChange={(v) => maj((x) => ({ ...x, stockK: { ...x.stockK, [l.famille]: v } }))} />}</td>
+                  <td className={td}>{vueAgence ? '—' : (h.couvCible?.[l.famille] ?? 0) > 0 ? <span title="Fixée par la couverture cible (section Stock et couverture)">{sk((hCalc?.stockK[l.famille] ?? 0) * 1000)} <span className="text-[12px] text-[#53665F]">cible {h.couvCible[l.famille]} mois</span></span> : <Champ label={`Variation de stock ${l.famille}`} value={h.stockK[l.famille] ?? 0} step={10} onChange={(v) => maj((x) => ({ ...x, stockK: { ...x.stockK, [l.famille]: v } }))} />}</td>
                   <td className={`${td} bg-[#F1F8F4] font-bold`}>{k(l.achats)}</td><td className={td}>{Math.round(l.partHitachi * 100)} %</td><td className={td}>{k(l.achatsN * l.partHitachi)}</td>
                   <td className={`${td} bg-[#F1F8F4] font-bold`}>{k(l.achats * l.partHitachi)}</td><td className={td}>{l.partHitachi > 0 && l.achatsN > 0 ? pc(l.achats / l.achatsN - 1) : ''}</td>
                 </tr>
               ))}
             </tbody>
             <tfoot><tr>
-              <td className={`${tf} sticky left-0 bg-white text-left`}>Total k€</td><td className={tf}>{((1 - T.achatsN / T.atterrissage) * 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %</td><td className={tf}>{T.budget ? ((1 - (T.achats - lignes.reduce((a, l) => a + (vueAgence ? 0 : (h.stockK[l.famille] ?? 0) * 1000), 0)) / T.budget) * 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 }) : '—'} %</td><td className={tf}>{k(T.achatsN)}</td><td className={tf}></td><td className={`${tf} bg-[#F1F8F4]`}>{k(T.achats)}</td><td className={tf}>{T.achats ? Math.round((T.achatsHitachi / T.achats) * 100) : 0} %</td><td className={tf}>{k(T.achatsHitachiN)}</td><td className={`${tf} bg-[#F1F8F4]`}>{k(T.achatsHitachi)}</td><td className={tf}>{pc(T.achatsHitachi / T.achatsHitachiN - 1)}</td>
+              <td className={`${tf} sticky left-0 bg-white text-left`}>Total k€</td><td className={tf}>{((1 - T.achatsN / T.atterrissage) * 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %</td><td className={tf}>{T.budget ? ((1 - (T.achats - lignes.reduce((a, l) => a + (vueAgence ? 0 : (hCalc?.stockK[l.famille] ?? 0) * 1000), 0)) / T.budget) * 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 }) : '—'} %</td><td className={tf}>{k(T.achatsN)}</td><td className={tf}></td><td className={`${tf} bg-[#F1F8F4]`}>{k(T.achats)}</td><td className={tf}>{T.achats ? Math.round((T.achatsHitachi / T.achats) * 100) : 0} %</td><td className={tf}>{k(T.achatsHitachiN)}</td><td className={`${tf} bg-[#F1F8F4]`}>{k(T.achatsHitachi)}</td><td className={tf}>{pc(T.achatsHitachi / T.achatsHitachiN - 1)}</td>
             </tr></tfoot>
           </table>
         </div>
