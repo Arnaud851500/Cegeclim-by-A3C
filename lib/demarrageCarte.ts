@@ -6,10 +6,14 @@
 //   - à gauche, la Nouvelle-Aquitaine avec les 11 agences, les prénoms des
 //     équipes Cegeclim (bleu) et BLG (doré), l'interlocuteur support démarrage
 //     souligné, les flèches vers les interlocuteurs à distance ;
-//   - à droite, l'annuaire « Qui appeler ? » (numéros à compléter dans TEL) ;
+//   - à droite, l'annuaire « Qui appeler ? » : numéros saisis à l'écran par
+//     les éditeurs (table demarrage_carte_telephones, un numéro par
+//     interlocuteur), passés à construireCarteQuandCaCoince(tels) ;
 //   - dessous, les 4 marches de gauche à droite et les pavés « Pas bloquant »
 //     (sous les marches 1-2) et « Bloquant » (sous la marche 3).
-// Contenu fixe : tout le texte est écrit ici, échappé par esc().
+// ÉVOLUTION (11/12/2026) : textes agrandis (carte recadrée à gauche, annuaire
+// et marches plus larges), numéros de téléphone modifiables à l'écran.
+// Texte fixe écrit ici ; numéros saisis : tout est échappé par esc().
 // Le soulignement des interlocuteurs est tracé par le composant après le
 // chargement de la police (mesure du texte) : voir soulignerInterlocuteurs().
 // ============================================================================
@@ -36,11 +40,11 @@ export type AgenceCarte = {
 }
 
 export const AGENCES_CARTE: AgenceCarte[] = [
-  { c: 'Anglet', lon: -1.52, lat: 43.48, p: 'Laure', b: 'Marine', r: 'Laure', lx: -16, ly: -4, an: 'end' },
+  { c: 'Anglet', lon: -1.52, lat: 43.48, p: 'Laure', b: 'Marine', r: 'Laure', stack: true, lx: -16, ly: -14, an: 'end' },
   { c: 'Pau', lon: -0.37, lat: 43.3, p: 'Lucie', b: 'Cédric', r: 'Cédric', lx: 16, ly: -2, an: 'start' },
   { c: 'Dax', lon: -1.05, lat: 43.71, r: 'Laure', from: 'Anglet', lx: 16, ly: -6, an: 'start' },
   { c: 'Marmande', lon: 0.16, lat: 44.5, r: 'Arnaud', from: 'Brive', lx: 16, ly: 4, an: 'start' },
-  { c: 'Arcachon', lon: -1.17, lat: 44.66, r: 'Melissa', from: 'Artigues', lx: -16, ly: 8, an: 'end' },
+  { c: 'Arcachon', lon: -1.17, lat: 44.66, r: 'Melissa', from: 'Artigues', lx: 8, ly: 36, an: 'start' },
   { c: 'Mérignac', lon: -0.74, lat: 44.84, b: 'Geoffrey', r: 'Geoffrey', lx: -14, ly: -24, an: 'end' },
   { c: 'Artigues', lon: -0.4, lat: 44.86, p: 'Marie-Laure', b: 'Melissa', r: 'Marie-Laure', stack: true, lx: 16, ly: -2, an: 'start' },
   { c: 'Brive', lon: 1.53, lat: 45.16, p: 'Arnaud', r: 'Arnaud', lx: 16, ly: -2, an: 'start' },
@@ -52,11 +56,11 @@ export const AGENCES_CARTE: AgenceCarte[] = [
 /** Équipe projet Cegeclim (bleu) ; les autres prénoms sont BLG (doré). */
 const CEGECLIM = new Set(['Laure', 'Lucie', 'Marie-Laure', 'Arnaud'])
 
-/** Lignes support démarrage par interlocuteur — jamais de portable personnel. */
-export const TEL_SUPPORT: Record<string, string> = {}
+/** Numéros saisis, par interlocuteur (prénom de la carte). */
+export type TelephonesCarte = Record<string, string>
 
 /** Ordre de l'annuaire : du nord au sud. */
-const ORDRE_ANNUAIRE = ['La Rochelle', 'Angoulême', 'Périgueux', 'Brive', 'Mérignac', 'Artigues', 'Arcachon', 'Marmande', 'Dax', 'Anglet', 'Pau']
+export const ORDRE_ANNUAIRE = ['La Rochelle', 'Angoulême', 'Périgueux', 'Brive', 'Mérignac', 'Artigues', 'Arcachon', 'Marmande', 'Dax', 'Anglet', 'Pau']
 
 export const LIEN_TICKET = '/demarrage-blg?onglet=signaler'
 export const LIEN_GUIDES = '/guides-blg'
@@ -65,6 +69,17 @@ const TEXTE_LIEN_TICKET = 'cegeclim-by-a3-c.vercel.app/demarrage-blg'
 export const CARTE_LARGEUR = 1800
 // Proportions d'une feuille A4 paysage (297 × 210) : la carte remplit la page.
 export const CARTE_HAUTEUR = 1250
+
+/** Interlocuteurs support démarrage (ordre de l'annuaire) et leurs agences. */
+export const INTERLOCUTEURS: Array<{ nom: string; agences: string[] }> = (() => {
+  const m = new Map<string, string[]>()
+  for (const c of ORDRE_ANNUAIRE) {
+    const a = AGENCES_CARTE.find((x) => x.c === c)
+    if (!a) continue
+    m.set(a.r, [...(m.get(a.r) ?? []), c])
+  }
+  return [...m].map(([nom, agences]) => ({ nom, agences }))
+})()
 
 const esc = (s: unknown) =>
   String(s ?? '').replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[m] as string)
@@ -106,7 +121,7 @@ function dessinCarte() {
   const alea = () => (s = (s * 16807) % 2147483647) / 2147483647
   let vagues = ''
   for (let i = 0; i < 70; i++) {
-    const x = 20 + alea() * 300, y = 60 + alea() * 820, w = 14 + alea() * 20
+    const x = 155 + alea() * 170, y = 150 + alea() * 730, w = 14 + alea() * 20
     vagues += `M${x.toFixed(0)},${y.toFixed(0)}q${(w / 4).toFixed(0)},-4 ${(w / 2).toFixed(0)},0t${(w / 2).toFixed(0)},0`
   }
 
@@ -136,17 +151,15 @@ function dessinCarte() {
       : a.stack
         ? [[[a.p as string, 'var(--qcc-proj)']], [[a.b as string, 'var(--qcc-blgt)']]]
         : [([a.p ? [a.p, 'var(--qcc-proj)'] : null, a.p && a.b ? [' · ', 'var(--qcc-mut)'] : null, a.b ? [a.b, 'var(--qcc-blgt)'] : null].filter(Boolean) as Array<[string, string]>)]
-    g += `<text x="${tx}" y="${ty}" text-anchor="${a.an}" ${HF} font-weight="700" font-size="25" fill="var(--qcc-ink)">${esc(a.c)}</text>`
+    g += `<text x="${tx}" y="${ty}" text-anchor="${a.an}" ${HF} font-weight="700" font-size="27" fill="var(--qcc-ink)">${esc(a.c)}</text>`
     g += lignes
-      .map((pp, i) => `<text class="qcc-h qcc-who" x="${tx}" y="${ty + 21 + i * 21}" text-anchor="${a.an}" font-weight="700" font-size="21">${pp.map(([t, c]) => `<tspan fill="${c}"${t === a.r ? ` class="qcc-r" data-c="${c}"` : ''}>${esc(t)}</tspan>`).join('')}</text>`)
+      .map((pp, i) => `<text class="qcc-h qcc-who" x="${tx}" y="${ty + 23 + i * 22}" text-anchor="${a.an}" font-weight="700" font-size="23">${pp.map(([t, c]) => `<tspan fill="${c}"${t === a.r ? ` class="qcc-r" data-c="${c}"` : ''}>${esc(t)}</tspan>`).join('')}</text>`)
       .join('')
     return g
   }
 
   const ile = (lon: number, lat: number, rx: number, ry: number, rot: number) =>
     `<ellipse cx="${X(lon)}" cy="${Y(lat)}" rx="${rx}" ry="${ry}" transform="rotate(${rot} ${X(lon)} ${Y(lat)})" fill="var(--qcc-land)" stroke="var(--qcc-ink)" stroke-width="1.6" filter="url(#qcc-wob)"/>`
-  const leg = (y: number, dessin: string, libelle: string) =>
-    `<g transform="translate(46 ${y})">${dessin}<text x="22" y="6" ${HF} font-size="20" fill="var(--qcc-ink)">${libelle}</text></g>`
 
   let remous = ''
   for (const [lo, la] of [[-0.95, 45.5], [-0.8, 45.36], [-0.68, 45.22]]) {
@@ -165,91 +178,103 @@ ${ile(-1.5, 46.22, 20, 5, -15)}${ile(-1.3, 45.92, 6, 17, 20)}
 <path d="${lisse(P(RIVE_S), false)}" fill="none" stroke="var(--qcc-ink)" stroke-width="2" filter="url(#qcc-wob2)"/>
 <path d="${remous}" fill="none" stroke="var(--qcc-sea)" stroke-width="1.6" stroke-linecap="round"/>
 <text transform="translate(${X(-0.86)} ${Y(45.44)}) rotate(56)" text-anchor="middle" dy="17" ${HF} font-weight="700" font-size="19" fill="var(--qcc-sea)">Gironde</text>
-<text x="${X(-2.8)}" y="${Y(45.3)}" transform="rotate(-78 ${X(-2.8)} ${Y(45.3)})" text-anchor="middle" ${HF} font-size="30" fill="var(--qcc-sea)">Golfe de Gascogne</text>
+<text x="${X(-1.95)}" y="${Y(44.9)}" transform="rotate(-78 ${X(-1.95)} ${Y(44.9)})" text-anchor="middle" ${HF} font-size="30" fill="var(--qcc-sea)">Golfe de Gascogne</text>
 <text x="${X(-1.2)}" y="${Y(42.8)}" text-anchor="middle" ${HF} font-size="24" fill="var(--qcc-mut)">Espagne</text>
 <text x="${X(1.55)}" y="${Y(46.0)}" text-anchor="middle" ${HF} font-weight="700" font-size="34" fill="var(--qcc-mut)" opacity=".8">Nouvelle-Aquitaine</text>
-<text x="46" y="34" ${HF} font-weight="700" font-size="28" fill="var(--qcc-ink)">Démarrage BLG</text>
-${leg(56, '<circle cx="8" cy="0" r="9" fill="var(--qcc-proj)" stroke="var(--qcc-ink)" stroke-width="2"/>', '<tspan fill="var(--qcc-proj)" font-weight="700">Cegeclim</tspan>')}
-${leg(80, '<circle cx="8" cy="0" r="9" fill="var(--qcc-blg)" stroke="var(--qcc-ink)" stroke-width="2"/>', '<tspan fill="var(--qcc-blgt)" font-weight="700">BLG</tspan>')}
-${leg(104, '<circle cx="8" cy="0" r="9" fill="var(--qcc-land)" stroke="var(--qcc-ink)" stroke-width="2" stroke-dasharray="4 3"/>', 'sans présence')}
-${leg(128, '<path d="M-2,3q5,-2 9,0" fill="none" stroke="var(--qcc-proj)" stroke-width="2.6" stroke-linecap="round"/><path d="M9,3q5,2 9,0" fill="none" stroke="var(--qcc-blgt)" stroke-width="2.6" stroke-linecap="round"/>', '<tspan font-weight="700">votre interlocuteur</tspan>')}
 <g transform="translate(${X(2.2)} ${Y(42.95)})"><path d="M0,-34L7,-8L0,-13L-7,-8Z" fill="var(--qcc-ink)"/><text x="0" y="12" text-anchor="middle" ${HF} font-weight="700" font-size="24" fill="var(--qcc-ink)">N</text></g>
 ${fleches}${AGENCES_CARTE.map(point).join('')}`
 }
 
-// Partie droite : annuaire « Qui appeler ? » sur deux colonnes.
-const DX = 945, DW = 830
+// Légende, en haut à gauche dans la mer (repère de la page, hors carte).
+function dessinLegende() {
+  const leg = (y: number, dessin: string, libelle: string) =>
+    `<g transform="translate(24 ${y})">${dessin}<text x="30" y="8" ${HF} font-size="25" fill="var(--qcc-ink)">${libelle}</text></g>`
+  return `<text x="20" y="54" ${HF} font-weight="700" font-size="38" fill="var(--qcc-ink)">Démarrage BLG</text>
+${leg(92, '<circle cx="10" cy="0" r="11" fill="var(--qcc-proj)" stroke="var(--qcc-ink)" stroke-width="2"/>', '<tspan fill="var(--qcc-proj)" font-weight="700">Cegeclim</tspan>')}
+${leg(126, '<circle cx="10" cy="0" r="11" fill="var(--qcc-blg)" stroke="var(--qcc-ink)" stroke-width="2"/>', '<tspan fill="var(--qcc-blgt)" font-weight="700">BLG</tspan>')}
+${leg(160, '<circle cx="10" cy="0" r="11" fill="var(--qcc-land)" stroke="var(--qcc-ink)" stroke-width="2" stroke-dasharray="4 3"/>', 'sans présence')}
+${leg(194, '<path d="M-2,4q6,-2 11,0" fill="none" stroke="var(--qcc-proj)" stroke-width="3" stroke-linecap="round"/><path d="M11,4q6,2 11,0" fill="none" stroke="var(--qcc-blgt)" stroke-width="3" stroke-linecap="round"/>', '<tspan font-weight="700">interlocuteur</tspan>')}`
+}
 
-function dessinAnnuaire() {
+// Partie droite : annuaire « Qui appeler ? » sur deux colonnes.
+const SEP = 812, DX = 838, DW = CARTE_LARGEUR - DX - 22
+
+function dessinAnnuaire(tels: TelephonesCarte) {
   const parNom = Object.fromEntries(AGENCES_CARTE.map((a) => [a.c, a]))
-  const colW = (DW - 40) / 2
+  const colW = (DW - 44) / 2
   const couleur = (n: string) => (CEGECLIM.has(n) ? 'var(--qcc-proj)' : 'var(--qcc-blgt)')
   const lignes = ORDRE_ANNUAIRE.map((c, i) => {
     const a = parNom[c]
     const col = i < 6 ? 0 : 1, row = i < 6 ? i : i - 6
-    const x = DX + col * (colW + 40), y = 180 + row * 74, xr = x + colW
-    const t = TEL_SUPPORT[a.r]
-    return `<path d="M${x},${y + 30}H${xr}" stroke="var(--qcc-line)" stroke-width="1.5" stroke-dasharray="2 5"/>
-<text x="${x}" y="${y}" ${HF} font-weight="700" font-size="24" fill="var(--qcc-ink)">${esc(c)}</text>
-<text x="${xr}" y="${y}" text-anchor="end" ${HF} font-weight="700" font-size="22" fill="${t ? 'var(--qcc-ink)' : 'var(--qcc-mut)'}">${t ? 'Tél. ' + esc(t) : 'Tél. __ __ __ __ __'}</text>
-<text x="${x}" y="${y + 23}" ${HF} font-size="21">${a.from ? '<tspan fill="var(--qcc-mut)">à distance : </tspan>' : ''}<tspan fill="${couleur(a.r)}" font-weight="700">${esc(a.r)}</tspan></text>`
+    const x = DX + col * (colW + 44), y = 182 + row * 90, xr = x + colW
+    const t = (tels[a.r] ?? '').trim()
+    // Groupe cliquable (data-tel) : le composant ouvre la saisie pour les éditeurs.
+    const tel = t
+      ? `<text x="${xr}" y="${y}" text-anchor="end" class="qcc-n" font-weight="700" font-size="27" fill="var(--qcc-ink)">${esc(t)}</text>`
+      : `<text x="${xr}" y="${y}" text-anchor="end" ${HF} font-weight="700" font-size="26" fill="var(--qcc-mut)">Tél. __ __ __ __ __</text>`
+    return `<path d="M${x},${y + 38}H${xr}" stroke="var(--qcc-line)" stroke-width="1.5" stroke-dasharray="2 5"/>
+<text x="${x}" y="${y}" ${HF} font-weight="700" font-size="33" fill="var(--qcc-ink)">${esc(c)}</text>
+<g class="qcc-tel" data-tel="${esc(a.r)}"><rect x="${xr - 250}" y="${y - 30}" width="250" height="40" fill="transparent"/>${tel}</g>
+<text x="${x}" y="${y + 29}" ${HF} font-size="27">${a.from ? '<tspan fill="var(--qcc-mut)">à distance : </tspan>' : ''}<tspan fill="${couleur(a.r)}" font-weight="700">${esc(a.r)}</tspan></text>`
   }).join('')
-  return `<path d="M920,40V${CARTE_HAUTEUR - 40}" stroke="var(--qcc-line)" stroke-width="2" stroke-dasharray="3 7"/>
-<text x="${DX}" y="60" ${HF} font-weight="700" font-size="34" fill="var(--qcc-ink)">Qui appeler ?</text>
-<text x="${DX + 200}" y="60" ${HF} font-size="22" fill="var(--qcc-mut)">mon interlocuteur support démarrage</text>
-<rect x="${DX - 6}" y="78" width="250" height="32" rx="5" fill="var(--qcc-red)"/>
-<text x="${DX + 119}" y="101" text-anchor="middle" ${HF} font-weight="700" font-size="22" fill="var(--qcc-land)" style="stroke:none">Uniquement ces numéros</text>
+  return `<path d="M${SEP},30V${CARTE_HAUTEUR - 30}" stroke="var(--qcc-line)" stroke-width="2" stroke-dasharray="3 7"/>
+<text x="${DX}" y="62" ${HF} font-weight="700" font-size="44" fill="var(--qcc-ink)">Qui appeler ?</text>
+<text x="${DX + 250}" y="60" ${HF} font-size="28" fill="var(--qcc-mut)">mon interlocuteur support démarrage</text>
+<rect x="${DX - 6}" y="80" width="300" height="40" rx="6" fill="var(--qcc-red)"/>
+<text x="${DX + 144}" y="109" text-anchor="middle" ${HF} font-weight="700" font-size="28" fill="var(--qcc-land)" style="stroke:none">Uniquement ces numéros</text>
 ${lignes}`
 }
 
 // Les marches, de gauche à droite en montant, et les pavés en dessous.
 const MARCHES = [
   { n: '1', t: 'Je cherche', l: ['modop, fiches réflexes', 'questions fréquentes'], k: ['dans le Compagnon', LIEN_GUIDES], f: 'var(--qcc-pan)' },
-  { n: '2', t: 'Je demande', l: ['à un collègue, ou', 'à mon TCS si je suis TCI'], f: 'var(--qcc-pan)' },
+  { n: '2', t: 'Je demande', l: ['à un collègue,', 'ou à mon TCS', 'si je suis TCI'], f: 'var(--qcc-pan)' },
   { n: '3', t: "J'appelle", l: ['mon interlocuteur', 'support démarrage', '(prénom souligné)'], f: 'color-mix(in srgb,var(--qcc-proj) 16%,var(--qcc-land))' },
   { n: '4', t: 'Escalade BLG', l: ['mon interlocuteur', 'sollicite un expert', 'métier ou technique'], f: 'color-mix(in srgb,var(--qcc-blg) 24%,var(--qcc-land))', pointille: true },
 ]
 
 function dessinMarches() {
-  const BX = DX, SG = 6, SW = (DW - 3 * SG) / 4, BB = 1040, HS = [150, 190, 230, 270]
+  const BX = DX, SG = 6, SW = (DW - 3 * SG) / 4, BB = 1032, HS = [150, 182, 214, 246]
   const marches = MARCHES.map((m, i) => {
     const x = BX + i * (SW + SG), h = HS[i], y = BB - h
     const lien = m.k
-      ? `<a href="${esc(m.k[1])}"><text x="${x + 34}" y="${y + 64 + m.l.length * 24}" ${HF} font-weight="700" font-size="20" fill="var(--qcc-proj)" text-decoration="underline">${esc(m.k[0])}</text></a>`
+      ? `<a href="${esc(m.k[1])}"><text x="${x + 14}" y="${y + 72 + m.l.length * 27}" ${HF} font-weight="700" font-size="25" fill="var(--qcc-proj)" text-decoration="underline">${esc(m.k[0])}</text></a>`
       : ''
     return `<rect x="${f1(x)}" y="${y}" width="${f1(SW)}" height="${h}" style="fill:${m.f}" stroke="var(--qcc-ink)" stroke-width="2.2"${m.pointille ? ' stroke-dasharray="9 6"' : ''} filter="url(#qcc-wob)"/>
-<text x="${x + 10}" y="${y + 46}" ${HF} font-weight="700" font-size="40" fill="var(--qcc-ink)">${m.n}</text>
-<text x="${x + 40}" y="${y + 36}" ${HF} font-weight="700" font-size="26" fill="var(--qcc-ink)">${esc(m.t)}</text>
-${m.l.map((t, j) => `<text x="${x + 34}" y="${y + 64 + j * 24}" ${HF} font-size="19" fill="var(--qcc-ink)">${esc(t)}</text>`).join('')}${lien}`
+<text x="${x + 12}" y="${y + 42}" ${HF} font-weight="700" font-size="44" fill="var(--qcc-ink)">${m.n}</text>
+<text x="${x + 42}" y="${y + 38}" ${HF} font-weight="700" font-size="32" fill="var(--qcc-ink)">${esc(m.t)}</text>
+${m.l.map((t, j) => `<text x="${x + 14}" y="${y + 72 + j * 27}" ${HF} font-size="25" fill="var(--qcc-ink)">${esc(t)}</text>`).join('')}${lien}`
   }).join('')
 
-  const BY = 1058, BH = 172
+  const BY = 1046, BH = CARTE_HAUTEUR - 1046 - 14
   const pastille = (n: string, col: string, w: number) =>
-    `<g transform="translate(${w - 32} 32)"><circle r="${n.length > 1 ? 24 : 20}" fill="${col}"/><text y="9" text-anchor="middle" ${HF} font-weight="700" font-size="${n.length > 1 ? 22 : 30}" fill="var(--qcc-land)" style="stroke:none">${n}</text></g>`
+    `<g transform="translate(${w - 34} 34)"><circle r="${n.length > 1 ? 26 : 22}" fill="${col}"/><text y="10" text-anchor="middle" ${HF} font-weight="700" font-size="${n.length > 1 ? 25 : 32}" fill="var(--qcc-land)" style="stroke:none">${n}</text></g>`
   const pave = (x: number, w: number, col: string, n: string, titre: string, lignes: string[], extra = '') =>
     `<g transform="translate(${f1(x)} ${BY})"><rect width="${f1(w)}" height="${BH}" rx="8" fill="var(--qcc-land)" stroke="${col}" stroke-width="2.4" filter="url(#qcc-wob2)"/>${pastille(n, col, w)}
-<text x="16" y="38" ${HF} font-weight="700" font-size="27" fill="${col}">${titre}</text>
-${lignes.map((t, j) => `<text x="16" y="${70 + j * 25}" ${HF} font-size="20" fill="var(--qcc-ink)">${t}</text>`).join('')}${extra}</g>`
+<text x="18" y="42" ${HF} font-weight="700" font-size="34" fill="${col}">${titre}</text>
+${lignes.map((t, j) => `<text x="18" y="${78 + j * 29}" ${HF} font-size="27" fill="var(--qcc-ink)">${t}</text>`).join('')}${extra}</g>`
 
+  const W2 = 2 * SW + SG
   const paves =
-    `<a href="${esc(LIEN_TICKET)}">${pave(BX, 2 * SW + SG, 'var(--qcc-proj)', '1·2', 'Pas bloquant ?', ['Après les marches 1 et 2 :', 'je crée moi-même un ticket dans le Compagnon'], `<text x="16" y="136" ${HF} font-weight="700" font-size="22" fill="var(--qcc-proj)" text-decoration="underline">${TEXTE_LIEN_TICKET}</text>`)}</a>` +
-    pave(BX + 2 * (SW + SG), SW, 'var(--qcc-red)', '3', 'Bloquant ?', ['Je sollicite ou j’appelle', 'mon interlocuteur support', 'démarrage : il m’aide', 'et crée le ticket.'])
+    `<a href="${esc(LIEN_TICKET)}">${pave(BX, W2, 'var(--qcc-proj)', '1·2', 'Pas bloquant ?', ['Après les marches 1 et 2 : je crée', 'moi-même un ticket dans le Compagnon'], `<text x="18" y="${BH - 16}" ${HF} font-weight="700" font-size="26" fill="var(--qcc-proj)" text-decoration="underline">${TEXTE_LIEN_TICKET}</text>`)}</a>` +
+    pave(BX + 2 * (SW + SG), W2, 'var(--qcc-red)', '3', 'Bloquant ?', ['Je sollicite ou j’appelle mon interlocuteur', 'support démarrage : il m’aide', 'et crée le ticket.'])
 
-  return `<text x="${BX}" y="${BB - 320}" ${HF} font-weight="700" font-size="34" fill="var(--qcc-ink)">Quand ça coince, je monte les marches</text>
-<path d="M${BX + 4},${BB - 298}q150,-14 330,0" fill="none" stroke="var(--qcc-ink)" stroke-width="2" stroke-dasharray="7 6" marker-end="url(#qcc-ah)" filter="url(#qcc-wob2)"/>
+  return `<text x="${BX}" y="${BB - 292}" ${HF} font-weight="700" font-size="42" fill="var(--qcc-ink)">Quand ça coince, je monte les marches</text>
+<path d="M${BX + 4},${BB - 268}q170,-14 380,0" fill="none" stroke="var(--qcc-ink)" stroke-width="2" stroke-dasharray="7 6" marker-end="url(#qcc-ah)" filter="url(#qcc-wob2)"/>
 ${marches}<path d="M${BX - 10},${BB}H${BX + DW + 10}" stroke="var(--qcc-ink)" stroke-width="2.4" filter="url(#qcc-wob2)"/>${paves}`
 }
 
 /** Contenu complet du SVG (sans la balise <svg> elle-même). */
-export function construireCarteQuandCaCoince() {
+export function construireCarteQuandCaCoince(tels: TelephonesCarte = {}) {
   return `<defs>
 <filter id="qcc-wob" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency=".035" numOctaves="2" seed="3"/><feDisplacementMap in="SourceGraphic" scale="5"/></filter>
 <filter id="qcc-wob2" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency=".05" numOctaves="2" seed="9"/><feDisplacementMap in="SourceGraphic" scale="3"/></filter>
 <marker id="qcc-ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1,1L9,5L1,9" fill="none" stroke="var(--qcc-ink)" stroke-width="1.6" stroke-linecap="round"/></marker>
 </defs>
 <rect width="${CARTE_LARGEUR}" height="${CARTE_HAUTEUR}" fill="var(--qcc-land)"/>
-<g transform="translate(0 100) scale(1.18)">${dessinCarte()}<g id="qcc-ul"></g></g>
-${dessinAnnuaire()}
+<g transform="translate(-150 44) scale(1.26)">${dessinCarte()}<g id="qcc-ul"></g></g>
+${dessinLegende()}
+${dessinAnnuaire(tels)}
 ${dessinMarches()}`
 }
 
