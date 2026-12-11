@@ -27,6 +27,8 @@
 // stock transit de l'agence) et affichée « réservée par le transfert » : côté FMS comme
 // potentiellement dispo pour couvrir le transfert, côté agence comme partie du transit.
 // Droit : can_appro (bloc Stocks & logistique, lib/navigation.ts).
+// (10/12/2026) Clic sur une référence : fiche article de l'écran Stock dans une fenêtre
+// flottante (components/stock/StockArticles.tsx), ← → pour passer aux références affichées.
 // ============================================================================
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -44,6 +46,7 @@ import {
   type LigneTransfert,
   type TransfertLu,
 } from '@/lib/transfertsImport'
+import { ArticleDetail, FenetreArticle } from '@/components/stock/StockArticles'
 
 // ── Types ────────────────────────────────────────────────────────────────────
 type Depot = { code: string; depot: string; transit_code: string | null; transit_depot: string | null }
@@ -235,6 +238,10 @@ function ControleTransferts() {
   const [filtre, setFiltre] = useState<Verdict | null>(null)
   const [ouvertes, setOuvertes] = useState<Set<string>>(new Set())
   const [survol, setSurvol] = useState(false)
+  // Fiche article (même fenêtre flottante que l'écran Stock)
+  const [ficheRef, setFicheRef] = useState<string | null>(null)
+  const [ficheHorizon, setFicheHorizon] = useState(6)
+  const [ficheQte, setFicheQte] = useState('1')
   const fichierRef = useRef<HTMLInputElement | null>(null)
 
   // Dépôts agence
@@ -423,6 +430,7 @@ function ControleTransferts() {
     function onPaste(e: ClipboardEvent) {
       const t = e.target as HTMLElement | null
       if (t && t.tagName === 'TEXTAREA') return
+      if (ficheRef) return // fiche article ouverte : pas d'import du collage
       const fichiers = Array.from(e.clipboardData?.files || []).filter((f) => f.type.startsWith('image/') || f.type === 'application/pdf')
       if (fichiers.length) {
         e.preventDefault()
@@ -431,7 +439,7 @@ function ControleTransferts() {
     }
     window.addEventListener('paste', onPaste)
     return () => window.removeEventListener('paste', onPaste)
-  }, [importer])
+  }, [importer, ficheRef])
 
   // ── Agrégats ──────────────────────────────────────────────────────────────
   const lignes = useMemo(() => resultat?.lignes ?? [], [resultat])
@@ -446,6 +454,11 @@ function ControleTransferts() {
     return m
   }, [lignes])
   const affichees = useMemo(() => (filtre ? lignes.filter((l) => l.verdict === filtre) : lignes), [lignes, filtre])
+  // Navigation ← → de la fiche article parmi les références affichées (connues de SAGE)
+  const ficheListe = useMemo(() => affichees.filter((l) => l.connue), [affichees])
+  const fichePos = ficheRef ? ficheListe.findIndex((l) => l.ref === ficheRef) : -1
+  const ficheLigne = fichePos >= 0 ? ficheListe[fichePos] : null
+  const ouvrirFiche = (l: Ligne | undefined) => { if (l) { setFicheRef(l.ref); setFicheQte(String(l.qte || 1)) } }
   const cdcParRef = useMemo(() => {
     const m = new Map<string, CdcAgence[]>()
     for (const c of resultat?.cdc_agence ?? []) {
@@ -814,7 +827,18 @@ function ControleTransferts() {
                         <React.Fragment key={l.ref}>
                           <tr>
                             <td style={{ ...s.td, borderLeft: `3px solid ${tc(v.color)}`, minWidth: 220 }}>
-                              <span style={{ ...s.mono, fontWeight: 600 }}>{l.ref}</span>
+                              {l.connue ? (
+                                <button
+                                  type="button"
+                                  onClick={() => ouvrirFiche(l)}
+                                  style={{ ...s.mono, fontWeight: 600, background: 'none', border: 0, padding: 0, color: 'inherit', cursor: 'pointer', textDecoration: 'underline', textDecorationStyle: 'dotted', textUnderlineOffset: 3 }}
+                                  title="Voir le stock de l’article (fiche de l’écran Stock)"
+                                >
+                                  {l.ref} ↗
+                                </button>
+                              ) : (
+                                <span style={{ ...s.mono, fontWeight: 600 }}>{l.ref}</span>
+                              )}
                               {l.sommeil && <span style={s.tag}>sommeil</span>}
                               {l.arret_appro && <span style={s.tag}>arrêt appro</span>}
                               <span style={s.small}>{l.designation ?? '—'}</span>
@@ -999,6 +1023,24 @@ function ControleTransferts() {
           )}
         </div>
       </div>
+      {ficheRef && (
+        <FenetreArticle
+          onClose={() => setFicheRef(null)}
+          onPrev={fichePos > 0 ? () => ouvrirFiche(ficheListe[fichePos - 1]) : null}
+          onNext={fichePos >= 0 && fichePos < ficheListe.length - 1 ? () => ouvrirFiche(ficheListe[fichePos + 1]) : null}
+          position={fichePos >= 0 ? `${fichePos + 1} / ${ficheListe.length}` : null}
+        >
+          <ArticleDetail
+            key={ficheRef}
+            reference={ficheRef}
+            designation={ficheLigne?.designation ?? ''}
+            horizonMois={ficheHorizon}
+            onHorizonChange={setFicheHorizon}
+            quantiteSimulee={ficheQte}
+            onQuantiteSimuleeChange={setFicheQte}
+          />
+        </FenetreArticle>
+      )}
     </div>
   )
 }
