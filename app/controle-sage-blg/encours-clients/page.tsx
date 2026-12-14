@@ -15,6 +15,8 @@
  * SQL : vue blg.encours_client_blg (migration 20261214_encours_client_blg.sql, règles détaillées
  * en tête), RPC get_encours_client_blg() et get_encours_client_blg_detail(p_partner_id)
  * (migration 20261214b_encours_client_blg_rpc.sql, droit can_projetblg).
+ * Fiche client « Solvabilité » SAGE | BLG (3 mois) avec écarts dépliables : RPC
+ * get_solvabilite_client_sage_blg(p_partner_id) (migration 20261214f_solvabilite_client_sage_blg.sql).
  *
  * Points d'attention affichés à l'écran :
  *   - le statut de règlement des factures BLG n'est pas fiable sur l'historique (règlements SAGE
@@ -105,7 +107,52 @@ type Facture = {
   recente: boolean;
 };
 
-type Detail = { commandes: Commande[]; factures: Facture[] };
+type PieceSage = {
+  type: number; // 1 BC, 2 PL, 3 BL, 4 BR (montant négatif), 5-7 factures non comptabilisées
+  piece: string;
+  date: string | null;
+  reference: string | null;
+  montant_ttc: number;
+  cdc: string | null; // CDC d'origine d'un BL
+};
+
+type SolvaSage = {
+  numero: string | null;
+  intitule: string | null;
+  encours_autorise: number;
+  assurance_credit: number;
+  type_controle: string | null;
+  code_risque: string | null;
+  sommeil: boolean;
+  solde_comptable: number;
+  solde_au: string | null;
+  portefeuille_bl_fa: number;
+  portefeuille_bc_pl: number;
+  pieces_maj: string | null;
+  tiers_maj: string | null;
+  derniere_facture: string | null;
+  pieces: PieceSage[];
+};
+
+type SolvaBlg = {
+  intitule: string | null;
+  encours_autorise: number;
+  assurance_credit: number;
+  factures_dues_3_mois: number;
+  factures_dues: number;
+  nb_factures_dues: number;
+  livre_non_facture: number;
+  cdc_reste_a_livrer: number;
+  commandes_suspectes_nb: number;
+  commandes_suspectes_montant: number;
+  derniere_facture: string | null;
+  dernier_reglement: string | null;
+  synchro: string | null;
+};
+
+type Solvabilite = { genere_at: string; sage: SolvaSage; blg: SolvaBlg | null };
+
+type Detail = { commandes: Commande[]; factures: Facture[]; solva: Solvabilite };
 
 type ModeFactures = 'trois_mois' | 'toutes';
 type Filtre = 'tous' | 'depassement' | 'ecart' | 'fantomes' | 'sans_limite';
@@ -199,8 +246,17 @@ function EncoursClients() {
     setOuvert((o) => (o === partnerId ? null : partnerId));
     if (details[partnerId] && typeof details[partnerId] !== 'string') return;
     setDetails((d) => ({ ...d, [partnerId]: 'chargement' }));
-    const { data: res, error } = await supabase.rpc('get_encours_client_blg_detail', { p_partner_id: partnerId });
-    setDetails((d) => ({ ...d, [partnerId]: error ? `Erreur : ${error.message}` : (res as Detail) }));
+    const [pieces, solva] = await Promise.all([
+      supabase.rpc('get_encours_client_blg_detail', { p_partner_id: partnerId }),
+      supabase.rpc('get_solvabilite_client_sage_blg', { p_partner_id: partnerId }),
+    ]);
+    const erreurRpc = pieces.error || solva.error;
+    setDetails((d) => ({
+      ...d,
+      [partnerId]: erreurRpc
+        ? `Erreur : ${erreurRpc.message}`
+        : { ...(pieces.data as Omit<Detail, 'solva'>), solva: solva.data as Solvabilite },
+    }));
   }, [details]);
 
   // Périmètre (sommeil) avant filtres, pour les KPI
@@ -504,7 +560,7 @@ function EncoursClients() {
                   {ouvert === l.partner_id && (
                     <tr>
                       <td colSpan={10} style={{ padding: '4px 14px 16px 34px', background: '#FBFAF6' }}>
-                        <DetailClient ligne={l} detail={det} />
+                        <DetailClient key={l.partner_id} detail={det} />
                       </td>
                     </tr>
                   )}
@@ -792,79 +848,424 @@ function FacturesAnciennes() {
 }
 
 // ---------------------------------------------------------------------
-// Détail d'un client : comparaison SAGE, commandes, factures
+// Détail d'un client : fiche « Solvabilité » SAGE (gauche) / BLG 3 mois (droite)
 // ---------------------------------------------------------------------
-function DetailClient({ ligne, detail }: { ligne: Ligne; detail: Detail | 'chargement' | string | undefined }) {
-  const l = ligne;
+// Reprend l'onglet Solvabilité de la fiche client SAGE. Chaque rubrique en écart se déplie
+// pour montrer les pièces SAGE à gauche et les pièces BLG à droite.
+// RPC get_solvabilite_client_sage_blg (migration 20261214f_solvabilite_client_sage_blg.sql).
+type Rubrique = 'encours' | 'solde' | 'bl_fa' | 'risque' | 'depassement' | 'bc_pl' | 'derniere_facture' | 'dernier_reglement';
+
+const LIB_TYPE_SAGE: Record<number, string> = { 1: 'BC', 2: 'PL', 3: 'BL', 4: 'BR', 5: 'FA', 6: 'FA', 7: 'FA' };
+const SOLDE_ANCIEN_JOURS = 7;
+
+function DetailClient({ detail }: { detail: Detail | 'chargement' | string | undefined }) {
+  const [ouverte, setOuverte] = useState<Rubrique | null>(null);
+
+  if (detail === undefined || detail === 'chargement') {
+    return <div style={{ color: C.gris, fontSize: 13, paddingTop: 8 }}>Chargement de la fiche solvabilité…</div>;
+  }
+  if (typeof detail === 'string') {
+    return <div style={{ color: C.rouge, fontSize: 13, paddingTop: 8 }}>{detail}</div>;
+  }
+
+  const sg = detail.solva.sage;
+  const bl = detail.solva.blg;
+  const n = (v: number | null | undefined) => Number(v || 0);
+
+  const sageRisque = n(sg.solde_comptable) + n(sg.portefeuille_bl_fa);
+  const blgFactures = n(bl?.factures_dues_3_mois);
+  const blgRisque = blgFactures + n(bl?.livre_non_facture);
+  const sageDep = Math.max(sageRisque - n(sg.encours_autorise), 0);
+  const blgDep = Math.max(blgRisque - n(bl?.encours_autorise), 0);
+  const ageSolde = sg.solde_au ? (new Date(detail.solva.genere_at).getTime() - new Date(sg.solde_au).getTime()) / 86400000 : null;
+  const soldeAncien = ageSolde == null || ageSolde > SOLDE_ANCIEN_JOURS;
+
+  const piecesBlFa = sg.pieces.filter((p) => p.type >= 3);
+  const piecesBcPl = sg.pieces.filter((p) => p.type <= 2);
+  const refsBlg = new Set(detail.commandes.filter((c) => !c.suspecte).map((c) => c.reference));
+  const refsBcSage = new Set(piecesBcPl.map((p) => p.piece));
+
+  type LigneSolva = {
+    cle: Rubrique;
+    libelle: string;
+    sous?: string;
+    sage: number | string | null;
+    blg: number | string | null;
+    sageNote?: React.ReactNode;
+    blgNote?: React.ReactNode;
+    fort?: boolean;
+  };
+
+  const lignesSolva: LigneSolva[] = [
+    {
+      cle: 'encours', libelle: 'Encours autorisé', sage: n(sg.encours_autorise), blg: n(bl?.encours_autorise),
+      sageNote: `Assurance crédit ${fmtEur(sg.assurance_credit)}`,
+      blgNote: `Assurance crédit ${fmtEur(bl?.assurance_credit)}`,
+    },
+    {
+      cle: 'solde', libelle: 'Solde comptable', sous: 'BLG : factures non acquittées des 3 derniers mois',
+      sage: n(sg.solde_comptable), blg: blgFactures,
+      sageNote: <span style={{ color: soldeAncien ? C.alerte : C.gris }}>export clients du {fmtDate(sg.solde_au)}</span>,
+      blgNote: n(bl?.factures_dues) !== blgFactures
+        ? `+ ${fmtEur(n(bl?.factures_dues) - blgFactures)} de plus de 3 mois, non compté`
+        : undefined,
+    },
+    {
+      cle: 'bl_fa', libelle: 'Portefeuille BL & FA', sous: 'BLG : livré non facturé',
+      sage: n(sg.portefeuille_bl_fa), blg: n(bl?.livre_non_facture),
+      sageNote: `${piecesBlFa.length} pièce(s) au ${fmtDateHeure(sg.pieces_maj)}`,
+    },
+    {
+      cle: 'risque', libelle: 'Risque réel', sous: 'solde + portefeuille BL & FA', sage: sageRisque, blg: blgRisque, fort: true,
+      sageNote: n(sg.encours_autorise) > 0 ? `${nf0.format((sageRisque / n(sg.encours_autorise)) * 100)} % de l'encours` : undefined,
+      blgNote: n(bl?.encours_autorise) > 0 ? `${nf0.format((blgRisque / n(bl?.encours_autorise)) * 100)} % de l'encours` : undefined,
+    },
+    { cle: 'depassement', libelle: 'Dépassement', sage: sageDep, blg: blgDep, fort: true },
+    {
+      cle: 'bc_pl', libelle: 'Portefeuille BC & PL', sous: 'hors encours contrôlé · BLG : reste à livrer des CDC',
+      sage: n(sg.portefeuille_bc_pl), blg: n(bl?.cdc_reste_a_livrer),
+      blgNote: n(bl?.commandes_suspectes_nb) > 0 ? `${bl?.commandes_suspectes_nb} commande(s) fantôme(s) exclue(s)` : undefined,
+    },
+    { cle: 'derniere_facture', libelle: 'Date dernière facture', sage: sg.derniere_facture, blg: bl?.derniere_facture ?? null },
+    {
+      cle: 'dernier_reglement', libelle: 'Date dernier règlement', sage: null, blg: bl?.dernier_reglement ?? null,
+      sageNote: 'non disponible en base',
+    },
+  ];
+
+  const ecartDe = (lg: LigneSolva): number | 'date' | null => {
+    if (lg.cle === 'dernier_reglement') return null;
+    if (typeof lg.sage === 'number' && typeof lg.blg === 'number') {
+      const e = lg.blg - lg.sage;
+      return Math.abs(e) > SEUIL_ECART ? e : null;
+    }
+    if (lg.cle === 'derniere_facture') return (lg.sage || '') !== (lg.blg || '') ? 'date' : null;
+    return null;
+  };
+
+  const valeur = (v: number | string | null, cle: Rubrique) => {
+    if (v == null) return '—';
+    if (typeof v === 'string') return fmtDate(v);
+    return cle === 'depassement' && v === 0 ? '—' : fmtEur2(v);
+  };
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 8 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 8 }}>
+      {/* En-tête : paramètres SAGE du compte */}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 18, fontSize: 12.5, color: C.texte2 }}>
-        <span>Limite SAGE : <b style={{ color: C.marine }}>{fmtEur(l.sage_limite_encours)}</b></span>
-        <span>Assurance crédit BLG : <b style={{ color: C.marine }}>{fmtEur(l.montant_assurance_credit)}</b></span>
-        <span>Factures dues toutes dates : <b style={{ color: C.marine }}>{fmtEur2(l.factures_dues)}</b> ({l.nb_factures_dues}, la plus ancienne du {fmtDate(l.plus_ancienne_facture_due)})</span>
-        <span>SAGE BL − BR : <b style={{ color: C.marine }}>{fmtEur2(l.sage_livre_non_facture)}</b>
-          {Math.abs(Number(l.sage_bl_br_sans_cdc)) > 0.005 && <> dont sans commande {fmtEur2(l.sage_bl_br_sans_cdc)}</>}</span>
-        <span>SAGE BC + PL : <b style={{ color: C.marine }}>{fmtEur2(l.sage_cdc_non_livre)}</b></span>
+        <span>Type de contrôle SAGE : <b style={{ color: C.marine }}>{sg.type_controle || '—'}</b></span>
+        <span>Code risque : <b style={{ color: sg.code_risque === 'ENCOURS DEPASSE' ? C.rouge : C.marine }}>{sg.code_risque || '—'}</b></span>
+        {sg.sommeil && <span style={{ ...pastille, marginLeft: 0, background: C.ligne, color: C.texte2 }}>en sommeil</span>}
       </div>
 
-      {detail === undefined || detail === 'chargement' ? (
-        <div style={{ color: C.gris, fontSize: 13 }}>Chargement du détail…</div>
-      ) : typeof detail === 'string' ? (
-        <div style={{ color: C.rouge, fontSize: 13 }}>{detail}</div>
-      ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(460px, 1fr))', gap: 14 }}>
-          <div>
-            <div style={sousTitre}>Commandes ouvertes ({detail.commandes.length})</div>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
-              <thead><tr>
-                <th style={thPetit}>CDC</th><th style={thPetit}>Statut BLG</th><th style={thPetit}>Créée</th>
-                <th style={{ ...thPetit, textAlign: 'right' }}>Livré non fact.</th><th style={{ ...thPetit, textAlign: 'right' }}>Reste à livrer</th>
-                <th style={thPetit}>SAGE</th>
-              </tr></thead>
-              <tbody>
-                {detail.commandes.map((c) => (
-                  <tr key={c.reference} style={{ borderTop: `1px solid ${C.ligne}`, opacity: c.suspecte ? 0.75 : 1 }}>
-                    <td style={tdPetit}><span style={{ fontFamily: '"IBM Plex Mono", monospace' }}>{c.reference}</span>
-                      {c.suspecte && <span style={{ ...pastille, background: '#F6E3D8', color: C.alerte }}>fantôme · exclue</span>}</td>
-                    <td style={tdPetit}>{c.statut}</td>
-                    <td style={tdPetit}>{fmtDate(c.date)}</td>
-                    <td style={{ ...tdPetit, textAlign: 'right' }}>{c.livre_non_facture ? fmtEur2(c.livre_non_facture) : '—'}</td>
-                    <td style={{ ...tdPetit, textAlign: 'right' }}>{c.reste_a_livrer ? fmtEur2(c.reste_a_livrer) : '—'}</td>
-                    <td style={{ ...tdPetit, color: c.ouverte_sage ? C.vert : C.rouge }}>{c.ouverte_sage ? 'ouverte' : 'soldée'}</td>
-                  </tr>
-                ))}
-                {!detail.commandes.length && <tr><td colSpan={6} style={{ ...tdPetit, color: C.gris }}>Aucune commande ouverte</td></tr>}
-              </tbody>
-            </table>
-          </div>
-          <div>
-            <div style={sousTitre}>Factures non acquittées dans BLG ({detail.factures.length})</div>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
-              <thead><tr>
-                <th style={thPetit}>Pièce</th><th style={thPetit}>Date</th><th style={thPetit}>Échéance</th>
-                <th style={{ ...thPetit, textAlign: 'right' }}>Montant</th><th style={{ ...thPetit, textAlign: 'right' }}>Reste dû</th>
-              </tr></thead>
-              <tbody>
-                {detail.factures.map((f) => (
-                  <tr key={f.reference} style={{ borderTop: `1px solid ${C.ligne}`, color: f.recente ? C.marine : C.gris }}>
-                    <td style={tdPetit}><span style={{ fontFamily: '"IBM Plex Mono", monospace' }}>{f.reference}</span>
-                      {f.avoir && <span style={{ ...pastille, background: C.ligne, color: C.texte2 }}>avoir</span>}
-                      {!f.recente && <span style={{ ...pastille, background: C.ligne, color: C.texte2 }}>+ de 3 mois</span>}</td>
-                    <td style={tdPetit}>{fmtDate(f.date)}</td>
-                    <td style={tdPetit}>{f.echeance && f.echeance > '1900' ? fmtDate(f.echeance) : '—'}</td>
-                    <td style={{ ...tdPetit, textAlign: 'right' }}>{fmtEur2(f.montant_ttc)}</td>
-                    <td style={{ ...tdPetit, textAlign: 'right', fontWeight: 600 }}>{fmtEur2(f.reste_du)}</td>
-                  </tr>
-                ))}
-                {!detail.factures.length && <tr><td colSpan={5} style={{ ...tdPetit, color: C.gris }}>Aucune facture due</td></tr>}
-              </tbody>
-            </table>
-          </div>
+      <div style={{ border: `1px solid ${C.ligne}`, borderRadius: 12, overflow: 'hidden', background: C.blanc, maxWidth: 1080 }}>
+        <div style={grilleSolva}>
+          <div style={{ ...entetePanneau, background: C.creme }}>Rubrique</div>
+          <div style={{ ...entetePanneau, background: '#EEF1F6', color: C.bleu }}>Vision SAGE</div>
+          <div style={{ ...entetePanneau, background: '#F1EDF6', color: C.violet }}>Vision BLG (3 mois)</div>
+          <div style={{ ...entetePanneau, background: C.creme, textAlign: 'right' }}>Écart BLG − SAGE</div>
         </div>
-      )}
+
+        {lignesSolva.map((lg) => {
+          const e = ecartDe(lg);
+          const cliquable = e !== null;
+          const deplie = ouverte === lg.cle;
+          return (
+            <React.Fragment key={lg.cle}>
+              <div
+                onClick={cliquable ? () => setOuverte(deplie ? null : lg.cle) : undefined}
+                style={{
+                  ...grilleSolva, borderTop: `1px solid ${C.ligne}`, cursor: cliquable ? 'pointer' : 'default',
+                  background: deplie ? '#FBFAF6' : C.blanc,
+                }}
+              >
+                <div style={celluleSolva}>
+                  <div style={{ fontWeight: lg.fort ? 700 : 500 }}>{lg.libelle}</div>
+                  {lg.sous && <div style={{ fontSize: 11.5, color: C.gris }}>{lg.sous}</div>}
+                </div>
+                <div style={{ ...celluleSolva, ...celluleMontant, borderLeft: `3px solid ${C.bleu}22` }}>
+                  <div style={{ fontWeight: lg.fort ? 700 : 500 }}>{valeur(lg.sage, lg.cle)}</div>
+                  {lg.sageNote && <div style={noteSolva}>{lg.sageNote}</div>}
+                </div>
+                <div style={{ ...celluleSolva, ...celluleMontant, borderLeft: `3px solid ${C.violet}22` }}>
+                  <div style={{ fontWeight: lg.fort ? 700 : 500 }}>{valeur(lg.blg, lg.cle)}</div>
+                  {lg.blgNote && <div style={noteSolva}>{lg.blgNote}</div>}
+                </div>
+                <div style={{ ...celluleSolva, ...celluleMontant }}>
+                  {e === null ? (
+                    <span style={{ color: C.gris }}>{lg.cle === 'dernier_reglement' ? '' : '='}</span>
+                  ) : (
+                    <span style={{ color: C.violet, fontWeight: 600 }}>
+                      {e === 'date' ? 'dates différentes' : `${e > 0 ? '+' : ''}${fmtEur2(e)}`}
+                      <span style={{ marginLeft: 6, fontSize: 11 }}>{deplie ? '▾' : '▸'}</span>
+                    </span>
+                  )}
+                </div>
+              </div>
+              {deplie && (
+                <div style={{ borderTop: `1px dashed ${C.ligne}`, background: '#FBFAF6', padding: '10px 12px 14px' }}>
+                  <DetailEcart
+                    rubrique={lg.cle}
+                    detail={detail}
+                    piecesBlFa={piecesBlFa}
+                    piecesBcPl={piecesBcPl}
+                    refsBlg={refsBlg}
+                    refsBcSage={refsBcSage}
+                    soldeAncien={soldeAncien}
+                  />
+                </div>
+              )}
+            </React.Fragment>
+          );
+        })}
+      </div>
+
+      <div style={{ fontSize: 11.5, color: C.gris, maxWidth: 1080, lineHeight: 1.5 }}>
+        SAGE : encours autorisé et paramètres du compte au {fmtDateHeure(sg.tiers_maj)} ; portefeuilles recalculés depuis les
+        pièces non facturées au {fmtDateHeure(sg.pieces_maj)} ; solde comptable issu du dernier import de l’export clients SAGE
+        (Import › Tiers) du {fmtDate(sg.solde_au)}
+        {soldeAncien && <b style={{ color: C.alerte }}> — à réimporter pour une comparaison à jour</b>}.
+        Échéancier (échu à 30 / 60 / 90 jours) et date de dernier règlement SAGE non disponibles en base.
+        BLG synchronisé au {fmtDateHeure(bl?.synchro)}. Cliquer sur un écart pour voir les pièces.
+      </div>
     </div>
   );
 }
+
+function DetailEcart({ rubrique, detail, piecesBlFa, piecesBcPl, refsBlg, refsBcSage, soldeAncien }: {
+  rubrique: Rubrique;
+  detail: Detail;
+  piecesBlFa: PieceSage[];
+  piecesBcPl: PieceSage[];
+  refsBlg: Set<string>;
+  refsBcSage: Set<string>;
+  soldeAncien: boolean;
+}) {
+  const sg = detail.solva.sage;
+  const bl = detail.solva.blg;
+
+  let gauche: React.ReactNode = null;
+  let droite: React.ReactNode = null;
+
+  if (rubrique === 'encours') {
+    gauche = <p style={texteEcart}>Encours autorisé dans la fiche client SAGE : <b>{fmtEur2(sg.encours_autorise)}</b>.</p>;
+    droite = <p style={texteEcart}>Limite d’encours du tiers dans BLG : <b>{fmtEur2(bl?.encours_autorise)}</b>. La limite BLG est à aligner sur SAGE.</p>;
+  } else if (rubrique === 'solde' || rubrique === 'risque' || rubrique === 'depassement') {
+    const factures = detail.factures;
+    gauche = (
+      <div style={texteEcart}>
+        <p style={{ margin: '0 0 6px' }}>
+          Solde comptable SAGE : <b>{fmtEur2(sg.solde_comptable)}</b>
+          {rubrique !== 'solde' && <> + portefeuille BL &amp; FA <b>{fmtEur2(sg.portefeuille_bl_fa)}</b></>}.
+        </p>
+        <p style={{ margin: 0, color: C.gris }}>
+          Le détail des écritures et des échéances SAGE n’est pas chargé en base : seul le solde de l’export clients
+          {soldeAncien ? <b style={{ color: C.alerte }}> (ancien, du {fmtDate(sg.solde_au)})</b> : <> du {fmtDate(sg.solde_au)}</>} est connu.
+        </p>
+      </div>
+    );
+    droite = (
+      <>
+        <div style={sousTitre}>Factures non acquittées BLG ({factures.length})</div>
+        <TableFacturesBlg factures={factures} />
+      </>
+    );
+    if (rubrique !== 'solde') {
+      droite = (
+        <>
+          {droite}
+          <div style={{ ...sousTitre, marginTop: 10 }}>Livré non facturé BLG</div>
+          <TableCommandesBlg commandes={detail.commandes.filter((c) => n2(c.livre_non_facture) !== 0)} champ="livre_non_facture" />
+        </>
+      );
+    }
+  } else if (rubrique === 'bl_fa') {
+    gauche = (
+      <>
+        <div style={sousTitre}>BL, BR et factures non comptabilisées SAGE ({piecesBlFa.length})</div>
+        <TablePiecesSage pieces={piecesBlFa} marque={(p) =>
+          p.type === 3 && !p.cdc ? { texte: 'sans CDC · absent BLG', couleur: C.alerte }
+            : p.type === 4 ? { texte: 'retour · absent BLG', couleur: C.alerte }
+              : p.type === 3 && p.cdc && !refsBlg.has(p.cdc) ? { texte: `${p.cdc} non ouverte BLG`, couleur: C.rouge }
+                : null} afficherCdc />
+      </>
+    );
+    droite = (
+      <>
+        <div style={sousTitre}>Commandes BLG livrées non facturées</div>
+        <TableCommandesBlg commandes={detail.commandes.filter((c) => n2(c.livre_non_facture) !== 0)} champ="livre_non_facture" />
+      </>
+    );
+  } else if (rubrique === 'bc_pl') {
+    gauche = (
+      <>
+        <div style={sousTitre}>BC et PL SAGE ({piecesBcPl.length})</div>
+        <TablePiecesSage pieces={piecesBcPl} marque={(p) => (refsBlg.has(p.piece) ? null : { texte: 'absente BLG', couleur: C.rouge })} />
+      </>
+    );
+    droite = (
+      <>
+        <div style={sousTitre}>Commandes BLG avec reste à livrer</div>
+        <TableCommandesBlg
+          commandes={detail.commandes.filter((c) => n2(c.reste_a_livrer) !== 0 || c.suspecte)}
+          champ="reste_a_livrer"
+          marque={(c) => (c.suspecte ? null : refsBcSage.has(c.reference) ? null : { texte: 'pas en BC/PL SAGE', couleur: C.rouge })}
+        />
+      </>
+    );
+  } else if (rubrique === 'derniere_facture') {
+    const dernieres = [...detail.factures].sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 5);
+    gauche = <p style={texteEcart}>Dernière facture SAGE (historique des ventes) : <b>{fmtDate(sg.derniere_facture)}</b>.</p>;
+    droite = (
+      <>
+        <p style={texteEcart}>Dernière facture BLG : <b>{fmtDate(bl?.derniere_facture)}</b>.</p>
+        {dernieres.length > 0 && <TableFacturesBlg factures={dernieres} />}
+      </>
+    );
+  }
+
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: 14 }}>
+      <div style={{ borderLeft: `3px solid ${C.bleu}`, paddingLeft: 10 }}>
+        <div style={{ ...etiquette, color: C.bleu, marginBottom: 4 }}>SAGE</div>
+        {gauche}
+      </div>
+      <div style={{ borderLeft: `3px solid ${C.violet}`, paddingLeft: 10 }}>
+        <div style={{ ...etiquette, color: C.violet, marginBottom: 4 }}>BLG</div>
+        {droite}
+      </div>
+    </div>
+  );
+}
+
+const n2 = (v: number | null | undefined) => Math.round(Number(v || 0) * 100) / 100;
+
+function TablePiecesSage({ pieces, marque, afficherCdc }: {
+  pieces: PieceSage[];
+  marque: (p: PieceSage) => { texte: string; couleur: string } | null;
+  afficherCdc?: boolean;
+}) {
+  const total = pieces.reduce((s, p) => s + Number(p.montant_ttc || 0), 0);
+  return (
+    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+      <thead><tr>
+        <th style={thPetit}>Pièce</th><th style={thPetit}>Date</th>
+        {afficherCdc && <th style={thPetit}>CDC</th>}
+        <th style={thPetit}>Référence</th>
+        <th style={{ ...thPetit, textAlign: 'right' }}>TTC</th>
+      </tr></thead>
+      <tbody>
+        {pieces.map((p) => {
+          const m = marque(p);
+          return (
+            <tr key={`${p.type}-${p.piece}`} style={{ borderTop: `1px solid ${C.ligne}` }}>
+              <td style={tdPetit}>
+                <span style={{ color: C.gris, marginRight: 4 }}>{LIB_TYPE_SAGE[p.type] || p.type}</span>
+                <span style={{ fontFamily: '"IBM Plex Mono", monospace' }}>{p.piece}</span>
+                {m && <span style={{ ...pastille, background: `${m.couleur}1A`, color: m.couleur }}>{m.texte}</span>}
+              </td>
+              <td style={tdPetit}>{fmtDate(p.date)}</td>
+              {afficherCdc && <td style={{ ...tdPetit, fontFamily: '"IBM Plex Mono", monospace' }}>{p.cdc || '—'}</td>}
+              <td style={{ ...tdPetit, maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.reference || ''}</td>
+              <td style={{ ...tdPetit, textAlign: 'right' }}>{fmtEur2(p.montant_ttc)}</td>
+            </tr>
+          );
+        })}
+        {!pieces.length && <tr><td colSpan={afficherCdc ? 5 : 4} style={{ ...tdPetit, color: C.gris }}>Aucune pièce</td></tr>}
+        {pieces.length > 1 && (
+          <tr style={{ borderTop: `1px solid ${C.marine}` }}>
+            <td colSpan={afficherCdc ? 4 : 3} style={{ ...tdPetit, fontWeight: 600 }}>Total</td>
+            <td style={{ ...tdPetit, textAlign: 'right', fontWeight: 600 }}>{fmtEur2(total)}</td>
+          </tr>
+        )}
+      </tbody>
+    </table>
+  );
+}
+
+function TableCommandesBlg({ commandes, champ, marque }: {
+  commandes: Commande[];
+  champ: 'livre_non_facture' | 'reste_a_livrer';
+  marque?: (c: Commande) => { texte: string; couleur: string } | null;
+}) {
+  const total = commandes.filter((c) => !c.suspecte).reduce((s, c) => s + Number(c[champ] || 0), 0);
+  return (
+    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+      <thead><tr>
+        <th style={thPetit}>CDC</th><th style={thPetit}>Statut BLG</th><th style={thPetit}>Créée</th>
+        <th style={{ ...thPetit, textAlign: 'right' }}>{champ === 'livre_non_facture' ? 'Livré non fact.' : 'Reste à livrer'}</th>
+      </tr></thead>
+      <tbody>
+        {commandes.map((c) => {
+          const m = marque?.(c);
+          return (
+            <tr key={c.reference} style={{ borderTop: `1px solid ${C.ligne}`, opacity: c.suspecte ? 0.7 : 1 }}>
+              <td style={tdPetit}>
+                <span style={{ fontFamily: '"IBM Plex Mono", monospace' }}>{c.reference}</span>
+                {c.suspecte && <span style={{ ...pastille, background: '#F6E3D8', color: C.alerte }}>fantôme · exclue</span>}
+                {m && <span style={{ ...pastille, background: `${m.couleur}1A`, color: m.couleur }}>{m.texte}</span>}
+              </td>
+              <td style={tdPetit}>{c.statut}</td>
+              <td style={tdPetit}>{fmtDate(c.date)}</td>
+              <td style={{ ...tdPetit, textAlign: 'right' }}>{c.suspecte ? <span style={{ color: C.gris }}>{fmtEur2(c.montant_ttc)}</span> : fmtEur2(c[champ])}</td>
+            </tr>
+          );
+        })}
+        {!commandes.length && <tr><td colSpan={4} style={{ ...tdPetit, color: C.gris }}>Aucune commande</td></tr>}
+        {commandes.length > 1 && (
+          <tr style={{ borderTop: `1px solid ${C.marine}` }}>
+            <td colSpan={3} style={{ ...tdPetit, fontWeight: 600 }}>Total (hors fantômes)</td>
+            <td style={{ ...tdPetit, textAlign: 'right', fontWeight: 600 }}>{fmtEur2(total)}</td>
+          </tr>
+        )}
+      </tbody>
+    </table>
+  );
+}
+
+function TableFacturesBlg({ factures }: { factures: Facture[] }) {
+  const total3 = factures.filter((f) => f.recente).reduce((s, f) => s + Number(f.reste_du || 0), 0);
+  return (
+    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+      <thead><tr>
+        <th style={thPetit}>Pièce</th><th style={thPetit}>Date</th><th style={thPetit}>Échéance</th>
+        <th style={{ ...thPetit, textAlign: 'right' }}>Montant</th><th style={{ ...thPetit, textAlign: 'right' }}>Reste dû</th>
+      </tr></thead>
+      <tbody>
+        {factures.map((f) => (
+          <tr key={f.reference} style={{ borderTop: `1px solid ${C.ligne}`, color: f.recente ? C.marine : C.gris }}>
+            <td style={tdPetit}><span style={{ fontFamily: '"IBM Plex Mono", monospace' }}>{f.reference}</span>
+              {f.avoir && <span style={{ ...pastille, background: C.ligne, color: C.texte2 }}>avoir</span>}
+              {!f.recente && <span style={{ ...pastille, background: C.ligne, color: C.texte2 }}>+ de 3 mois · non compté</span>}</td>
+            <td style={tdPetit}>{fmtDate(f.date)}</td>
+            <td style={tdPetit}>{f.echeance && f.echeance > '1900' ? fmtDate(f.echeance) : '—'}</td>
+            <td style={{ ...tdPetit, textAlign: 'right' }}>{fmtEur2(f.montant_ttc)}</td>
+            <td style={{ ...tdPetit, textAlign: 'right', fontWeight: 600 }}>{fmtEur2(f.reste_du)}</td>
+          </tr>
+        ))}
+        {!factures.length && <tr><td colSpan={5} style={{ ...tdPetit, color: C.gris }}>Aucune facture due</td></tr>}
+        {factures.length > 1 && (
+          <tr style={{ borderTop: `1px solid ${C.marine}` }}>
+            <td colSpan={4} style={{ ...tdPetit, fontWeight: 600 }}>Total 3 derniers mois</td>
+            <td style={{ ...tdPetit, textAlign: 'right', fontWeight: 600 }}>{fmtEur2(total3)}</td>
+          </tr>
+        )}
+      </tbody>
+    </table>
+  );
+}
+
+const grilleSolva: React.CSSProperties = {
+  display: 'grid', gridTemplateColumns: 'minmax(190px, 1.1fr) 1fr 1fr minmax(150px, 0.8fr)',
+};
+const entetePanneau: React.CSSProperties = {
+  padding: '8px 12px', fontFamily: '"IBM Plex Mono", monospace', fontSize: 11, letterSpacing: '0.1em',
+  textTransform: 'uppercase', color: C.gris, fontWeight: 600,
+};
+const celluleSolva: React.CSSProperties = { padding: '8px 12px', fontSize: 13 };
+const celluleMontant: React.CSSProperties = { textAlign: 'right', fontVariantNumeric: 'tabular-nums' };
+const noteSolva: React.CSSProperties = { fontSize: 11.5, color: C.gris, marginTop: 1 };
+const texteEcart: React.CSSProperties = { fontSize: 12.5, color: C.marine, margin: '0 0 6px', lineHeight: 1.5 };
 
 function Kpi({ titre, valeur, detail, couleur, actif, onClick }: {
   titre: string; valeur: string; detail?: string; couleur: string; actif?: boolean; onClick?: () => void;
