@@ -15,7 +15,8 @@
  *
  * Points d'attention affichés à l'écran :
  *   - le statut de règlement des factures BLG n'est pas fiable sur l'historique (règlements SAGE
- *     non remontés) : par défaut seules les factures émises depuis la bascule (01/11/2026) comptent ;
+ *     non remontés) : par défaut seules les factures émises sur les 3 derniers mois glissants comptent
+ *     (14/12/2026, migration 20261214c_encours_client_blg_3_mois.sql) ;
  *   - les commandes « fantômes » (ouvertes dans BLG, soldées dans SAGE, mise à jour de masse du
  *     28/10/2026) sont exclues du calcul et listées pour être soldées dans BLG ;
  *   - les BL SAGE sans commande et les bons de retour n'existent pas dans BLG.
@@ -56,7 +57,7 @@ type Ligne = {
   sage_limite_encours: number | null;
   sage_mise_en_sommeil: boolean | null;
   factures_dues: number;
-  factures_dues_depuis_bascule: number;
+  factures_dues_3_mois: number;
   nb_factures_dues: number;
   plus_ancienne_facture_due: string | null;
   livre_non_facture: number;
@@ -98,12 +99,12 @@ type Facture = {
   avoir: boolean;
   montant_ttc: number;
   reste_du: number;
-  depuis_bascule: boolean;
+  recente: boolean;
 };
 
 type Detail = { commandes: Commande[]; factures: Facture[] };
 
-type ModeFactures = 'bascule' | 'toutes';
+type ModeFactures = 'trois_mois' | 'toutes';
 type Filtre = 'tous' | 'depassement' | 'ecart' | 'fantomes' | 'sans_limite';
 type Tri = { col: Colonne; sens: 1 | -1 };
 type Colonne = 'client' | 'limite' | 'factures' | 'lnf' | 'cdc' | 'encours' | 'pct' | 'ecart_lnf' | 'ecart_cdc' | 'fantomes';
@@ -122,10 +123,10 @@ const fmtDateHeure = (s: string | null | undefined) =>
   s ? new Date(s).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
 
 function facturesDe(l: Ligne, mode: ModeFactures) {
-  return mode === 'bascule' ? Number(l.factures_dues_depuis_bascule) : Number(l.factures_dues);
+  return mode === 'trois_mois' ? Number(l.factures_dues_3_mois) : Number(l.factures_dues);
 }
 function encoursDe(l: Ligne, mode: ModeFactures) {
-  return mode === 'bascule' ? Number(l.encours_blg) : Number(l.encours_blg_toutes_factures);
+  return mode === 'trois_mois' ? Number(l.encours_blg) : Number(l.encours_blg_toutes_factures);
 }
 function pctDe(l: Ligne, mode: ModeFactures): number | null {
   const lim = Number(l.limite_encours || 0);
@@ -149,12 +150,12 @@ function couleurPct(p: number | null) {
 // ---------------------------------------------------------------------
 // Page
 // ---------------------------------------------------------------------
-export default function EncoursClientsBlgPage() {
+function EncoursClients() {
   const [data, setData] = useState<Reponse | null>(null);
   const [chargement, setChargement] = useState(true);
   const [erreur, setErreur] = useState('');
 
-  const [mode, setMode] = useState<ModeFactures>('bascule');
+  const [mode, setMode] = useState<ModeFactures>('trois_mois');
   const [filtre, setFiltre] = useState<Filtre>('tous');
   const [masquerSommeil, setMasquerSommeil] = useState(true);
   const [recherche, setRecherche] = useState('');
@@ -277,13 +278,13 @@ export default function EncoursClientsBlgPage() {
       { header: 'Limite BLG', key: 'lim', width: 13 },
       { header: 'Limite SAGE', key: 'lims', width: 13 },
       { header: 'Assurance crédit', key: 'ass', width: 13 },
-      { header: 'Factures dues depuis 01/11', key: 'fb', width: 15 },
+      { header: 'Factures dues (3 derniers mois)', key: 'fb', width: 15 },
       { header: 'Factures dues (toutes, BLG brut)', key: 'ft', width: 15 },
       { header: 'Nb factures dues', key: 'nbf', width: 9 },
       { header: 'Plus ancienne facture due', key: 'anc', width: 12 },
       { header: 'Livré non facturé', key: 'lnf', width: 14 },
       { header: 'Reste à livrer CDC', key: 'cdc', width: 14 },
-      { header: mode === 'bascule' ? 'Encours BLG (factures depuis 01/11)' : 'Encours BLG (toutes factures)', key: 'enc', width: 16 },
+      { header: mode === 'trois_mois' ? 'Encours BLG (factures des 3 derniers mois)' : 'Encours BLG (toutes factures)', key: 'enc', width: 16 },
       { header: 'Utilisation %', key: 'pct', width: 10 },
       { header: 'SAGE BL − BR', key: 'slnf', width: 14 },
       { header: 'dont BL/BR sans CDC', key: 'ssc', width: 14 },
@@ -298,7 +299,7 @@ export default function EncoursClientsBlgPage() {
       ws.addRow({
         n: l.numero_tiers, i: l.intitule_tiers, som: l.sage_mise_en_sommeil ? 'oui' : '',
         lim: l.limite_encours, lims: l.sage_limite_encours, ass: l.montant_assurance_credit,
-        fb: Number(l.factures_dues_depuis_bascule), ft: Number(l.factures_dues), nbf: l.nb_factures_dues,
+        fb: Number(l.factures_dues_3_mois), ft: Number(l.factures_dues), nbf: l.nb_factures_dues,
         anc: l.plus_ancienne_facture_due ? new Date(l.plus_ancienne_facture_due) : null,
         lnf: Number(l.livre_non_facture), cdc: Number(l.cdc_reste_a_livrer), enc: encoursDe(l, mode),
         pct: p == null ? null : Math.round(p * 10) / 10,
@@ -339,7 +340,7 @@ export default function EncoursClientsBlgPage() {
   );
 
   return (
-    <main style={{ background: C.creme, minHeight: '100vh', padding: '24px 28px 60px', color: C.marine, fontFamily: 'var(--font-body, "IBM Plex Sans", sans-serif)' }}>
+    <div>
       {/* En-tête */}
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16 }}>
         <div>
@@ -356,8 +357,8 @@ export default function EncoursClientsBlgPage() {
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
           <span style={etiquette}>Factures</span>
-          <button onClick={() => setMode('bascule')} style={btnChip(mode === 'bascule')} title="Factures émises depuis le 01/11/2026 : colle à SAGE pour environ 2 clients sur 3">
-            Depuis la bascule (01/11)
+          <button onClick={() => setMode('trois_mois')} style={btnChip(mode === 'trois_mois')} title="Factures émises sur les 3 derniers mois glissants">
+            3 derniers mois
           </button>
           <button onClick={() => setMode('toutes')} style={btnChip(mode === 'toutes')} title="Toutes les factures non acquittées dans BLG, y compris l’historique non lettré">
             Toutes (BLG brut)
@@ -383,9 +384,9 @@ export default function EncoursClientsBlgPage() {
       {/* Avertissement factures */}
       <div style={{ ...carte, marginTop: 14, borderLeft: `5px solid ${C.jaune}`, fontSize: 13, color: C.texte2 }}>
         <b style={{ color: C.marine }}>Factures :</b> les règlements saisis dans SAGE ne remontent pas tous dans BLG ; des
-        factures anciennes (jusqu’à 2014) y restent « non acquittées ». Par défaut, seules les factures émises depuis la
-        bascule (01/11/2026) sont comptées. Un client avec de vraies factures anciennes impayées sera sous-estimé, un client
-        qui a réglé ses factures de novembre dans SAGE sera surestimé.{' '}
+        factures anciennes (jusqu’à 2014) y restent « non acquittées ». Par défaut, seules les factures émises sur les
+        3 derniers mois glissants sont comptées. Un client avec de vraies factures impayées plus anciennes sera sous-estimé,
+        un client qui a réglé des factures récentes dans SAGE sans que BLG le sache sera surestimé.{' '}
         <button onClick={() => setRegles((r) => !r)} style={btnLien}>{regles ? 'Masquer les règles' : 'Règles de calcul'}</button>
         {regles && (
           <ul style={{ margin: '8px 0 0', paddingLeft: 18, lineHeight: 1.6 }}>
@@ -444,7 +445,7 @@ export default function EncoursClientsBlgPage() {
             <tr>
               {enTete('client', 'Client', false)}
               {enTete('limite', 'Limite')}
-              {enTete('factures', 'Factures dues', true, mode === 'bascule' ? 'Factures émises depuis le 01/11/2026' : 'Toutes les factures non acquittées BLG')}
+              {enTete('factures', 'Factures dues', true, mode === 'trois_mois' ? 'Factures émises sur les 3 derniers mois glissants' : 'Toutes les factures non acquittées BLG')}
               {enTete('lnf', 'Livré non fact.')}
               {enTete('cdc', 'Reste à livrer')}
               {enTete('encours', 'Encours')}
@@ -520,7 +521,268 @@ export default function EncoursClientsBlgPage() {
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------
+// Page : onglets « Encours par client » / « Factures > 3 mois non acquittées »
+// ---------------------------------------------------------------------
+type Onglet = 'encours' | 'factures';
+
+export default function EncoursClientsBlgPage() {
+  const [onglet, setOnglet] = useState<Onglet>('encours');
+  // l'onglet factures n'est chargé qu'à sa première ouverture, puis reste monté
+  const [facturesOuvert, setFacturesOuvert] = useState(false);
+  return (
+    <main style={{ background: C.creme, minHeight: '100vh', padding: '18px 28px 60px', color: C.marine, fontFamily: 'var(--font-body, "IBM Plex Sans", sans-serif)' }}>
+      <div style={{ display: 'flex', gap: 6, marginBottom: 14, borderBottom: `1px solid ${C.ligne}` }}>
+        {([['encours', 'Encours par client'], ['factures', 'Factures > 3 mois non acquittées']] as [Onglet, string][]).map(([k, lib]) => (
+          <button
+            key={k}
+            onClick={() => { setOnglet(k); if (k === 'factures') setFacturesOuvert(true); }}
+            style={{
+              border: 'none', background: 'transparent', cursor: 'pointer', fontFamily: 'inherit', fontSize: 14,
+              fontWeight: 600, padding: '8px 14px', color: onglet === k ? C.marine : C.gris,
+              borderBottom: `3px solid ${onglet === k ? C.violet : 'transparent'}`, marginBottom: -1,
+            }}
+          >
+            {lib}
+          </button>
+        ))}
+      </div>
+      {/* les deux onglets restent montés pour ne pas recharger les données à chaque bascule */}
+      <div style={{ display: onglet === 'encours' ? 'block' : 'none' }}><EncoursClients /></div>
+      {facturesOuvert ? (
+        <div style={{ display: onglet === 'factures' ? 'block' : 'none' }}><FacturesAnciennes /></div>
+      ) : null}
     </main>
+  );
+}
+
+// ---------------------------------------------------------------------
+// Onglet « Factures > 3 mois non acquittées »
+// ---------------------------------------------------------------------
+type FactureAncienne = {
+  pid: number;
+  n: string | null; // n° tiers
+  c: string | null; // client
+  s: boolean; // en sommeil (SAGE)
+  r: string; // pièce
+  d: string; // date
+  e: string | null; // échéance
+  a: boolean; // avoir
+  m: number; // montant TTC
+  du: number; // reste dû (avoir en négatif)
+};
+
+type ReponseFactures = { genere_at: string; date_limite: string; factures: FactureAncienne[] };
+
+function FacturesAnciennes() {
+  const [data, setData] = useState<ReponseFactures | null>(null);
+  const [chargement, setChargement] = useState(true);
+  const [erreur, setErreur] = useState('');
+  const [revision, setRevision] = useState(0);
+  const [recherche, setRecherche] = useState('');
+  const [annee, setAnnee] = useState<string>('');
+  const [masquerSommeil, setMasquerSommeil] = useState(false);
+  const [affichage, setAffichage] = useState({ cle: '', n: 300 });
+
+  useEffect(() => {
+    let actif = true;
+    void supabase.rpc('get_factures_anciennes_non_acquittees_blg', { p_mois: 3 }).then(({ data: res, error }) => {
+      if (!actif) return;
+      if (error) {
+        setErreur(error.message);
+        setData(null);
+      } else {
+        setErreur('');
+        setData(res as ReponseFactures);
+      }
+      setChargement(false);
+    });
+    return () => {
+      actif = false;
+    };
+  }, [revision]);
+
+  const toutes = useMemo(() => data?.factures || [], [data]);
+  const annees = useMemo(() => Array.from(new Set(toutes.map((f) => f.d.slice(0, 4)))).sort(), [toutes]);
+
+  const filtrees = useMemo(() => {
+    const q = recherche.trim().toLowerCase();
+    return toutes.filter((f) => {
+      if (masquerSommeil && f.s) return false;
+      if (annee && !f.d.startsWith(annee)) return false;
+      if (q && !`${f.n || ''} ${f.c || ''} ${f.r}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [toutes, recherche, annee, masquerSommeil]);
+
+  const synthese = useMemo(() => {
+    const clients = new Set(filtrees.map((f) => f.pid));
+    const parAnnee = new Map<string, { nb: number; du: number }>();
+    let du = 0;
+    let partielles = 0;
+    filtrees.forEach((f) => {
+      du += Number(f.du);
+      if (!f.a && Math.abs(Number(f.du)) < Math.abs(Number(f.m)) - 0.005) partielles += 1;
+      const y = f.d.slice(0, 4);
+      const v = parAnnee.get(y) || { nb: 0, du: 0 };
+      v.nb += 1;
+      v.du += Number(f.du);
+      parAnnee.set(y, v);
+    });
+    return { nb: filtrees.length, du, clients: clients.size, partielles, parAnnee: Array.from(parAnnee.entries()).sort() };
+  }, [filtrees]);
+
+  const cle = `${recherche}|${annee}|${masquerSommeil}`;
+  const limite = affichage.cle === cle ? affichage.n : 300;
+
+  const exporter = async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Factures > 3 mois');
+    ws.columns = [
+      { header: 'N° tiers', key: 'n', width: 12 },
+      { header: 'Client', key: 'c', width: 34 },
+      { header: 'En sommeil (SAGE)', key: 's', width: 10 },
+      { header: 'Pièce', key: 'r', width: 13 },
+      { header: 'Type', key: 't', width: 9 },
+      { header: 'Date', key: 'd', width: 12 },
+      { header: 'Échéance', key: 'e', width: 12 },
+      { header: 'Montant TTC', key: 'm', width: 14 },
+      { header: 'Reste dû TTC', key: 'du', width: 14 },
+      { header: 'Partiellement réglée', key: 'p', width: 11 },
+    ];
+    filtrees.forEach((f) => {
+      ws.addRow({
+        n: f.n, c: f.c, s: f.s ? 'oui' : '', r: f.r, t: f.a ? 'Avoir' : 'Facture',
+        d: new Date(f.d), e: f.e ? new Date(f.e) : null, m: Number(f.m), du: Number(f.du),
+        p: !f.a && Math.abs(Number(f.du)) < Math.abs(Number(f.m)) - 0.005 ? 'oui' : '',
+      });
+    });
+    ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    ws.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0B1220' } };
+    ws.getColumn('d').numFmt = 'dd/mm/yyyy';
+    ws.getColumn('e').numFmt = 'dd/mm/yyyy';
+    ws.getColumn('m').numFmt = '#,##0.00 €';
+    ws.getColumn('du').numFmt = '#,##0.00 €';
+    ws.views = [{ state: 'frozen', ySplit: 1 }];
+    ws.autoFilter = { from: 'A1', to: 'J1' };
+    const buf = await wb.xlsx.writeBuffer();
+    const url = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `factures-blg-plus-3-mois-non-acquittees_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16 }}>
+        <div>
+          <div style={{ fontFamily: '"IBM Plex Mono", monospace', fontSize: 12, letterSpacing: '0.18em', textTransform: 'uppercase', color: C.sauge }}>
+            Projet BLG · Solvabilité
+          </div>
+          <h1 style={{ fontFamily: '"Space Grotesk", sans-serif', fontSize: 30, margin: '6px 0 4px', letterSpacing: '-0.02em' }}>
+            Factures de plus de 3 mois non acquittées
+          </h1>
+          <div style={{ fontSize: 14, color: C.texte2, maxWidth: 860 }}>
+            Factures et avoirs clients émis avant le {fmtDate(data?.date_limite)} et toujours notés « non acquittés » dans BLG.
+            Ils sont exclus de l’encours par défaut : à vérifier dans SAGE (vraiment dus, ou règlement non remonté dans BLG).
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button onClick={() => { setChargement(true); setRevision((r) => r + 1); }} disabled={chargement} style={btnSecondaire}>
+            {chargement ? 'Chargement…' : '↻ Actualiser'}
+          </button>
+          <button onClick={() => void exporter()} disabled={!filtrees.length} style={btnSecondaire}>⬇ Excel</button>
+        </div>
+      </div>
+
+      {erreur && <div style={{ ...carte, marginTop: 16, borderColor: C.rouge, color: C.rouge }}>{erreur}</div>}
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12, marginTop: 14 }}>
+        <Kpi titre="Reste dû TTC" valeur={fmtEur(synthese.du)} detail={`${nf0.format(synthese.nb)} pièces (avoirs déduits)`} couleur={C.rouge} />
+        <Kpi titre="Clients concernés" valeur={nf0.format(synthese.clients)} couleur={C.bleu} />
+        <Kpi titre="Partiellement réglées" valeur={nf0.format(synthese.partielles)} detail="reste dû inférieur au montant" couleur={C.jaune} />
+      </div>
+
+      {/* Répartition par année : clic = filtre */}
+      {synthese.parAnnee.length > 0 && (
+        <div style={{ ...carte, marginTop: 14, display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+          <span style={etiquette}>Par année</span>
+          {synthese.parAnnee.map(([y, v]) => (
+            <button key={y} onClick={() => setAnnee(annee === y ? '' : y)} style={btnChip(annee === y)} title={`${v.nb} pièces`}>
+              {y} · {fmtEur(v.du)}
+            </button>
+          ))}
+          {annee && <button onClick={() => setAnnee('')} style={btnLien}>toutes</button>}
+        </div>
+      )}
+
+      <div style={{ ...carte, marginTop: 14, display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
+        <input value={recherche} onChange={(e) => setRecherche(e.target.value)} placeholder="Client (n° ou nom) ou n° de pièce…" style={{ ...inputStyle, width: 300 }} />
+        <select value={annee} onChange={(e) => setAnnee(e.target.value)} style={inputStyle}>
+          <option value="">Toutes les années</option>
+          {annees.map((y) => <option key={y} value={y}>{y}</option>)}
+        </select>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13.5, cursor: 'pointer' }}>
+          <input type="checkbox" checked={masquerSommeil} onChange={(e) => setMasquerSommeil(e.target.checked)} />
+          Masquer les clients en sommeil (SAGE)
+        </label>
+        <span style={{ marginLeft: 'auto', fontSize: 13, color: C.gris }}>{nf0.format(filtrees.length)} pièce(s)</span>
+      </div>
+
+      <div style={{ ...carte, marginTop: 14, padding: 0, overflow: 'auto', maxHeight: '70vh' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+          <thead>
+            <tr>
+              <th style={th}>Client</th>
+              <th style={th}>Pièce</th>
+              <th style={th}>Date</th>
+              <th style={th}>Échéance</th>
+              <th style={{ ...th, textAlign: 'right' }}>Montant TTC</th>
+              <th style={{ ...th, textAlign: 'right' }}>Reste dû</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filtrees.slice(0, limite).map((f) => {
+              const partielle = !f.a && Math.abs(Number(f.du)) < Math.abs(Number(f.m)) - 0.005;
+              return (
+                <tr key={`${f.r}-${f.pid}`} style={{ borderTop: `1px solid ${C.ligne}` }}>
+                  <td style={td}>
+                    <b style={{ fontFamily: '"IBM Plex Mono", monospace' }}>{f.n || '—'}</b>{' '}
+                    <span style={{ color: C.texte2 }}>{f.c}</span>
+                    {f.s && <span style={{ ...pastille, background: C.ligne, color: C.texte2 }}>sommeil</span>}
+                  </td>
+                  <td style={td}>
+                    <span style={{ fontFamily: '"IBM Plex Mono", monospace' }}>{f.r}</span>
+                    {f.a && <span style={{ ...pastille, background: C.ligne, color: C.texte2 }}>avoir</span>}
+                    {partielle && <span style={{ ...pastille, background: '#F4ECD6', color: C.jaune }}>partielle</span>}
+                  </td>
+                  <td style={td}>{fmtDate(f.d)}</td>
+                  <td style={td}>{fmtDate(f.e)}</td>
+                  <td style={tdNum}>{fmtEur2(f.m)}</td>
+                  <td style={{ ...tdNum, fontWeight: 600 }}>{fmtEur2(f.du)}</td>
+                </tr>
+              );
+            })}
+            {!filtrees.length && (
+              <tr><td colSpan={6} style={{ ...td, textAlign: 'center', color: C.gris, padding: 24 }}>{chargement ? 'Chargement…' : 'Aucune facture'}</td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      {filtrees.length > limite && (
+        <div style={{ textAlign: 'center', marginTop: 10 }}>
+          <button onClick={() => setAffichage({ cle, n: limite + 1000 })} style={btnSecondaire}>
+            Afficher plus ({nf0.format(filtrees.length - limite)} restantes)
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -579,10 +841,10 @@ function DetailClient({ ligne, detail }: { ligne: Ligne; detail: Detail | 'charg
               </tr></thead>
               <tbody>
                 {detail.factures.map((f) => (
-                  <tr key={f.reference} style={{ borderTop: `1px solid ${C.ligne}`, color: f.depuis_bascule ? C.marine : C.gris }}>
+                  <tr key={f.reference} style={{ borderTop: `1px solid ${C.ligne}`, color: f.recente ? C.marine : C.gris }}>
                     <td style={tdPetit}><span style={{ fontFamily: '"IBM Plex Mono", monospace' }}>{f.reference}</span>
                       {f.avoir && <span style={{ ...pastille, background: C.ligne, color: C.texte2 }}>avoir</span>}
-                      {!f.depuis_bascule && <span style={{ ...pastille, background: C.ligne, color: C.texte2 }}>avant bascule</span>}</td>
+                      {!f.recente && <span style={{ ...pastille, background: C.ligne, color: C.texte2 }}>+ de 3 mois</span>}</td>
                     <td style={tdPetit}>{fmtDate(f.date)}</td>
                     <td style={tdPetit}>{f.echeance && f.echeance > '1900' ? fmtDate(f.echeance) : '—'}</td>
                     <td style={{ ...tdPetit, textAlign: 'right' }}>{fmtEur2(f.montant_ttc)}</td>
