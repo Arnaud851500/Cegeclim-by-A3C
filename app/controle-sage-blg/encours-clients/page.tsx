@@ -635,7 +635,20 @@ type FactureAncienne = {
   a: boolean; // avoir
   m: number; // montant TTC
   du: number; // reste dû (avoir en négatif)
+  ss: number | null; // solde comptable SAGE du client
+  ss_au: string | null; // date du solde SAGE
+  x: 'R' | 'P' | 'D' | null; // estimation : réglée dans SAGE / partiellement / dans le solde SAGE / inconnu
+  xr: number | null; // montant estimé réglé dans SAGE
 };
+
+type Estimation = '' | 'R' | 'P' | 'D' | 'I';
+const LIB_ESTIMATION: Record<'R' | 'P' | 'D' | 'I', { texte: string; couleur: string; fond: string }> = {
+  R: { texte: 'réglée dans SAGE ?', couleur: C.vert, fond: '#E3EFE6' },
+  P: { texte: 'en partie réglée SAGE ?', couleur: C.jaune, fond: '#F4ECD6' },
+  D: { texte: 'dans le solde SAGE', couleur: C.rouge, fond: '#F6E0DA' },
+  I: { texte: 'solde SAGE inconnu', couleur: C.gris, fond: C.ligne },
+};
+const estimationDe = (f: FactureAncienne): 'R' | 'P' | 'D' | 'I' => f.x ?? 'I';
 
 type ReponseFactures = { genere_at: string; date_limite: string; factures: FactureAncienne[] };
 
@@ -647,6 +660,7 @@ function FacturesAnciennes() {
   const [recherche, setRecherche] = useState('');
   const [annee, setAnnee] = useState<string>('');
   const [masquerSommeil, setMasquerSommeil] = useState(false);
+  const [estimation, setEstimation] = useState<Estimation>('');
   const [affichage, setAffichage] = useState({ cle: '', n: 300 });
 
   useEffect(() => {
@@ -675,9 +689,29 @@ function FacturesAnciennes() {
     return toutes.filter((f) => {
       if (masquerSommeil && f.s) return false;
       if (annee && !f.d.startsWith(annee)) return false;
+      if (estimation && estimationDe(f) !== estimation) return false;
       if (q && !`${f.n || ''} ${f.c || ''} ${f.r}`.toLowerCase().includes(q)) return false;
       return true;
     });
+  }, [toutes, recherche, annee, masquerSommeil, estimation]);
+
+  // Estimation SAGE calculée sur le périmètre hors filtre d'estimation (pour les KPI cliquables)
+  const parEstimation = useMemo(() => {
+    const q = recherche.trim().toLowerCase();
+    const r = { R: { nb: 0, du: 0 }, P: { nb: 0, du: 0 }, D: { nb: 0, du: 0 }, I: { nb: 0, du: 0 }, regle: 0, restant: 0 };
+    toutes.forEach((f) => {
+      if (masquerSommeil && f.s) return;
+      if (annee && !f.d.startsWith(annee)) return;
+      if (q && !`${f.n || ''} ${f.c || ''} ${f.r}`.toLowerCase().includes(q)) return;
+      const k = estimationDe(f);
+      r[k].nb += 1;
+      r[k].du += Number(f.du);
+      if (f.xr != null) {
+        r.regle += Number(f.xr);
+        r.restant += Number(f.du) - Number(f.xr);
+      }
+    });
+    return r;
   }, [toutes, recherche, annee, masquerSommeil]);
 
   const synthese = useMemo(() => {
@@ -697,7 +731,7 @@ function FacturesAnciennes() {
     return { nb: filtrees.length, du, clients: clients.size, partielles, parAnnee: Array.from(parAnnee.entries()).sort() };
   }, [filtrees]);
 
-  const cle = `${recherche}|${annee}|${masquerSommeil}`;
+  const cle = `${recherche}|${annee}|${masquerSommeil}|${estimation}`;
   const limite = affichage.cle === cle ? affichage.n : 300;
 
   const exporter = async () => {
@@ -714,12 +748,20 @@ function FacturesAnciennes() {
       { header: 'Montant TTC', key: 'm', width: 14 },
       { header: 'Reste dû TTC', key: 'du', width: 14 },
       { header: 'Partiellement réglée', key: 'p', width: 11 },
+      { header: 'Solde comptable SAGE client', key: 'ss', width: 16 },
+      { header: 'Estimation SAGE', key: 'x', width: 24 },
+      { header: 'Estimé réglé dans SAGE', key: 'xr', width: 16 },
+      { header: 'Estimé encore dû', key: 'xd', width: 16 },
     ];
     filtrees.forEach((f) => {
       ws.addRow({
         n: f.n, c: f.c, s: f.s ? 'oui' : '', r: f.r, t: f.a ? 'Avoir' : 'Facture',
         d: new Date(f.d), e: f.e ? new Date(f.e) : null, m: Number(f.m), du: Number(f.du),
         p: !f.a && Math.abs(Number(f.du)) < Math.abs(Number(f.m)) - 0.005 ? 'oui' : '',
+        ss: f.ss == null ? null : Number(f.ss),
+        x: LIB_ESTIMATION[estimationDe(f)].texte,
+        xr: f.xr == null ? null : Number(f.xr),
+        xd: f.xr == null ? null : Number(f.du) - Number(f.xr),
       });
     });
     ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
@@ -728,8 +770,9 @@ function FacturesAnciennes() {
     ws.getColumn('e').numFmt = 'dd/mm/yyyy';
     ws.getColumn('m').numFmt = '#,##0.00 €';
     ws.getColumn('du').numFmt = '#,##0.00 €';
+    ['ss', 'xr', 'xd'].forEach((k) => { ws.getColumn(k).numFmt = '#,##0.00 €'; });
     ws.views = [{ state: 'frozen', ySplit: 1 }];
-    ws.autoFilter = { from: 'A1', to: 'J1' };
+    ws.autoFilter = { from: 'A1', to: 'N1' };
     const buf = await wb.xlsx.writeBuffer();
     const url = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
     const a = document.createElement('a');
@@ -753,6 +796,13 @@ function FacturesAnciennes() {
             Factures et avoirs clients émis avant le {fmtDate(data?.date_limite)} et toujours notés « non acquittés » dans BLG.
             Ils sont exclus de l’encours par défaut : à vérifier dans SAGE (vraiment dus, ou règlement non remonté dans BLG).
           </div>
+          <div style={{ fontSize: 13, color: C.texte2, maxWidth: 860, marginTop: 6 }}>
+            <b>Estimation SAGE</b> : sans les écritures comptables SAGE, on part du solde comptable du client (export clients)
+            en supposant que les règlements soldent les pièces les plus anciennes d’abord. Les pièces BLG non acquittées, de la
+            plus récente à la plus ancienne, sont « dans le solde SAGE » tant que leur cumul ne dépasse pas ce solde ; au-delà,
+            elles sont « probablement réglées dans SAGE ». Estimation faussée par un client qui règle dans le désordre, un litige
+            ou un avoir non imputé.
+          </div>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <button onClick={() => { setChargement(true); setRevision((r) => r + 1); }} disabled={chargement} style={btnSecondaire}>
@@ -768,6 +818,35 @@ function FacturesAnciennes() {
         <Kpi titre="Reste dû TTC" valeur={fmtEur(synthese.du)} detail={`${nf0.format(synthese.nb)} pièces (avoirs déduits)`} couleur={C.rouge} />
         <Kpi titre="Clients concernés" valeur={nf0.format(synthese.clients)} couleur={C.bleu} />
         <Kpi titre="Partiellement réglées" valeur={nf0.format(synthese.partielles)} detail="reste dû inférieur au montant" couleur={C.jaune} />
+      </div>
+
+      {/* Estimation SAGE : clic = filtre */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12, marginTop: 12 }}>
+        <Kpi
+          titre="Probablement réglées dans SAGE" valeur={fmtEur(parEstimation.R.du)}
+          detail={`${nf0.format(parEstimation.R.nb)} pièces · à acquitter dans BLG`}
+          couleur={C.vert} actif={estimation === 'R'} onClick={() => setEstimation(estimation === 'R' ? '' : 'R')}
+        />
+        <Kpi
+          titre="En partie réglées dans SAGE" valeur={nf0.format(parEstimation.P.nb)}
+          detail={`${fmtEur(parEstimation.P.du)} dus BLG, pièce à cheval sur le solde`}
+          couleur={C.jaune} actif={estimation === 'P'} onClick={() => setEstimation(estimation === 'P' ? '' : 'P')}
+        />
+        <Kpi
+          titre="Dans le solde SAGE" valeur={fmtEur(parEstimation.D.du)}
+          detail={`${nf0.format(parEstimation.D.nb)} pièces · probablement encore dues`}
+          couleur={C.rouge} actif={estimation === 'D'} onClick={() => setEstimation(estimation === 'D' ? '' : 'D')}
+        />
+        <Kpi
+          titre="Solde SAGE inconnu" valeur={nf0.format(parEstimation.I.nb)}
+          detail={`${fmtEur(parEstimation.I.du)} · client absent du référentiel SAGE`}
+          couleur={C.gris} actif={estimation === 'I'} onClick={() => setEstimation(estimation === 'I' ? '' : 'I')}
+        />
+      </div>
+      <div style={{ fontSize: 12.5, color: C.gris, marginTop: 6 }}>
+        Total estimé réglé dans SAGE : <b style={{ color: C.vert }}>{fmtEur(parEstimation.regle)}</b> · estimé encore dû :{' '}
+        <b style={{ color: C.rouge }}>{fmtEur(parEstimation.restant)}</b>
+        {estimation && <> · <button onClick={() => setEstimation('')} style={btnLien}>retirer le filtre d’estimation</button></>}
       </div>
 
       {/* Répartition par année : clic = filtre */}
@@ -806,6 +885,7 @@ function FacturesAnciennes() {
               <th style={th}>Échéance</th>
               <th style={{ ...th, textAlign: 'right' }}>Montant TTC</th>
               <th style={{ ...th, textAlign: 'right' }}>Reste dû</th>
+              <th style={th}>Estimation SAGE</th>
             </tr>
           </thead>
           <tbody>
@@ -827,11 +907,24 @@ function FacturesAnciennes() {
                   <td style={td}>{fmtDate(f.e)}</td>
                   <td style={tdNum}>{fmtEur2(f.m)}</td>
                   <td style={{ ...tdNum, fontWeight: 600 }}>{fmtEur2(f.du)}</td>
+                  <td style={td} title={f.ss == null ? 'Client absent du référentiel SAGE' : `Solde comptable SAGE du client : ${fmtEur2(f.ss)} (export du ${fmtDate(f.ss_au)})`}>
+                    {(() => {
+                      const k = estimationDe(f);
+                      const lib = LIB_ESTIMATION[k];
+                      return (
+                        <>
+                          <span style={{ ...pastille, marginLeft: 0, background: lib.fond, color: lib.couleur }}>{lib.texte}</span>
+                          {k === 'P' && f.xr != null && <span style={{ fontSize: 12, color: C.gris, marginLeft: 6 }}>{fmtEur2(f.xr)} réglés</span>}
+                          {f.ss != null && <div style={{ fontSize: 11.5, color: C.gris, marginTop: 2 }}>solde SAGE {fmtEur(f.ss)}</div>}
+                        </>
+                      );
+                    })()}
+                  </td>
                 </tr>
               );
             })}
             {!filtrees.length && (
-              <tr><td colSpan={6} style={{ ...td, textAlign: 'center', color: C.gris, padding: 24 }}>{chargement ? 'Chargement…' : 'Aucune facture'}</td></tr>
+              <tr><td colSpan={7} style={{ ...td, textAlign: 'center', color: C.gris, padding: 24 }}>{chargement ? 'Chargement…' : 'Aucune facture'}</td></tr>
             )}
           </tbody>
         </table>
