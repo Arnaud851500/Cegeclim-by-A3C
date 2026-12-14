@@ -639,18 +639,21 @@ type FactureAncienne = {
   ss_au: string | null; // date du solde SAGE
   x: 'R' | 'P' | 'D' | null; // estimation : réglée dans SAGE / partiellement / dans le solde SAGE / inconnu
   xr: number | null; // montant estimé réglé dans SAGE
+  xm: 'exact' | 'estime' | null; // rapprochement au centime du solde SAGE, ou estimation
 };
+
+type Methode = '' | 'exact' | 'estime';
 
 type Estimation = '' | 'R' | 'P' | 'D' | 'I';
 const LIB_ESTIMATION: Record<'R' | 'P' | 'D' | 'I', { texte: string; couleur: string; fond: string }> = {
-  R: { texte: 'réglée dans SAGE ?', couleur: C.vert, fond: '#E3EFE6' },
-  P: { texte: 'en partie réglée SAGE ?', couleur: C.jaune, fond: '#F4ECD6' },
+  R: { texte: 'réglée dans SAGE', couleur: C.vert, fond: '#E3EFE6' },
+  P: { texte: 'en partie réglée SAGE', couleur: C.jaune, fond: '#F4ECD6' },
   D: { texte: 'dans le solde SAGE', couleur: C.rouge, fond: '#F6E0DA' },
   I: { texte: 'solde SAGE inconnu', couleur: C.gris, fond: C.ligne },
 };
 const estimationDe = (f: FactureAncienne): 'R' | 'P' | 'D' | 'I' => f.x ?? 'I';
 
-type ReponseFactures = { genere_at: string; date_limite: string; factures: FactureAncienne[] };
+type ReponseFactures = { genere_at: string; date_limite: string; rapprochement_at: string | null; factures: FactureAncienne[] };
 
 function FacturesAnciennes() {
   const [data, setData] = useState<ReponseFactures | null>(null);
@@ -661,7 +664,23 @@ function FacturesAnciennes() {
   const [annee, setAnnee] = useState<string>('');
   const [masquerSommeil, setMasquerSommeil] = useState(false);
   const [estimation, setEstimation] = useState<Estimation>('');
+  const [methode, setMethode] = useState<Methode>('');
   const [affichage, setAffichage] = useState({ cle: '', n: 300 });
+  const [recalcul, setRecalcul] = useState('');
+
+  // Rapprochement au centime des pièces BLG avec le solde SAGE, pour tous les clients (~10 s)
+  const recalculer = async () => {
+    setRecalcul('Recalcul en cours…');
+    const { data: res, error } = await supabase.rpc('calculer_rapprochement_solde_sage');
+    if (error) {
+      setRecalcul(`Erreur : ${error.message}`);
+      return;
+    }
+    const r = res as { clients: number; exact: number; ambigu: number; estime: number };
+    setRecalcul(`${nf0.format(r.exact)} clients rapprochés au centime, ${nf0.format(r.ambigu + r.estime)} estimés sur ${nf0.format(r.clients)}.`);
+    setChargement(true);
+    setRevision((v) => v + 1);
+  };
 
   useEffect(() => {
     let actif = true;
@@ -690,10 +709,11 @@ function FacturesAnciennes() {
       if (masquerSommeil && f.s) return false;
       if (annee && !f.d.startsWith(annee)) return false;
       if (estimation && estimationDe(f) !== estimation) return false;
+      if (methode && f.xm !== methode) return false;
       if (q && !`${f.n || ''} ${f.c || ''} ${f.r}`.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [toutes, recherche, annee, masquerSommeil, estimation]);
+  }, [toutes, recherche, annee, masquerSommeil, estimation, methode]);
 
   // Estimation SAGE calculée sur le périmètre hors filtre d'estimation (pour les KPI cliquables)
   const parEstimation = useMemo(() => {
@@ -702,6 +722,7 @@ function FacturesAnciennes() {
     toutes.forEach((f) => {
       if (masquerSommeil && f.s) return;
       if (annee && !f.d.startsWith(annee)) return;
+      if (methode && f.xm !== methode) return;
       if (q && !`${f.n || ''} ${f.c || ''} ${f.r}`.toLowerCase().includes(q)) return;
       const k = estimationDe(f);
       r[k].nb += 1;
@@ -712,7 +733,20 @@ function FacturesAnciennes() {
       }
     });
     return r;
-  }, [toutes, recherche, annee, masquerSommeil]);
+  }, [toutes, recherche, annee, masquerSommeil, methode]);
+
+  const parMethode = useMemo(() => {
+    const clientsExact = new Set<string>();
+    const clientsEstime = new Set<string>();
+    let exact = 0;
+    let estime = 0;
+    toutes.forEach((f) => {
+      if (masquerSommeil && f.s) return;
+      if (f.xm === 'exact') { exact += 1; clientsExact.add(f.n || String(f.pid)); }
+      if (f.xm === 'estime') { estime += 1; clientsEstime.add(f.n || String(f.pid)); }
+    });
+    return { exact, estime, clientsExact: clientsExact.size, clientsEstime: clientsEstime.size };
+  }, [toutes, masquerSommeil]);
 
   const synthese = useMemo(() => {
     const clients = new Set(filtrees.map((f) => f.pid));
@@ -731,7 +765,7 @@ function FacturesAnciennes() {
     return { nb: filtrees.length, du, clients: clients.size, partielles, parAnnee: Array.from(parAnnee.entries()).sort() };
   }, [filtrees]);
 
-  const cle = `${recherche}|${annee}|${masquerSommeil}|${estimation}`;
+  const cle = `${recherche}|${annee}|${masquerSommeil}|${estimation}|${methode}`;
   const limite = affichage.cle === cle ? affichage.n : 300;
 
   const exporter = async () => {
@@ -750,6 +784,7 @@ function FacturesAnciennes() {
       { header: 'Partiellement réglée', key: 'p', width: 11 },
       { header: 'Solde comptable SAGE client', key: 'ss', width: 16 },
       { header: 'Estimation SAGE', key: 'x', width: 24 },
+      { header: 'Méthode', key: 'xm', width: 22 },
       { header: 'Estimé réglé dans SAGE', key: 'xr', width: 16 },
       { header: 'Estimé encore dû', key: 'xd', width: 16 },
     ];
@@ -760,6 +795,7 @@ function FacturesAnciennes() {
         p: !f.a && Math.abs(Number(f.du)) < Math.abs(Number(f.m)) - 0.005 ? 'oui' : '',
         ss: f.ss == null ? null : Number(f.ss),
         x: LIB_ESTIMATION[estimationDe(f)].texte,
+        xm: f.xm === 'exact' ? 'rapprochement au centime' : f.xm === 'estime' ? 'estimation' : '',
         xr: f.xr == null ? null : Number(f.xr),
         xd: f.xr == null ? null : Number(f.du) - Number(f.xr),
       });
@@ -772,7 +808,7 @@ function FacturesAnciennes() {
     ws.getColumn('du').numFmt = '#,##0.00 €';
     ['ss', 'xr', 'xd'].forEach((k) => { ws.getColumn(k).numFmt = '#,##0.00 €'; });
     ws.views = [{ state: 'frozen', ySplit: 1 }];
-    ws.autoFilter = { from: 'A1', to: 'N1' };
+    ws.autoFilter = { from: 'A1', to: 'O1' };
     const buf = await wb.xlsx.writeBuffer();
     const url = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
     const a = document.createElement('a');
@@ -797,14 +833,20 @@ function FacturesAnciennes() {
             Ils sont exclus de l’encours par défaut : à vérifier dans SAGE (vraiment dus, ou règlement non remonté dans BLG).
           </div>
           <div style={{ fontSize: 13, color: C.texte2, maxWidth: 860, marginTop: 6 }}>
-            <b>Estimation SAGE</b> : sans les écritures comptables SAGE, on part du solde comptable du client (export clients)
-            en supposant que les règlements soldent les pièces les plus anciennes d’abord. Les pièces BLG non acquittées, de la
-            plus récente à la plus ancienne, sont « dans le solde SAGE » tant que leur cumul ne dépasse pas ce solde ; au-delà,
-            elles sont « probablement réglées dans SAGE ». Estimation faussée par un client qui règle dans le désordre, un litige
-            ou un avoir non imputé.
+            <b>Rapprochement avec le solde SAGE</b> : pour chaque client, on cherche les pièces BLG non acquittées qui
+            reconstituent <b>au centime</b> le solde comptable SAGE (export clients) : toutes les pièces jusqu’à une date, plus
+            au besoin quelques pièces plus anciennes restées dues. Les autres pièces sont réglées dans SAGE et à acquitter dans
+            BLG. Si aucune combinaison unique ne tombe juste, on <i>estime</i> en supposant que les règlements soldent les pièces
+            les plus anciennes d’abord. Rapprochement calculé le {fmtDateHeure(data?.rapprochement_at)}.
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          <button
+            onClick={() => void recalculer()} disabled={chargement || recalcul === 'Recalcul en cours…'} style={btnSecondaire}
+            title="Recalcule le rapprochement au centime de tous les clients (à faire après un import du solde SAGE ou des acquittements BLG)"
+          >
+            {recalcul === 'Recalcul en cours…' ? 'Recalcul…' : '⟳ Recalculer le rapprochement'}
+          </button>
           <button onClick={() => { setChargement(true); setRevision((r) => r + 1); }} disabled={chargement} style={btnSecondaire}>
             {chargement ? 'Chargement…' : '↻ Actualiser'}
           </button>
@@ -813,6 +855,9 @@ function FacturesAnciennes() {
       </div>
 
       {erreur && <div style={{ ...carte, marginTop: 16, borderColor: C.rouge, color: C.rouge }}>{erreur}</div>}
+      {recalcul && (
+        <div style={{ ...carte, marginTop: 12, fontSize: 13, color: recalcul.startsWith('Erreur') ? C.rouge : C.texte2 }}>{recalcul}</div>
+      )}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12, marginTop: 14 }}>
         <Kpi titre="Reste dû TTC" valeur={fmtEur(synthese.du)} detail={`${nf0.format(synthese.nb)} pièces (avoirs déduits)`} couleur={C.rouge} />
@@ -823,7 +868,7 @@ function FacturesAnciennes() {
       {/* Estimation SAGE : clic = filtre */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12, marginTop: 12 }}>
         <Kpi
-          titre="Probablement réglées dans SAGE" valeur={fmtEur(parEstimation.R.du)}
+          titre="Réglées dans SAGE" valeur={fmtEur(parEstimation.R.du)}
           detail={`${nf0.format(parEstimation.R.nb)} pièces · à acquitter dans BLG`}
           couleur={C.vert} actif={estimation === 'R'} onClick={() => setEstimation(estimation === 'R' ? '' : 'R')}
         />
@@ -843,8 +888,20 @@ function FacturesAnciennes() {
           couleur={C.gris} actif={estimation === 'I'} onClick={() => setEstimation(estimation === 'I' ? '' : 'I')}
         />
       </div>
+      <div style={{ ...carte, marginTop: 12, display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+        <span style={etiquette}>Méthode</span>
+        <button onClick={() => setMethode(methode === 'exact' ? '' : 'exact')} style={btnChip(methode === 'exact')}
+          title="Le solde SAGE est reconstitué au centime par les pièces BLG : résultat sûr">
+          Rapprochées au centime · {nf0.format(parMethode.exact)} pièces · {nf0.format(parMethode.clientsExact)} clients
+        </button>
+        <button onClick={() => setMethode(methode === 'estime' ? '' : 'estime')} style={btnChip(methode === 'estime')}
+          title="Aucune combinaison unique ne tombe juste : estimation « plus anciennes réglées d'abord », à vérifier">
+          Estimées · {nf0.format(parMethode.estime)} pièces · {nf0.format(parMethode.clientsEstime)} clients
+        </button>
+        {methode && <button onClick={() => setMethode('')} style={btnLien}>toutes</button>}
+      </div>
       <div style={{ fontSize: 12.5, color: C.gris, marginTop: 6 }}>
-        Total estimé réglé dans SAGE : <b style={{ color: C.vert }}>{fmtEur(parEstimation.regle)}</b> · estimé encore dû :{' '}
+        Total réglé dans SAGE : <b style={{ color: C.vert }}>{fmtEur(parEstimation.regle)}</b> · estimé encore dû :{' '}
         <b style={{ color: C.rouge }}>{fmtEur(parEstimation.restant)}</b>
         {estimation && <> · <button onClick={() => setEstimation('')} style={btnLien}>retirer le filtre d’estimation</button></>}
       </div>
@@ -914,6 +971,8 @@ function FacturesAnciennes() {
                       return (
                         <>
                           <span style={{ ...pastille, marginLeft: 0, background: lib.fond, color: lib.couleur }}>{lib.texte}</span>
+                          {f.xm === 'exact' && <span style={{ ...pastille, background: C.blanc, border: `1px solid ${C.vert}`, color: C.vert }} title="Solde SAGE reconstitué au centime">au centime</span>}
+                          {f.xm === 'estime' && <span style={{ ...pastille, background: C.blanc, border: `1px solid ${C.ligne}`, color: C.gris }} title="Estimation : plus anciennes réglées d'abord">estimé</span>}
                           {k === 'P' && f.xr != null && <span style={{ fontSize: 12, color: C.gris, marginLeft: 6 }}>{fmtEur2(f.xr)} réglés</span>}
                           {f.ss != null && <div style={{ fontSize: 11.5, color: C.gris, marginTop: 2 }}>solde SAGE {fmtEur(f.ss)}</div>}
                         </>
