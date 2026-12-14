@@ -20,7 +20,12 @@
 //   sous formation-videos/<uuid>.<ext> (la synchro des PDF n'y touche pas).
 // Droits : lecture can_guides_blg (ou administration), comme les chapitres ; dépôt et
 //   gestion des vidéos : administration (peut_gerer_guides_blg).
-// Migrations : 20261110a_guides_blg_formation.sql, 20261120a_guides_blg_formation_videos.sql
+// 14/12/2026 — contexte de chaque vidéo (chapitres / points abordés) : texte libre saisi
+//   par l'administration (« Contexte »), une ligne par point ; « 12:30 Titre » devient un
+//   chapitre horodaté. Aperçu sous la vidéo, liste complète au survol, sommaire cliquable
+//   (saut au moment voulu) dans le lecteur.
+// Migrations : 20261110a_guides_blg_formation.sql, 20261120a_guides_blg_formation_videos.sql,
+//   20261214j_guides_blg_formation_videos_contexte.sql
 // ============================================================================
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -52,6 +57,7 @@ type VideoRow = {
   storage_path: string
   created_at: string
   created_by: string | null
+  contexte: string | null
 }
 
 type EtatRow = {
@@ -134,6 +140,77 @@ function formatDuree(sec: number | null | undefined): string {
   return h ? `${h} h ${String(m).padStart(2, '0')}` : `${m} min ${String(ss).padStart(2, '0')}`
 }
 
+// ── Contexte d'une vidéo (chapitres / points abordés) ──────────────────────
+type PointContexte = { t: number | null; texte: string; sous: boolean }
+
+const RE_HORODATAGE = /^\s*[[(]?((?:\d{1,2}:)?\d{1,2}:\d{2})[\])]?\s*(?:[-–—:|·]\s*)?(.*)$/
+const RE_PUCE = /^\s*[-•*–]\s+(.*)$/
+
+/** Une ligne par point ; « 12:30 Titre » ou « 1:02:15 - Titre » = chapitre horodaté ; « - point » = sous-point. */
+function lireContexte(texte: string | null | undefined): PointContexte[] {
+  const out: PointContexte[] = []
+  for (const brut of (texte ?? '').split(/\r?\n/)) {
+    if (!brut.trim()) continue
+    const h = RE_HORODATAGE.exec(brut)
+    if (h) {
+      const parts = h[1].split(':').map(Number)
+      const t = parts.reduce((acc, n) => acc * 60 + n, 0)
+      out.push({ t, texte: h[2].trim() || h[1], sous: false })
+      continue
+    }
+    const p = RE_PUCE.exec(brut)
+    if (p) out.push({ t: null, texte: p[1].trim(), sous: out.length > 0 })
+    else out.push({ t: null, texte: brut.trim(), sous: false })
+  }
+  return out
+}
+
+function formatHorodatage(sec: number): string {
+  const h = Math.floor(sec / 3600)
+  const m = Math.floor((sec % 3600) / 60)
+  const ss = Math.floor(sec % 60)
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(ss).padStart(2, '0')}` : `${m}:${String(ss).padStart(2, '0')}`
+}
+
+function ListeContexte({ points, actif, onAller }: { points: PointContexte[]; actif?: number; onAller?: (t: number) => void }) {
+  return (
+    <ol style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+      {points.map((pt, i) => {
+        const cliquable = pt.t !== null && !!onAller
+        const estActif = actif === i
+        return (
+          <li
+            key={i}
+            onClick={cliquable ? () => onAller!(pt.t as number) : undefined}
+            style={{
+              display: 'flex',
+              gap: 8,
+              alignItems: 'baseline',
+              padding: '4px 8px',
+              paddingLeft: pt.sous ? 26 : 8,
+              borderRadius: 6,
+              fontSize: pt.sous ? 12.5 : 13.5,
+              color: tc(pt.sous ? 'rgba(245,243,236,0.75)' : '#F5F3EC'),
+              fontWeight: pt.sous ? 400 : 600,
+              cursor: cliquable ? 'pointer' : 'default',
+              background: estActif ? 'rgba(166,161,129,0.22)' : 'transparent',
+            }}
+            onMouseEnter={cliquable && !estActif ? (e) => (e.currentTarget.style.background = 'rgba(255,255,255,0.06)') : undefined}
+            onMouseLeave={cliquable && !estActif ? (e) => (e.currentTarget.style.background = 'transparent') : undefined}
+          >
+            {pt.t !== null ? (
+              <span style={{ fontVariantNumeric: 'tabular-nums', color: tc('#C9C39A'), fontSize: 12, minWidth: 44, flexShrink: 0 }}>{formatHorodatage(pt.t)}</span>
+            ) : pt.sous ? (
+              <span style={{ color: tc('rgba(245,243,236,0.45)'), flexShrink: 0 }}>•</span>
+            ) : null}
+            <span style={{ wordBreak: 'break-word' }}>{pt.texte}</span>
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
 /** Durée d'une vidéo lue par le navigateur avant l'envoi (null si illisible). */
 function lireDuree(file: File): Promise<number | null> {
   return new Promise((resolve) => {
@@ -210,6 +287,7 @@ function FormationContent() {
   const dossier = (searchParams.get('dossier') ?? '').replace(/^\/+|\/+$/g, '')
   const fichierOuvert = searchParams.get('fichier')
   const videoOuverte = searchParams.get('video')
+  const departVideo = Number(searchParams.get('t') ?? 0) || 0
 
   const [fichiers, setFichiers] = useState<FichierRow[]>([])
   const [videos, setVideos] = useState<VideoRow[]>([])
@@ -230,7 +308,7 @@ function FormationContent() {
     void (async () => {
       const [lignes, vids, et, droit] = await Promise.all([
         supabase.from('guides_blg_formation').select('chemin, dossier, nom, taille, hash, storage_path, modifie_le, updated_at'),
-        supabase.from('guides_blg_formation_videos').select('id, dossier, titre, nom, taille, duree_s, mime, storage_path, created_at, created_by'),
+        supabase.from('guides_blg_formation_videos').select('id, dossier, titre, nom, taille, duree_s, mime, storage_path, created_at, created_by, contexte'),
         supabase.from('guides_blg_formation_etat').select('titre, icone, actif, verifie_at, message, nb_fichiers, nb_dossiers').eq('id', 1).maybeSingle(),
         supabase.rpc('peut_gerer_guides_blg'),
       ])
@@ -260,11 +338,12 @@ function FormationContent() {
   }, [envoiEnCours])
 
   const aller = useCallback(
-    (d: string, ouvrir?: { fichier?: string; video?: string }) => {
+    (d: string, ouvrir?: { fichier?: string; video?: string; t?: number }) => {
       const p = new URLSearchParams()
       if (d) p.set('dossier', d)
       if (ouvrir?.fichier) p.set('fichier', ouvrir.fichier)
       if (ouvrir?.video) p.set('video', ouvrir.video)
+      if (ouvrir?.video && ouvrir.t) p.set('t', String(Math.floor(ouvrir.t)))
       const qs = p.toString()
       router.push(qs ? `/guides-blg/formation?${qs}` : '/guides-blg/formation', { scroll: true })
     },
@@ -384,6 +463,22 @@ function FormationContent() {
     setTick((n) => n + 1)
   }
 
+  const [edition, setEdition] = useState<VideoRow | null>(null)
+  const enregistrerContexte = async (v: VideoRow, texte: string) => {
+    const valeur = texte.trim() ? texte.replace(/\s+$/, '') : null
+    const { error: err } = await supabase.from('guides_blg_formation_videos').update({ contexte: valeur, updated_at: new Date().toISOString() }).eq('id', v.id)
+    if (err) {
+      setError(`Enregistrement du contexte : ${err.message}`)
+      return false
+    }
+    setVideos((l) => l.map((x) => (x.id === v.id ? { ...x, contexte: valeur } : x)))
+    setEdition(null)
+    return true
+  }
+  const editeurContexte = edition ? (
+    <EditeurContexte video={edition} onAnnuler={() => setEdition(null)} onEnregistrer={(t) => enregistrerContexte(edition, t)} />
+  ) : null
+
   const renommer = async (v: VideoRow) => {
     const t = window.prompt('Titre de la vidéo', v.titre)
     if (t === null || !t.trim()) return
@@ -481,11 +576,13 @@ function FormationContent() {
         ) : videoCourante ? (
           <LecteurVideo
             video={videoCourante}
+            depart={departVideo}
             gestion={gestion}
             onRetour={() => aller(videoCourante.dossier)}
             onRenommer={() => void renommer(videoCourante)}
             onDeplacer={() => void deplacer(videoCourante)}
             onSupprimer={() => void supprimer(videoCourante)}
+            onContexte={() => setEdition(videoCourante)}
           />
         ) : (
           <div style={s.info}>
@@ -493,6 +590,7 @@ function FormationContent() {
             <button type="button" style={s.btn} onClick={() => aller(dossier)}>Retour au dossier</button>
           </div>
         )}
+        {editeurContexte}
       </div>
     )
   }
@@ -539,7 +637,7 @@ function FormationContent() {
           ) : (
             <div style={s.files}>
               {resultats.videos.map((v) => (
-                <LigneVideo key={v.id} v={v} avecDossier racine={titre} onOuvrir={() => aller(v.dossier, { video: v.id })} />
+                <LigneVideo key={v.id} v={v} avecDossier racine={titre} onOuvrir={(t) => aller(v.dossier, { video: v.id, t })} />
               ))}
               {resultats.pdfs.map((f) => (
                 <LigneFichier key={f.chemin} f={f} avecDossier racine={titre} onOuvrir={() => aller(f.dossier, { fichier: f.chemin })} />
@@ -596,10 +694,11 @@ function FormationContent() {
                     key={v.id}
                     v={v}
                     racine={titre}
-                    onOuvrir={() => aller(v.dossier, { video: v.id })}
+                    onOuvrir={(t) => aller(v.dossier, { video: v.id, t })}
                     actions={
                       gestion ? (
                         <>
+                          <button type="button" style={s.btnSmall} onClick={(e) => { e.stopPropagation(); setEdition(v) }}>Contexte</button>
                           <button type="button" style={s.btnSmall} onClick={(e) => { e.stopPropagation(); void renommer(v) }}>Renommer</button>
                           <button type="button" style={s.btnSmall} onClick={(e) => { e.stopPropagation(); void deplacer(v) }}>Déplacer</button>
                           <button type="button" style={s.btnDanger} onClick={(e) => { e.stopPropagation(); void supprimer(v) }}>Supprimer</button>
@@ -690,6 +789,7 @@ function FormationContent() {
       )}
 
       {!loading && etat?.message && <div style={{ ...s.muted, marginTop: 26 }}>{etat.message}</div>}
+      {editeurContexte}
     </div>
   )
 }
@@ -725,29 +825,154 @@ function LigneVideo({
   v: VideoRow
   avecDossier?: boolean
   racine: string
-  onOuvrir: () => void
+  onOuvrir: (t?: number) => void
   actions?: React.ReactNode
 }) {
   const duree = formatDuree(v.duree_s)
+  const points = useMemo(() => lireContexte(v.contexte), [v.contexte])
+  const principaux = points.filter((pt) => !pt.sous)
+  const [survol, setSurvol] = useState(false)
+  const minuteur = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const montrer = (oui: boolean) => {
+    if (minuteur.current) clearTimeout(minuteur.current)
+    minuteur.current = setTimeout(() => setSurvol(oui), oui ? 350 : 150)
+  }
+  useEffect(() => () => {
+    if (minuteur.current) clearTimeout(minuteur.current)
+  }, [])
+
+  return (
+    <div style={{ position: 'relative' }} onMouseEnter={() => points.length && montrer(true)} onMouseLeave={() => montrer(false)}>
+      <div
+        style={s.file}
+        onClick={() => onOuvrir()}
+        onMouseEnter={(e) => (e.currentTarget.style.borderColor = tc('#A6A181'))}
+        onMouseLeave={(e) => (e.currentTarget.style.borderColor = tc('rgba(255,255,255,0.08)'))}
+      >
+        <div style={s.fileIcon}>🎬</div>
+        <div style={{ minWidth: 0 }}>
+          <div style={s.fileName}>{v.titre}</div>
+          <div style={s.fileMeta}>
+            {avecDossier ? `${v.dossier ? v.dossier.split('/').join(' › ') : racine} · ` : ''}
+            Vidéo{duree ? ` · ${duree}` : ''} · {formatTaille(v.taille)} · déposée le {dateCourte(v.created_at)}
+          </div>
+          {principaux.length > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 7 }}>
+              {principaux.slice(0, 5).map((pt, i) => (
+                <span
+                  key={i}
+                  title={pt.t !== null ? `Lire à partir de ${formatHorodatage(pt.t)}` : undefined}
+                  onClick={pt.t !== null ? (e) => { e.stopPropagation(); onOuvrir(pt.t as number) } : undefined}
+                  style={{
+                    fontSize: 11.5,
+                    padding: '2px 8px',
+                    borderRadius: 999,
+                    background: 'rgba(166,161,129,0.14)',
+                    border: '1px solid rgba(166,161,129,0.30)',
+                    color: tc('#E8E4CF'),
+                    maxWidth: 280,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    cursor: pt.t !== null ? 'pointer' : 'default',
+                  }}
+                >
+                  {pt.t !== null && <span style={{ color: tc('#C9C39A'), marginRight: 5, fontVariantNumeric: 'tabular-nums' }}>{formatHorodatage(pt.t)}</span>}
+                  {pt.texte}
+                </span>
+              ))}
+              {points.length > 5 && (
+                <span style={{ ...s.muted, fontSize: 11.5, alignSelf: 'center' }}>
+                  {principaux.length > 5 ? `+ ${principaux.length - 5} chapitre${principaux.length - 5 > 1 ? 's' : ''}` : 'détail au survol'}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+        <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          {actions}
+          <span style={{ ...s.muted, whiteSpace: 'nowrap', marginLeft: 4 }}>Lire ›</span>
+        </span>
+      </div>
+      {survol && points.length > 0 && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            position: 'absolute',
+            top: 'calc(100% + 4px)',
+            left: 50,
+            zIndex: 40,
+            width: 'min(560px, calc(100% - 60px))',
+            maxHeight: '55vh',
+            overflowY: 'auto',
+            padding: '12px 10px',
+            borderRadius: 12,
+            background: tc('#141C2B'),
+            border: '1px solid rgba(166,161,129,0.45)',
+            boxShadow: '0 14px 34px rgba(0,0,0,0.45)',
+          }}
+        >
+          <div style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.6, color: tc('rgba(245,243,236,0.55)'), fontWeight: 600, margin: '0 8px 6px' }}>
+            Points abordés{points.some((pt) => pt.t !== null) ? ' · cliquez un horodatage pour lire à partir de ce moment' : ''}
+          </div>
+          <ListeContexte points={points} onAller={(t) => onOuvrir(t)} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ── Éditeur du contexte (administration) ────────────────────────────────────
+function EditeurContexte({ video, onAnnuler, onEnregistrer }: { video: VideoRow; onAnnuler: () => void; onEnregistrer: (texte: string) => Promise<boolean> }) {
+  const [texte, setTexte] = useState(video.contexte ?? '')
+  const [enCours, setEnCours] = useState(false)
+  const apercu = useMemo(() => lireContexte(texte), [texte])
+  useEffect(() => {
+    const echap = (e: KeyboardEvent) => e.key === 'Escape' && onAnnuler()
+    window.addEventListener('keydown', echap)
+    return () => window.removeEventListener('keydown', echap)
+  }, [onAnnuler])
+  const valider = async () => {
+    setEnCours(true)
+    await onEnregistrer(texte)
+    setEnCours(false)
+  }
   return (
     <div
-      style={s.file}
-      onClick={onOuvrir}
-      onMouseEnter={(e) => (e.currentTarget.style.borderColor = tc('#A6A181'))}
-      onMouseLeave={(e) => (e.currentTarget.style.borderColor = tc('rgba(255,255,255,0.08)'))}
+      onClick={onAnnuler}
+      style={{ position: 'fixed', inset: 0, zIndex: 100, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}
     >
-      <div style={s.fileIcon}>🎬</div>
-      <div style={{ minWidth: 0 }}>
-        <div style={s.fileName}>{v.titre}</div>
-        <div style={s.fileMeta}>
-          {avecDossier ? `${v.dossier ? v.dossier.split('/').join(' › ') : racine} · ` : ''}
-          Vidéo{duree ? ` · ${duree}` : ''} · {formatTaille(v.taille)} · déposée le {dateCourte(v.created_at)}
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{ width: 'min(980px, 100%)', maxHeight: '90vh', display: 'flex', flexDirection: 'column', gap: 12, padding: 20, borderRadius: 14, background: tc('#0F1726'), border: '1px solid rgba(255,255,255,0.14)', boxShadow: '0 20px 50px rgba(0,0,0,0.5)' }}
+      >
+        <div>
+          <div style={{ fontFamily: '"Space Grotesk", system-ui, sans-serif', fontSize: 17, fontWeight: 700, color: tc('#ffffff') }}>Contexte de la vidéo</div>
+          <div style={{ ...s.muted, marginTop: 2 }}>{video.titre}</div>
+        </div>
+        <div style={{ ...s.muted, fontSize: 12.5, lineHeight: 1.5 }}>
+          Une ligne par chapitre ou point abordé. Commencez la ligne par un horodatage pour en faire un chapitre cliquable
+          (<code>0:00 Introduction</code>, <code>12:30 Ouvrir un devis</code>, <code>1:02:15 - Questions</code>) ; une ligne qui commence par
+          « - » est un sous-point du chapitre au-dessus. Laisser vide pour retirer le contexte.
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 14, minHeight: 0, flex: 1 }}>
+          <textarea
+            autoFocus
+            value={texte}
+            onChange={(e) => setTexte(e.target.value)}
+            placeholder={'0:00 Introduction\n4:10 Les familles d’articles\n- articles stockés\n- articles sur commande\n25:40 Questions / réponses'}
+            style={{ minHeight: 320, resize: 'vertical', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 13, lineHeight: 1.55, padding: 12, borderRadius: 10, background: 'rgba(255,255,255,0.05)', color: tc('#F5F3EC'), border: '1px solid rgba(255,255,255,0.16)' }}
+          />
+          <div style={{ overflowY: 'auto', maxHeight: '55vh', padding: 8, borderRadius: 10, border: '1px solid rgba(255,255,255,0.08)', background: 'rgba(255,255,255,0.02)' }}>
+            <div style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.6, color: tc('rgba(245,243,236,0.55)'), fontWeight: 600, margin: '2px 8px 6px' }}>Aperçu</div>
+            {apercu.length ? <ListeContexte points={apercu} /> : <div style={{ ...s.muted, padding: 8 }}>Aucun point saisi.</div>}
+          </div>
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+          <button type="button" style={s.btn} onClick={onAnnuler} disabled={enCours}>Annuler</button>
+          <button type="button" style={s.btnPrimary} onClick={() => void valider()} disabled={enCours}>{enCours ? 'Enregistrement…' : 'Enregistrer'}</button>
         </div>
       </div>
-      <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-        {actions}
-        <span style={{ ...s.muted, whiteSpace: 'nowrap', marginLeft: 4 }}>Lire ›</span>
-      </span>
     </div>
   )
 }
@@ -755,19 +980,40 @@ function LigneVideo({
 // ── Lecteur vidéo ──────────────────────────────────────────────────────────
 function LecteurVideo({
   video,
+  depart,
   gestion,
   onRetour,
   onRenommer,
   onDeplacer,
   onSupprimer,
+  onContexte,
 }: {
   video: VideoRow
+  depart: number
   gestion: boolean
   onRetour: () => void
   onRenommer: () => void
   onDeplacer: () => void
   onSupprimer: () => void
+  onContexte: () => void
 }) {
+  const lecteur = useRef<HTMLVideoElement | null>(null)
+  const points = useMemo(() => lireContexte(video.contexte), [video.contexte])
+  const [position, setPosition] = useState(0)
+  // Chapitre en cours : dernier point horodaté atteint.
+  const actif = useMemo(() => {
+    let idx = -1
+    points.forEach((pt, i) => {
+      if (pt.t !== null && pt.t <= position + 0.5) idx = i
+    })
+    return idx
+  }, [points, position])
+  const allerA = (t: number) => {
+    const el = lecteur.current
+    if (!el) return
+    el.currentTime = t
+    void el.play().catch(() => undefined)
+  }
   const [urls, setUrls] = useState<{ key: string; voir: string | null; telecharger: string | null; error: string | null } | null>(null)
   const [erreurLecture, setErreurLecture] = useState<string | null>(null)
   const key = video.storage_path
@@ -806,6 +1052,7 @@ function LecteurVideo({
         <div style={{ flex: 1 }} />
         {gestion && (
           <>
+            <button type="button" style={s.btnSmall} onClick={onContexte}>Contexte</button>
             <button type="button" style={s.btnSmall} onClick={onRenommer}>Renommer</button>
             <button type="button" style={s.btnSmall} onClick={onDeplacer}>Déplacer</button>
             <button type="button" style={s.btnDanger} onClick={onSupprimer}>Supprimer</button>
@@ -818,11 +1065,17 @@ function LecteurVideo({
 
       {(pret?.error || erreurLecture) && <div style={s.error}>{pret?.error ?? erreurLecture}</div>}
 
-      <div style={s.videoWrap}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, alignItems: 'flex-start' }}>
+      <div style={{ ...s.videoWrap, flex: '3 1 560px', minWidth: 0 }}>
         {pret?.voir ? (
           <video
             key={pret.voir}
+            ref={lecteur}
             src={pret.voir}
+            onLoadedMetadata={(e) => {
+              if (depart > 0 && depart < (e.currentTarget.duration || Infinity)) e.currentTarget.currentTime = depart
+            }}
+            onTimeUpdate={(e) => setPosition(e.currentTarget.currentTime)}
             controls
             playsInline
             preload="metadata"
@@ -833,6 +1086,13 @@ function LecteurVideo({
         ) : !pret?.error ? (
           <div style={s.loading}>Chargement de la vidéo…</div>
         ) : null}
+      </div>
+      {points.length > 0 && (
+        <div style={{ flex: '1 1 280px', maxWidth: 420, maxHeight: 'calc(100vh - 220px)', overflowY: 'auto', padding: '12px 8px', borderRadius: 12, border: '1px solid rgba(255,255,255,0.10)', background: 'rgba(255,255,255,0.03)' }}>
+          <div style={{ fontSize: 12, textTransform: 'uppercase', letterSpacing: 0.6, color: tc('rgba(245,243,236,0.6)'), fontWeight: 600, margin: '0 8px 8px' }}>Sommaire</div>
+          <ListeContexte points={points} actif={actif} onAller={allerA} />
+        </div>
+      )}
       </div>
       <div style={{ ...s.muted, marginTop: 8 }}>
         {video.nom} · déposée le {dateCourte(video.created_at)}
