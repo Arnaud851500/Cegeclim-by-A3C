@@ -7,7 +7,10 @@
  *   - factures non acquittées (reste dû, avoirs en négatif)          ↔ colonne AM SAGE
  *   - livré non facturé (qté livrée − qté facturée des CDC)           ↔ colonne AN (BL − BR)
  *   - reste à livrer des CDC validées / en cours / à facturer          ↔ colonne AO (BC + PL)
- * comparé à la limite d'encours BLG, et aux pièces SAGE non facturées (import de nuit).
+ * L'encours contrôlé face à la limite d'encours (encours autorisé) = factures non acquittées +
+ * livré non facturé (BL / BR) ; le reste à livrer des CDC est affiché à titre indicatif, hors
+ * encours (14/12/2026, migration 20261214e_encours_client_blg_hors_cdc.sql).
+ * Comparaison aux pièces SAGE non facturées (import de nuit).
  *
  * SQL : vue blg.encours_client_blg (migration 20261214_encours_client_blg.sql, règles détaillées
  * en tête), RPC get_encours_client_blg() et get_encours_client_blg_detail(p_partner_id)
@@ -283,8 +286,8 @@ function EncoursClients() {
       { header: 'Nb factures dues', key: 'nbf', width: 9 },
       { header: 'Plus ancienne facture due', key: 'anc', width: 12 },
       { header: 'Livré non facturé', key: 'lnf', width: 14 },
-      { header: 'Reste à livrer CDC', key: 'cdc', width: 14 },
-      { header: mode === 'trois_mois' ? 'Encours BLG (factures des 3 derniers mois)' : 'Encours BLG (toutes factures)', key: 'enc', width: 16 },
+      { header: 'Reste à livrer CDC (hors encours)', key: 'cdc', width: 14 },
+      { header: mode === 'trois_mois' ? 'Encours contrôlé (factures 3 mois + livré)' : 'Encours contrôlé (toutes factures + livré)', key: 'enc', width: 16 },
       { header: 'Utilisation %', key: 'pct', width: 10 },
       { header: 'SAGE BL − BR', key: 'slnf', width: 14 },
       { header: 'dont BL/BR sans CDC', key: 'ssc', width: 14 },
@@ -351,8 +354,8 @@ function EncoursClients() {
             Encours clients BLG
           </h1>
           <div style={{ fontSize: 14, color: C.texte2, maxWidth: 860 }}>
-            Encours TTC reconstitué dans BLG — factures non acquittées, livré non facturé et reste à livrer des commandes —
-            comparé à la limite d’encours et aux pièces SAGE non facturées.
+            Encours contrôlé TTC = factures non acquittées + livré non facturé (BL / BR), comparé à l’encours autorisé.
+            Le reste à livrer des commandes est affiché à titre indicatif, hors encours.
           </div>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
@@ -393,7 +396,9 @@ function EncoursClients() {
             <li><b>Factures dues</b> : reste à payer des factures non acquittées (paiements partiels compris), avoirs en négatif.</li>
             <li><b>Livré non facturé</b> : (quantité livrée − quantité facturée) × prix TTC des lignes des commandes validées, en cours et à facturer.
               Les BL SAGE sans commande et les bons de retour n’existent pas dans BLG (colonne « dont sans CDC » de l’export).</li>
-            <li><b>Reste à livrer</b> : (quantité − max(livrée, facturée)) × prix TTC. Les lignes non livrables (mise en service, transport, taxes)
+            <li><b>Encours contrôlé</b> = factures dues + livré non facturé, comparé à la limite d’encours BLG. Les commandes non livrées
+              n’en font pas partie.</li>
+            <li><b>Reste à livrer (hors encours, indicatif)</b> : (quantité − max(livrée, facturée)) × prix TTC. Les lignes non livrables (mise en service, transport, taxes)
               y restent jusqu’à leur facturation, comme dans SAGE.</li>
             <li><b>DEEE</b> : la ligne globale « Eco-contribution » de BLG est ignorée et l’éco-contribution est ajoutée article par article
               (×1,2), comme SAGE qui l’inclut dans le prix de chaque ligne.</li>
@@ -406,8 +411,8 @@ function EncoursClients() {
 
       {/* KPI */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12, marginTop: 14 }}>
-        <Kpi titre="Encours total BLG" valeur={fmtEur(kpi.encours)}
-          detail={`Fact. ${fmtEur(kpi.factures)} · Livré ${fmtEur(kpi.lnf)} · CDC ${fmtEur(kpi.cdc)}`}
+        <Kpi titre="Encours contrôlé (factures + livré)" valeur={fmtEur(kpi.encours)}
+          detail={`Fact. ${fmtEur(kpi.factures)} · Livré ${fmtEur(kpi.lnf)} · hors encours : CDC ${fmtEur(kpi.cdc)}`}
           couleur={C.bleu} actif={filtre === 'tous'} onClick={() => setFiltre('tous')} />
         <Kpi titre="Clients en dépassement" valeur={nf0.format(kpi.depassement)}
           detail={`${fmtEur(kpi.depassementMontant)} au-delà des limites`}
@@ -447,9 +452,9 @@ function EncoursClients() {
               {enTete('limite', 'Limite')}
               {enTete('factures', 'Factures dues', true, mode === 'trois_mois' ? 'Factures émises sur les 3 derniers mois glissants' : 'Toutes les factures non acquittées BLG')}
               {enTete('lnf', 'Livré non fact.')}
-              {enTete('cdc', 'Reste à livrer')}
               {enTete('encours', 'Encours')}
               {enTete('pct', 'Utilisation')}
+              {enTete('cdc', 'Reste à livrer', true, 'Commandes non livrées : hors encours, indicatif')}
               {enTete('ecart_lnf', 'Écart livré', true, 'BLG − SAGE (BL − BR hors pièces sans commande)')}
               {enTete('ecart_cdc', 'Écart CDC', true, 'BLG − SAGE (BC + PL)')}
               {enTete('fantomes', 'Fantômes', true, 'Commandes ouvertes dans BLG mais soldées dans SAGE')}
@@ -474,7 +479,6 @@ function EncoursClients() {
                     <td style={tdNum}>{Number(l.limite_encours) > 0 ? fmtEur(l.limite_encours) : <span style={{ color: C.gris }}>—</span>}</td>
                     <td style={tdNum}>{fmtEur(facturesDe(l, mode))}</td>
                     <td style={tdNum}>{fmtEur(l.livre_non_facture)}</td>
-                    <td style={tdNum}>{fmtEur(l.cdc_reste_a_livrer)}</td>
                     <td style={{ ...tdNum, fontWeight: 600 }}>{fmtEur(encoursDe(l, mode))}</td>
                     <td style={{ ...tdNum, minWidth: 120 }}>
                       {p == null ? <span style={{ color: C.gris }}>—</span> : (
@@ -486,6 +490,7 @@ function EncoursClients() {
                         </div>
                       )}
                     </td>
+                    <td style={{ ...tdNum, color: C.gris }}>{fmtEur(l.cdc_reste_a_livrer)}</td>
                     <td style={{ ...tdNum, color: Math.abs(Number(l.ecart_livre_non_facture)) > SEUIL_ECART ? C.violet : C.gris }}>
                       {Math.abs(Number(l.ecart_livre_non_facture)) > SEUIL_ECART ? fmtEur(l.ecart_livre_non_facture) : '='}
                     </td>
