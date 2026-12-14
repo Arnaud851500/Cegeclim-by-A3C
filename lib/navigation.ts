@@ -56,6 +56,8 @@
 // ajouté au bloc Projet BLG (droit can_projetblg). Migration 20261029_activite_sage_blg_statuts.sql.
 // ÉVOLUTION (2026-10-30) : « Portefeuille BLG – SAGE » (/controle-sage-blg/portefeuille-blg-sage),
 // bloc Projet BLG (can_projetblg). Migration 20261029d_portefeuille_blg_sage.sql.
+// ÉVOLUTION (2026-12-14) : « Encours clients BLG » (/controle-sage-blg/encours-clients), bloc Projet BLG
+// (can_projetblg). Migrations 20261214_encours_client_blg.sql et 20261214b_encours_client_blg_rpc.sql.
 // ÉVOLUTION (2026-11-16) : « Requêteur » (/admin/requeteur, can_autorisation) ajouté au bloc Admin —
 // requêtes métier à la volée avec alerte de requête lourde et export Excel (migration 20261116c_requeteur_metier.sql).
 // ÉVOLUTION (2026-12-04) : « Démarrage BLG – tickets » (/demarrage-blg) ajouté au bloc Projet BLG,
@@ -335,6 +337,7 @@ export const NAV_BLOCS: NavBloc[] = [
       { label: 'Rapprochement SAGE-BLG', path: '/controle-sage-blg/rapprochement-sage-blg', activeLabel: 'Rapprochement Sage-BLG, CDC, CDF, Stocks', accessKey: 'can_projetblg', description: 'Contrôle de cohérence SAGE-BLG CDC, CDF, Stock' },
       { label: 'Portefeuille BLG – SAGE', path: '/controle-sage-blg/portefeuille-blg-sage', activeLabel: 'Portefeuille BLG ↔ SAGE', accessKey: 'can_projetblg', description: 'Ventes (CDC) et achats (CDF) : commandes BLG ouvertes, terminées encore ouvertes dans SAGE et archivées × situation dans SAGE, plus les commandes SAGE absentes de BLG et les PL / BL / BR sans CDC — cases à corriger chaque jour, listes et export.' },
       { label: 'Flux des CDC SAGE', path: '/controle-sage-blg/flux-cdc-sage', activeLabel: 'Flux des CDC SAGE (suppressions / modifications)', accessKey: 'can_projetblg', description: 'Suppressions et modifications des commandes clients SAGE, datées à chaque import, et leur répercussion dans BLG.' },
+      { label: 'Encours clients BLG', path: '/controle-sage-blg/encours-clients', activeLabel: 'Encours clients BLG', accessKey: 'can_projetblg', description: 'Encours TTC reconstitué dans BLG (factures dues, livré non facturé, reste à livrer des CDC) face à la limite d’encours et aux pièces SAGE non facturées ; commandes fantômes à solder.' },
       
     ],
   },
