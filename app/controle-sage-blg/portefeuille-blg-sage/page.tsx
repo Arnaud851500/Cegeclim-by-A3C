@@ -47,6 +47,14 @@
 //   route /api/blg-sync) : lance la synchro BLG, suit son avancement dans blg.sync_log
 //   (get_last_sync_status) puis recalcule le portefeuille quand elle est terminée ; lien
 //   « État de la synchro » = 10 dernières tables synchronisées.
+// 15/12/2026 : ventes — comparaison des VALEURS en cours, plus seulement des statuts. Valeur BLG =
+//   reste à facturer (quantité − quantité facturée) × prix net, lignes articles + DEEE + frais / régul
+//   (transport, REGULTARIF, gestes commerciaux GCO…, qui ont toujours un « non livré » à 0 dans BLG) ;
+//   valeur SAGE = montant HT des lignes CDC à livrer + PL + BL non facturés. Écart > 1 € → nouveau
+//   verdict « Écart de valeur » (ECART_VALEUR, à la place de Cohérent / Décalage normal), décomposé en
+//   DEEE / frais-régul / articles ; bandeau de synthèse, colonne « Valeur BLG ↔ SAGE », filtre par
+//   cause, et détail article par article dans « ▸ Lignes » (get_portefeuille_blg_sage_lignes_valeurs).
+//   Migration 20261215_portefeuille_blg_sage_ecarts_valeur.sql.
 // URL : ?statut=S43&situation=FACTUREE&verdict=A_CORRIGER&agence=PAU
 // ============================================================================
 
@@ -57,7 +65,9 @@ import { supabase } from '@/lib/supabaseClient'
 import { themed, tc } from '@/lib/theme'
 
 // ── Types ────────────────────────────────────────────────────────────────────
-type Verdict = 'OK' | 'DECALAGE' | 'A_ANALYSER' | 'A_CORRIGER'
+type Verdict = 'OK' | 'DECALAGE' | 'A_ANALYSER' | 'ECART_VALEUR' | 'A_CORRIGER'
+type EcartType = 'OK' | 'ARRONDI' | 'DEEE' | 'FRAIS' | 'ARTICLES'
+type EcartFiltre = '' | 'DEEE' | 'FRAIS' | 'ARTICLES'
 
 type MatriceRow = {
   statut_code: string
@@ -73,6 +83,23 @@ type MatriceRow = {
   blg_reste_ht: number
   sage_montant_en_cours: number
   sage_montant_facture: number
+  blg_reste_facturer_ht?: number
+  ecart_valeur_ht?: number
+}
+
+type Valeurs = {
+  nb_compares: number
+  nb_egaux: number
+  nb_ecarts: number
+  blg_reste_facturer: number
+  sage_en_cours: number
+  ecart: number
+  ecart_deee: number
+  ecart_frais: number
+  ecart_articles: number
+  nb_deee: number
+  nb_frais: number
+  nb_articles: number
 }
 
 type MatricePayload = {
@@ -82,6 +109,7 @@ type MatricePayload = {
   agences: string[]
   statuts_a_qualifier: string[]
   reliquats: { nb: number; reste: number }
+  valeurs: Valeurs | null
   rows: MatriceRow[]
 }
 
@@ -127,6 +155,30 @@ type ListeRow = {
   blg_lignes_date_max?: string | null
   nb_lignes_dates_comparees?: number | null
   nb_lignes_ecart_date?: number | null
+  blg_reste_facturer_ht?: number | null
+  blg_deee_ht?: number | null
+  blg_frais_ht?: number | null
+  sage_frais_ht?: number | null
+  ecart_valeur_ht?: number | null
+  ecart_deee_ht?: number | null
+  ecart_frais_ht?: number | null
+  ecart_articles_ht?: number | null
+  ecart_type?: EcartType | null
+  verdict_statut?: Verdict | null
+}
+
+type LigneValeur = {
+  reference_article: string | null
+  designation: string | null
+  categorie: 'ARTICLE' | 'DEEE' | 'FRAIS'
+  sage_qte_en_cours: number | null
+  sage_montant_en_cours: number | null
+  sage_pieces: string | null
+  blg_qte: number | null
+  blg_qte_facturee: number | null
+  blg_qte_reste: number | null
+  blg_reste_facturer: number | null
+  ecart: number
 }
 
 type LigneDate = {
@@ -147,7 +199,7 @@ type LigneDate = {
   blg_plusieurs_dates: boolean
   ecart_date: boolean
 }
-type LignesState = { loading: boolean; error: string | null; lignes: LigneDate[] }
+type LignesState = { loading: boolean; error: string | null; lignes: LigneDate[]; valeurs: LigneValeur[]; erreurValeurs: string | null }
 
 type SyncLogEntry = { table_name: string; rows_synced: number | null; status: string; started_at: string | null; finished_at: string }
 type SyncEtat = { phase: 'idle' | 'lancement' | 'en_cours' | 'recalcul'; message: string | null; error: string | null }
@@ -155,9 +207,9 @@ type SyncEtat = { phase: 'idle' | 'lancement' | 'en_cours' | 'recalcul'; message
 type Selection = { statut: string | null; situation: string | null; verdict: Verdict | null }
 type Domaine = 'VENTE' | 'ACHAT'
 type Reliquats = 'inclus' | 'masques' | 'seuls'
-type Metric = 'nb' | 'reste' | 'sage' | 'facture'
-type SortKey = 'reference' | 'intitule_tiers' | 'agence' | 'blg_order_date' | 'sage_date_livraison' | 'blg_reste_ht' | 'blg_montant_ht' | 'sage_montant_facture' | 'sage_derniere_facture'
-type Agg = { nb: number; nb_recent: number; reste: number; blg: number; sage: number; facture: number; verdicts: Set<Verdict> }
+type Metric = 'nb' | 'reste' | 'sage' | 'facture' | 'ecart'
+type SortKey = 'reference' | 'intitule_tiers' | 'agence' | 'blg_order_date' | 'sage_date_livraison' | 'blg_reste_ht' | 'blg_montant_ht' | 'sage_montant_facture' | 'sage_derniere_facture' | 'ecart_valeur_ht'
+type Agg = { nb: number; nb_recent: number; reste: number; blg: number; sage: number; facture: number; ecart: number; verdicts: Set<Verdict> }
 
 // ── Constantes ───────────────────────────────────────────────────────────────
 const SITUATIONS_VENTE: { code: string; label: string; hint: string }[] = [
@@ -186,7 +238,7 @@ const TEXTES: Record<Domaine, {
     sousTitre: 'Commandes clients BLG ouvertes (validée, en cours, à facturer), terminées encore ouvertes dans SAGE et archivées, plus les CDC SAGE absentes de BLG et les PL / BL / BR SAGE sans CDC, rangées selon leur situation dans SAGE. Les cases « À corriger » sont la liste de travail quotidienne.',
     tiers: 'Client', lieu: 'Agence', reste: 'Reste à livrer BLG', resteCourt: 'Reste BLG',
     piecesSage: 'Pièces SAGE en cours', facturesSage: 'Factures SAGE',
-    note: 'Périmètre BLG : ventes CDC (hors service) au statut Commande validée, en cours, à facturer (et statut 21), Commande terminée seulement si la CDC est encore ouverte dans SAGE (à corriger), plus les commandes archivées. Ligne « Absente de BLG » : CDC du portefeuille SAGE sans commande BLG — décalage normal si créée aujourd’hui (interface de la nuit), à corriger sinon. Ligne « Sans CDC » : PL, BL et BR SAGE en cours non rattachés à une CDC (une ligne par pièce) — décalage normal sous 30 jours ; au-delà, PL à corriger (préparation orpheline à nettoyer dans SAGE), BL / BR à analyser. Situation SAGE lue dans l’activité du dernier import (CDC à livrer, PL, BL non facturés) puis dans les factures rattachées à la CDC. Reste à livrer BLG = quantité non livrée × prix net des lignes BLG. Calcul mis à jour chaque heure (h+42) ou avec « Recalculer ».',
+    note: 'Périmètre BLG : ventes CDC (hors service) au statut Commande validée, en cours, à facturer (et statut 21), Commande terminée seulement si la CDC est encore ouverte dans SAGE (à corriger), plus les commandes archivées. Ligne « Absente de BLG » : CDC du portefeuille SAGE sans commande BLG — décalage normal si créée aujourd’hui (interface de la nuit), à corriger sinon. Ligne « Sans CDC » : PL, BL et BR SAGE en cours non rattachés à une CDC (une ligne par pièce) — décalage normal sous 30 jours ; au-delà, PL à corriger (préparation orpheline à nettoyer dans SAGE), BL / BR à analyser. Situation SAGE lue dans l’activité du dernier import (CDC à livrer, PL, BL non facturés) puis dans les factures rattachées à la CDC. Reste à livrer BLG = quantité non livrée × prix net des lignes BLG. Valeur : pour les commandes encore en cours dans SAGE (CDC à livrer, PL, BL non facturé), le reste à facturer BLG (articles + DEEE + frais / régul) doit égaler le montant en cours SAGE à 1 € près, sinon la commande passe en « Écart de valeur » même si son statut est cohérent. Calcul mis à jour chaque heure (h+42) ou avec « Recalculer ».',
     noteListe: '« Facture récente » : la CDC a été facturée dans SAGE il y a 2 jours ou moins ; BLG ne l’a peut-être pas encore reçue (synchro de nuit), ce n’est pas forcément un écart. Le lien ↗ ouvre la commande dans BLG.',
   },
   ACHAT: {
@@ -203,9 +255,29 @@ const VERDICTS: Record<Verdict, { label: string; color: string; bg: string; hint
   A_CORRIGER: { label: 'À corriger dans BLG', color: '#E07A4E', bg: 'rgba(224,122,78,0.40)', hint: 'Commande ouverte dans BLG mais sortie du portefeuille SAGE (ou archivée / terminée à tort) : solder, archiver ou désarchiver dans BLG. Ligne « Sans CDC » : PL orpheline de plus de 30 jours à nettoyer dans SAGE.' },
   A_ANALYSER: { label: 'À analyser', color: '#E0A961', bg: 'rgba(224,169,97,0.32)', hint: 'Statut BLG et situation SAGE peu compatibles, à regarder au cas par cas.' },
   DECALAGE: { label: 'Décalage normal', color: '#8FC7DA', bg: 'rgba(143,199,218,0.24)', hint: 'BL SAGE pas encore facturé (se résorbe à la facturation), CDC créée aujourd’hui dans SAGE qui attend l’interface SAGE → BLG de la nuit, ou BLF SAGE du jour pas encore remonté dans BLG avec un montant identique (écart ≤ 2 € ou 0,1 %).' },
-  OK: { label: 'Cohérent', color: '#7FC79A', bg: 'rgba(127,199,154,0.16)', hint: 'Statut BLG cohérent avec la situation SAGE.' },
+  ECART_VALEUR: { label: 'Écart de valeur', color: '#B89AE8', bg: 'rgba(184,154,232,0.30)', hint: 'Statut cohérent (ou décalage normal) mais la valeur à expédier / facturer diffère de plus de 1 € entre BLG (reste à facturer, DEEE et frais compris) et SAGE (CDC à livrer + PL + BL non facturés) : DEEE absente de SAGE, frais / régul / geste commercial d’un seul côté, quantités ou prix d’articles différents. À aligner dans BLG ou dans SAGE.' },
+  OK: { label: 'Cohérent', color: '#7FC79A', bg: 'rgba(127,199,154,0.16)', hint: 'Statut BLG cohérent avec la situation SAGE et, pour les commandes en cours dans SAGE, même valeur à expédier / facturer (à 1 € près).' },
 }
-const VERDICT_ORDRE: Verdict[] = ['A_CORRIGER', 'A_ANALYSER', 'DECALAGE', 'OK']
+const VERDICT_ORDRE: Verdict[] = ['A_CORRIGER', 'ECART_VALEUR', 'A_ANALYSER', 'DECALAGE', 'OK']
+
+const ECARTS: Record<Exclude<EcartFiltre, ''>, { label: string; court: string; hint: string }> = {
+  ARTICLES: { label: 'Articles / quantités', court: 'Articles', hint: 'Lignes articles différentes : quantité restante, prix ou remise, ligne présente d’un seul côté (hors DEEE et frais).' },
+  FRAIS: { label: 'Frais / régul / gestes', court: 'Frais', hint: 'Articles TRANSPORT*, REGUL*, GCO* (gestes commerciaux), INTERV*, FRAIS*, PORT* : montant différent entre BLG et SAGE.' },
+  DEEE: { label: 'DEEE', court: 'DEEE', hint: 'Ligne éco-contribution BLG (ecoContribution) : elle n’a pas d’équivalent sur les pièces SAGE.' },
+}
+const ECART_ORDRE: Exclude<EcartFiltre, ''>[] = ['ARTICLES', 'FRAIS', 'DEEE']
+
+function ecartsDe(r: ListeRow): Exclude<EcartFiltre, ''>[] {
+  const out: Exclude<EcartFiltre, ''>[] = []
+  if (Math.abs(num(r.ecart_valeur_ht)) <= 1) return out
+  if (Math.abs(num(r.ecart_articles_ht)) > 1) out.push('ARTICLES')
+  if (Math.abs(num(r.ecart_frais_ht)) > 1) out.push('FRAIS')
+  if (Math.abs(num(r.ecart_deee_ht)) > 1) out.push('DEEE')
+  return out
+}
+
+const nfEurSigne = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'exceptZero' })
+const nfEurSigne0 = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0, signDisplay: 'exceptZero' })
 
 const RELIQUATS_LABELS: Record<Reliquats, string> = { inclus: 'Inclus', masques: 'Masqués', seuls: 'Seuls' }
 
@@ -253,11 +325,11 @@ function fmtDateTime(v: string | null | undefined): string {
 }
 
 function emptyAgg(): Agg {
-  return { nb: 0, nb_recent: 0, reste: 0, blg: 0, sage: 0, facture: 0, verdicts: new Set() }
+  return { nb: 0, nb_recent: 0, reste: 0, blg: 0, sage: 0, facture: 0, ecart: 0, verdicts: new Set() }
 }
 
 function isVerdict(v: string | null): v is Verdict {
-  return v === 'OK' || v === 'DECALAGE' || v === 'A_ANALYSER' || v === 'A_CORRIGER'
+  return v === 'OK' || v === 'DECALAGE' || v === 'A_ANALYSER' || v === 'ECART_VALEUR' || v === 'A_CORRIGER'
 }
 
 // ── Styles ───────────────────────────────────────────────────────────────────
@@ -358,6 +430,10 @@ function PortefeuilleBlgSageContent() {
   const [search, setSearch] = useState('')
   const [masquerRecentes, setMasquerRecentes] = useState(false)
   const [ecartDatesSeul, setEcartDatesSeul] = useState(false)
+  const [ecartFiltre, setEcartFiltre] = useState<EcartFiltre>(() => {
+    const e = searchParams.get('ecart')
+    return e === 'DEEE' || e === 'FRAIS' || e === 'ARTICLES' ? e : ''
+  })
   const [ouvertes, setOuvertes] = useState<Set<string>>(new Set())
   const [lignesParCdc, setLignesParCdc] = useState<Record<string, LignesState>>({})
   const [sortKey, setSortKey] = useState<SortKey>('blg_reste_ht')
@@ -373,9 +449,10 @@ function PortefeuilleBlgSageContent() {
     if (agence) p.set('agence', agence)
     if (domaine === 'ACHAT') p.set('domaine', 'achat')
     if (domaine === 'ACHAT' && reliquats !== 'inclus') p.set('reliquats', reliquats)
+    if (domaine === 'VENTE' && ecartFiltre) p.set('ecart', ecartFiltre)
     const qs = p.toString()
     router.replace(qs ? `?${qs}` : '?', { scroll: false })
-  }, [selection, agence, domaine, reliquats, router])
+  }, [selection, agence, domaine, reliquats, ecartFiltre, router])
 
   // Matrice
   useEffect(() => {
@@ -398,6 +475,9 @@ function PortefeuilleBlgSageContent() {
           agences: payload.agences ?? [],
           statuts_a_qualifier: payload.statuts_a_qualifier ?? [],
           reliquats: { nb: num(payload.reliquats?.nb), reste: num(payload.reliquats?.reste) },
+          valeurs: payload.valeurs
+            ? (Object.fromEntries(Object.entries(payload.valeurs).map(([k, v]) => [k, num(v)])) as Valeurs)
+            : null,
           rows: (payload.rows ?? []).map((r) => ({
             ...r,
             nb: num(r.nb),
@@ -406,6 +486,8 @@ function PortefeuilleBlgSageContent() {
             blg_reste_ht: num(r.blg_reste_ht),
             sage_montant_en_cours: num(r.sage_montant_en_cours),
             sage_montant_facture: num(r.sage_montant_facture),
+            blg_reste_facturer_ht: num(r.blg_reste_facturer_ht),
+            ecart_valeur_ht: num(r.ecart_valeur_ht),
           })),
         },
       })
@@ -460,6 +542,7 @@ function PortefeuilleBlgSageContent() {
       cur.blg += r.blg_montant_ht
       cur.sage += r.sage_montant_en_cours
       cur.facture += r.sage_montant_facture
+      cur.ecart += num(r.ecart_valeur_ht)
       cur.verdicts.add(r.verdict)
       m.set(key, cur)
     }
@@ -492,12 +575,14 @@ function PortefeuilleBlgSageContent() {
     }
     if (masquerRecentes) out = out.filter((r) => !r.facture_recente)
     if (ecartDatesSeul && domaine === 'VENTE') out = out.filter(hasEcartDate)
+    if (ecartFiltre && domaine === 'VENTE') out = out.filter((r) => ecartsDe(r).includes(ecartFiltre))
     const dir = sortAsc ? 1 : -1
     const val = (r: ListeRow): string | number => {
       switch (sortKey) {
         case 'blg_reste_ht': return num(r.blg_reste_ht)
         case 'blg_montant_ht': return num(r.blg_montant_ht)
         case 'sage_montant_facture': return num(r.sage_montant_facture)
+        case 'ecart_valeur_ht': return Math.abs(num(r.ecart_valeur_ht))
         default: return ((r[sortKey] as string | null) ?? '').toString()
       }
     }
@@ -507,7 +592,7 @@ function PortefeuilleBlgSageContent() {
       if (typeof va === 'number' && typeof vb === 'number') return (va - vb) * dir
       return String(va).localeCompare(String(vb), 'fr') * dir
     })
-  }, [rows, search, masquerRecentes, ecartDatesSeul, domaine, sortKey, sortAsc])
+  }, [rows, search, masquerRecentes, ecartDatesSeul, ecartFiltre, domaine, sortKey, sortAsc])
 
   const listeTotaux = useMemo(
     () => ({
@@ -516,6 +601,8 @@ function PortefeuilleBlgSageContent() {
       blg: filtered.reduce((a, r) => a + num(r.blg_montant_ht), 0),
       recentes: rows.filter((r) => r.facture_recente).length,
       ecartDates: rows.filter(hasEcartDate).length,
+      ecartValeur: filtered.reduce((a, r) => a + num(r.ecart_valeur_ht), 0),
+      nbEcartValeur: filtered.filter((r) => ecartsDe(r).length > 0).length,
     }),
     [filtered, rows],
   )
@@ -537,12 +624,22 @@ function PortefeuilleBlgSageContent() {
       return next
     })
     if (lignesParCdc[ref] && !lignesParCdc[ref].error) return
-    setLignesParCdc((prev) => ({ ...prev, [ref]: { loading: true, error: null, lignes: [] } }))
-    supabase.rpc('get_portefeuille_blg_sage_lignes_dates', { p_reference: ref }).then(({ data, error: err }) => {
-      const payload = (data ?? {}) as { lignes?: LigneDate[] }
+    setLignesParCdc((prev) => ({ ...prev, [ref]: { loading: true, error: null, lignes: [], valeurs: [], erreurValeurs: null } }))
+    void Promise.all([
+      supabase.rpc('get_portefeuille_blg_sage_lignes_dates', { p_reference: ref }),
+      supabase.rpc('get_portefeuille_blg_sage_lignes_valeurs', { p_reference: ref }),
+    ]).then(([dates, valeurs]) => {
+      const pd = (dates.data ?? {}) as { lignes?: LigneDate[] }
+      const pv = (valeurs.data ?? {}) as { lignes?: LigneValeur[] }
       setLignesParCdc((prev) => ({
         ...prev,
-        [ref]: err ? { loading: false, error: err.message, lignes: [] } : { loading: false, error: null, lignes: payload.lignes ?? [] },
+        [ref]: {
+          loading: false,
+          error: dates.error ? dates.error.message : null,
+          lignes: dates.error ? [] : pd.lignes ?? [],
+          valeurs: valeurs.error ? [] : pv.lignes ?? [],
+          erreurValeurs: valeurs.error ? valeurs.error.message : null,
+        },
       }))
     })
   }
@@ -698,6 +795,17 @@ function PortefeuilleBlgSageContent() {
               ['Lignes en écart de date', (r) => num(r.nb_lignes_ecart_date)],
             ] as [string, (r: ListeRow) => unknown][])
           : ([['Réception prévue SAGE', (r) => fmtDate(r.sage_date_livraison)]] as [string, (r: ListeRow) => unknown][])),
+        ...(domaine === 'VENTE'
+          ? ([
+              ['Reste à facturer BLG HT (DEEE et frais compris)', (r) => (r.ecart_type ? num(r.blg_reste_facturer_ht) : '')],
+              ['Écart valeur BLG − SAGE HT', (r) => (r.ecart_type ? num(r.ecart_valeur_ht) : '')],
+              ['dont DEEE', (r) => (r.ecart_type ? num(r.ecart_deee_ht) : '')],
+              ['dont frais / régul / gestes', (r) => (r.ecart_type ? num(r.ecart_frais_ht) : '')],
+              ['dont articles / quantités', (r) => (r.ecart_type ? num(r.ecart_articles_ht) : '')],
+              ['Causes de l’écart', (r) => ecartsDe(r).map((e) => ECARTS[e].label).join(', ')],
+              ['Verdict de statut', (r) => (r.verdict_statut ? VERDICTS[r.verdict_statut]?.label ?? r.verdict_statut : '')],
+            ] as [string, (r: ListeRow) => unknown][])
+          : []),
         ['N° tiers', (r) => r.numero_tiers ?? ''],
         [T.tiers, (r) => r.intitule_tiers ?? ''],
         [T.lieu, (r) => r.agence ?? ''],
@@ -736,7 +844,15 @@ function PortefeuilleBlgSageContent() {
   const renderValue = (a?: Agg, verdict: Verdict | null = null) => {
     if (!a) return null
     const main =
-      metric === 'nb' ? nf0.format(a.nb) : metric === 'reste' ? nfEur.format(a.reste) : metric === 'sage' ? nfEur.format(a.sage) : nfEur.format(a.facture)
+      metric === 'nb'
+        ? nf0.format(a.nb)
+        : metric === 'reste'
+          ? nfEur.format(a.reste)
+          : metric === 'sage'
+            ? nfEur.format(a.sage)
+            : metric === 'ecart'
+              ? (Math.abs(a.ecart) < 0.5 ? '0 €' : nfEurSigne0.format(a.ecart))
+              : nfEur.format(a.facture)
     const sub = metric === 'nb' ? `reste BLG ${nfEur.format(a.reste)}` : `${nf0.format(a.nb)} cde`
     return (
       <>
@@ -820,6 +936,8 @@ function PortefeuilleBlgSageContent() {
                 if (k === domaine) return
                 setDomaine(k)
                 setAgence('')
+                setEcartFiltre('')
+                if (metric === 'ecart') setMetric('nb')
                 setSelection({ statut: null, situation: null, verdict: null })
                 setSearch('')
                 setLimit(300)
@@ -864,7 +982,7 @@ function PortefeuilleBlgSageContent() {
         )}
         <span style={{ ...s.label, marginLeft: 8 }}>Afficher</span>
         <div style={s.seg}>
-          {([['nb', 'Commandes'], ['reste', T.reste], ['sage', 'En cours SAGE'], ['facture', 'Facturé SAGE']] as [Metric, string][]).map(([k, l]) => (
+          {([['nb', 'Commandes'], ['reste', T.reste], ['sage', 'En cours SAGE'], ['facture', 'Facturé SAGE'], ...(domaine === 'VENTE' ? [['ecart', 'Écart valeur BLG − SAGE']] : [])] as [Metric, string][]).map(([k, l]) => (
             <button key={k} type="button" style={metric === k ? s.segBtnOn : s.segBtn} onClick={() => setMetric(k)}>{l}</button>
           ))}
         </div>
@@ -889,7 +1007,7 @@ function PortefeuilleBlgSageContent() {
 
       {/* Verdicts */}
       <div style={s.kpis}>
-        {VERDICT_ORDRE.map((v) => {
+        {VERDICT_ORDRE.filter((v) => domaine === 'VENTE' || v !== 'ECART_VALEUR').map((v) => {
           const a = agg.get(`V|${v}`)
           const sel: Selection = { statut: null, situation: null, verdict: v }
           const meta = VERDICTS[v]
@@ -902,18 +1020,74 @@ function PortefeuilleBlgSageContent() {
             >
               <div style={{ ...s.kpiLabel, color: tc(meta.color) }}>{meta.label}</div>
               <div style={s.kpiValue}>{nf0.format(a?.nb ?? 0)}</div>
-              <div style={s.kpiSub}>{(T.reste.charAt(0).toLowerCase() + T.reste.slice(1))} {nfEur.format(a?.reste ?? 0)}</div>
+              <div style={s.kpiSub}>
+                {v === 'ECART_VALEUR'
+                  ? `écart BLG − SAGE ${nfEurSigne0.format(a?.ecart ?? 0)}`
+                  : `${T.reste.charAt(0).toLowerCase() + T.reste.slice(1)} ${nfEur.format(a?.reste ?? 0)}`}
+              </div>
             </div>
           )
         })}
       </div>
+
+      {/* Valeurs en cours BLG ↔ SAGE (ventes) */}
+      {domaine === 'VENTE' && matrice?.valeurs && matrice.valeurs.nb_compares > 0 && (
+        <div style={{ ...s.card, marginBottom: 16, padding: '12px 16px', display: 'flex', flexWrap: 'wrap', gap: 18, alignItems: 'center' }}>
+          <div style={{ minWidth: 260 }}>
+            <div style={{ ...s.kpiLabel, color: tc(VERDICTS.ECART_VALEUR.color) }}>Valeur à expédier / facturer</div>
+            <div style={{ fontSize: 13, marginTop: 4 }}>
+              BLG <strong>{nfEur.format(matrice.valeurs.blg_reste_facturer)}</strong>
+              <span style={s.muted}> · </span>
+              SAGE <strong>{nfEur.format(matrice.valeurs.sage_en_cours)}</strong>
+              <span style={s.muted}> · </span>
+              écart <strong style={{ color: tc(Math.abs(matrice.valeurs.ecart) > 1 ? VERDICTS.ECART_VALEUR.color : VERDICTS.OK.color) }}>{nfEurSigne0.format(matrice.valeurs.ecart)}</strong>
+            </div>
+            <div style={s.small}>
+              {nf0.format(matrice.valeurs.nb_compares)} commandes en cours dans SAGE comparées · {nf0.format(matrice.valeurs.nb_egaux)} à la même valeur (± 1 €) · {nf0.format(matrice.valeurs.nb_ecarts)} en écart
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {ECART_ORDRE.map((e) => {
+              const nb = e === 'DEEE' ? matrice.valeurs!.nb_deee : e === 'FRAIS' ? matrice.valeurs!.nb_frais : matrice.valeurs!.nb_articles
+              const mt = e === 'DEEE' ? matrice.valeurs!.ecart_deee : e === 'FRAIS' ? matrice.valeurs!.ecart_frais : matrice.valeurs!.ecart_articles
+              const actif = ecartFiltre === e && selection.verdict === 'ECART_VALEUR' && !selection.statut && !selection.situation
+              return (
+                <button
+                  key={e}
+                  type="button"
+                  title={`${ECARTS[e].hint} Cliquer pour lister ces commandes.`}
+                  onClick={() => {
+                    if (actif) {
+                      setEcartFiltre('')
+                      setSelection({ statut: null, situation: null, verdict: null })
+                    } else {
+                      setEcartFiltre(e)
+                      setSelection({ statut: null, situation: null, verdict: 'ECART_VALEUR' })
+                      setLimit(300)
+                    }
+                  }}
+                  style={{
+                    ...s.btn,
+                    textAlign: 'left',
+                    borderColor: tc(actif ? VERDICTS.ECART_VALEUR.color : 'rgba(255,255,255,0.16)'),
+                    background: tc(actif ? VERDICTS.ECART_VALEUR.bg : 'rgba(255,255,255,0.06)'),
+                  }}
+                >
+                  <span style={{ fontWeight: 600 }}>{ECARTS[e].label}</span>
+                  <span style={s.small}>{nf0.format(nb)} cde · {nfEurSigne0.format(mt)}</span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Matrice */}
       <div style={{ ...s.card, marginBottom: 18 }}>
         <div style={s.cardHead}>
           <h2 style={s.cardTitle}>Statut BLG × situation dans SAGE</h2>
           <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-            {VERDICT_ORDRE.map((v) => (
+            {VERDICT_ORDRE.filter((v) => domaine === 'VENTE' || v !== 'ECART_VALEUR').map((v) => (
               <span key={v} style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <span style={{ width: 10, height: 10, borderRadius: 2, background: tc(VERDICTS[v].color) }} />
                 {VERDICTS[v].label}
@@ -999,7 +1173,7 @@ function PortefeuilleBlgSageContent() {
               <div style={{ ...s.muted, marginTop: 4 }}>
                 {loadingListe
                   ? 'Chargement…'
-                  : `${nf0.format(listeTotaux.nb)} commandes · montant BLG ${nfEur.format(listeTotaux.blg)} · ${(T.reste.charAt(0).toLowerCase() + T.reste.slice(1))} ${nfEur.format(listeTotaux.reste)}${listeTotaux.recentes ? ` · ${nf0.format(listeTotaux.recentes)} facturée(s) depuis ≤ 2 j` : ''}${domaine === 'VENTE' && listeTotaux.ecartDates ? ` · ${nf0.format(listeTotaux.ecartDates)} en écart de date de livraison` : ''}`}
+                  : `${nf0.format(listeTotaux.nb)} commandes · montant BLG ${nfEur.format(listeTotaux.blg)} · ${(T.reste.charAt(0).toLowerCase() + T.reste.slice(1))} ${nfEur.format(listeTotaux.reste)}${listeTotaux.recentes ? ` · ${nf0.format(listeTotaux.recentes)} facturée(s) depuis ≤ 2 j` : ''}${domaine === 'VENTE' && listeTotaux.ecartDates ? ` · ${nf0.format(listeTotaux.ecartDates)} en écart de date de livraison` : ''}${domaine === 'VENTE' && listeTotaux.nbEcartValeur ? ` · ${nf0.format(listeTotaux.nbEcartValeur)} en écart de valeur (${nfEurSigne0.format(listeTotaux.ecartValeur)})` : ''}`}
               </div>
             </div>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -1013,6 +1187,19 @@ function PortefeuilleBlgSageContent() {
                   <input type="checkbox" checked={ecartDatesSeul} onChange={(e) => setEcartDatesSeul(e.target.checked)} />
                   Écart de date de livraison uniquement
                 </label>
+              )}
+              {domaine === 'VENTE' && (
+                <select
+                  style={s.input}
+                  value={ecartFiltre}
+                  onChange={(e) => setEcartFiltre(e.target.value as EcartFiltre)}
+                  title="Ne garder que les commandes dont la valeur BLG ↔ SAGE diffère pour cette cause"
+                >
+                  <option value="">Écart de valeur : tous</option>
+                  {ECART_ORDRE.map((e) => (
+                    <option key={e} value={e}>Écart : {ECARTS[e].label}</option>
+                  ))}
+                </select>
               )}
             </div>
           </div>
@@ -1033,6 +1220,15 @@ function PortefeuilleBlgSageContent() {
                   <th style={s.thNum}>Lignes BLG</th>
                   <th style={{ ...s.thNum, ...s.sortable }} onClick={() => toggleSort('blg_montant_ht')}>Montant BLG</th>
                   <th style={{ ...s.thNum, ...s.sortable }} onClick={() => toggleSort('blg_reste_ht')}>{T.resteCourt}</th>
+                  {domaine === 'VENTE' && (
+                    <th
+                      style={{ ...s.thNum, ...s.sortable }}
+                      onClick={() => toggleSort('ecart_valeur_ht')}
+                      title="Reste à facturer BLG (articles + DEEE + frais / régul) comparé au montant en cours SAGE (CDC à livrer + PL + BL non facturés)"
+                    >
+                      Valeur BLG ↔ SAGE
+                    </th>
+                  )}
                   <th style={{ ...s.th, borderLeft: '2px solid rgba(166,161,129,0.5)' }}>Situation SAGE</th>
                   <th style={s.th}>{T.piecesSage}</th>
                   <th style={s.th}>{T.facturesSage}</th>
@@ -1062,7 +1258,7 @@ function PortefeuilleBlgSageContent() {
                             type="button"
                             onClick={() => toggleLignes(r.reference)}
                             style={{ ...s.btn, padding: '2px 8px', fontSize: 11, marginTop: 4 }}
-                            title="Détail des lignes : dates de livraison souhaitées SAGE / BLG"
+                            title="Détail des lignes : valeurs en cours et dates de livraison souhaitées SAGE / BLG"
                           >
                             {ouverte ? '▾' : '▸'} Lignes
                           </button>
@@ -1110,6 +1306,7 @@ function PortefeuilleBlgSageContent() {
                       </td>
                       <td style={s.tdNum}>{nfEur2.format(num(r.blg_montant_ht))}</td>
                       <td style={s.tdNum}>{num(r.blg_reste_ht) ? nfEur2.format(num(r.blg_reste_ht)) : <span style={s.muted}>0</span>}</td>
+                      {domaine === 'VENTE' && <CelluleValeur r={r} />}
                       <td style={{ ...s.td, borderLeft: '2px solid rgba(166,161,129,0.35)', whiteSpace: 'nowrap' }}>
                         {r.situation_libelle}
                         {num(r.sage_montant_en_cours) !== 0 && (
@@ -1132,7 +1329,8 @@ function PortefeuilleBlgSageContent() {
                     </tr>
                     {ouverte && peutDetailler && (
                       <tr>
-                        <td colSpan={14} style={{ ...s.td, background: tc('rgba(255,255,255,0.03)'), padding: '10px 16px 14px 28px' }}>
+                        <td colSpan={15} style={{ ...s.td, background: tc('rgba(255,255,255,0.03)'), padding: '10px 16px 14px 28px' }}>
+                          <LignesValeurs etat={lignesParCdc[r.reference]} />
                           <LignesDates etat={lignesParCdc[r.reference]} />
                         </td>
                       </tr>
@@ -1142,7 +1340,7 @@ function PortefeuilleBlgSageContent() {
                 })}
                 {!loadingListe && filtered.length === 0 && (
                   <tr>
-                    <td style={s.td} colSpan={domaine === 'VENTE' ? 14 : 13}>Aucune commande.</td>
+                    <td style={s.td} colSpan={domaine === 'VENTE' ? 15 : 13}>Aucune commande.</td>
                   </tr>
                 )}
               </tbody>
@@ -1157,7 +1355,7 @@ function PortefeuilleBlgSageContent() {
           )}
           <div style={s.note}>
             {T.noteListe}
-            {domaine === 'VENTE' && ' « Livr. souhaitée » : S = SAGE, B = BLG ; en orange quand les deux dates existent et diffèrent (une date absente d’un côté n’est pas comptée en écart). Le bouton « ▸ Lignes » détaille, article par article, la date souhaitée des lignes encore à livrer.'}
+            {domaine === 'VENTE' && ' « Valeur BLG ↔ SAGE » : reste à facturer BLG (quantité non facturée × prix net, articles + DEEE + frais / régul / gestes commerciaux) comparé au montant HT en cours dans SAGE (CDC à livrer + PL + BL non facturés) ; écart BLG − SAGE en violet au-delà de 1 €, avec sa cause (articles, frais, DEEE). « Livr. souhaitée » : S = SAGE, B = BLG ; en orange quand les deux dates existent et diffèrent (une date absente d’un côté n’est pas comptée en écart). Le bouton « ▸ Lignes » détaille, article par article, les valeurs en cours de chaque côté puis la date souhaitée des lignes encore à livrer.'}
           </div>
         </div>
       )}
@@ -1218,6 +1416,100 @@ function LignesDates({ etat }: { etat?: LignesState }) {
               {dateCell(l.blg_date_souhaitee, l.blg_date_max, l.blg_plusieurs_dates, l.ecart_date)}
             </tr>
           ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+// ── Valeur en cours par article : SAGE (CDC + PL + BL non facturés) ↔ BLG (reste à facturer) ──
+const CATEGORIE_LABELS: Record<LigneValeur['categorie'], string> = { ARTICLE: 'Article', DEEE: 'DEEE', FRAIS: 'Frais / régul' }
+
+function CelluleValeur({ r }: { r: ListeRow }) {
+  if (!r.ecart_type) return <td style={s.tdNum}><span style={s.muted}>—</span></td>
+  const ecart = num(r.ecart_valeur_ht)
+  const causes = ecartsDe(r)
+  const enEcart = causes.length > 0
+  const detail = [
+    `Reste à facturer BLG ${nfEur2.format(num(r.blg_reste_facturer_ht))} (dont DEEE ${nfEur2.format(num(r.blg_deee_ht))}, frais / régul ${nfEur2.format(num(r.blg_frais_ht))})`,
+    `En cours SAGE ${nfEur2.format(num(r.sage_montant_en_cours))} (dont frais / régul ${nfEur2.format(num(r.sage_frais_ht))})`,
+    `Écart ${nfEurSigne.format(ecart)} = DEEE ${nfEurSigne.format(num(r.ecart_deee_ht))} + frais ${nfEurSigne.format(num(r.ecart_frais_ht))} + articles ${nfEurSigne.format(num(r.ecart_articles_ht))}`,
+  ].join('\n')
+  return (
+    <td style={s.tdNum} title={detail}>
+      <span style={enEcart ? { color: tc(VERDICTS.ECART_VALEUR.color), fontWeight: 700 } : { color: tc(VERDICTS.OK.color) }}>
+        {enEcart ? nfEurSigne.format(ecart) : '='}
+      </span>
+      <span style={s.small}>B {nfEur2.format(num(r.blg_reste_facturer_ht))}</span>
+      <span style={s.small}>S {nfEur2.format(num(r.sage_montant_en_cours))}</span>
+      {enEcart && (
+        <span style={{ ...s.small, color: tc(VERDICTS.ECART_VALEUR.color) }}>
+          {causes
+            .map((c) => `${ECARTS[c].court} ${nfEurSigne0.format(num(c === 'DEEE' ? r.ecart_deee_ht : c === 'FRAIS' ? r.ecart_frais_ht : r.ecart_articles_ht))}`)
+            .join(' · ')}
+        </span>
+      )}
+    </td>
+  )
+}
+
+function LignesValeurs({ etat }: { etat?: LignesState }) {
+  if (!etat || etat.loading) return null
+  if (etat.erreurValeurs) return <div style={{ color: tc(ECART_COLOR), fontSize: 12, marginBottom: 10 }}>Valeurs : {etat.erreurValeurs}</div>
+  if (!etat.valeurs.length) return null
+  const lignes = etat.valeurs
+  const enEcart = lignes.filter((l) => Math.abs(num(l.ecart)) > 0.05)
+  const totB = lignes.reduce((a, l) => a + num(l.blg_reste_facturer), 0)
+  const totS = lignes.reduce((a, l) => a + num(l.sage_montant_en_cours), 0)
+  const qte = (v: number | null) => (v == null ? '—' : nf0.format(num(v)))
+  return (
+    <div style={{ marginBottom: 14 }}>
+      <div style={{ ...s.muted, marginBottom: 6 }}>
+        Valeur en cours : BLG {nfEur2.format(totB)} · SAGE {nfEur2.format(totS)} ·{' '}
+        <span style={{ color: tc(Math.abs(totB - totS) > 1 ? VERDICTS.ECART_VALEUR.color : VERDICTS.OK.color), fontWeight: 600 }}>
+          écart {nfEurSigne.format(totB - totS)}
+        </span>
+        {enEcart.length > 0 && ` · ${nf0.format(enEcart.length)} article(s) en écart (en tête de liste)`}
+      </div>
+      <table style={{ ...s.table, fontSize: 12 }}>
+        <thead>
+          <tr>
+            <th style={s.th}>Article</th>
+            <th style={s.th}>Type</th>
+            <th style={{ ...s.thNum, borderLeft: '2px solid rgba(166,161,129,0.5)' }}>Qté en cours SAGE</th>
+            <th style={s.thNum}>Montant en cours SAGE</th>
+            <th style={s.th}>Pièces SAGE</th>
+            <th style={{ ...s.thNum, borderLeft: '2px solid rgba(166,161,129,0.5)' }}>Qté BLG</th>
+            <th style={s.thNum}>Facturée BLG</th>
+            <th style={s.thNum}>Reste BLG</th>
+            <th style={s.thNum}>Reste à facturer BLG</th>
+            <th style={{ ...s.thNum, borderLeft: '2px solid rgba(166,161,129,0.5)' }}>Écart BLG − SAGE</th>
+          </tr>
+        </thead>
+        <tbody>
+          {lignes.map((l, i) => {
+            const ec = num(l.ecart)
+            const ko = Math.abs(ec) > 0.05
+            return (
+              <tr key={`${l.reference_article ?? ''}-${i}`}>
+                <td style={s.td}>
+                  <span style={s.mono}>{l.reference_article ?? '—'}</span>
+                  <span style={s.small}>{l.designation ?? ''}</span>
+                </td>
+                <td style={{ ...s.td, whiteSpace: 'nowrap', ...(l.categorie !== 'ARTICLE' ? { color: tc('#E0A961') } : {}) }}>{CATEGORIE_LABELS[l.categorie]}</td>
+                <td style={{ ...s.tdNum, borderLeft: '2px solid rgba(166,161,129,0.35)' }}>{qte(l.sage_qte_en_cours)}</td>
+                <td style={s.tdNum}>{l.sage_montant_en_cours == null ? <span style={s.muted}>absent</span> : nfEur2.format(num(l.sage_montant_en_cours))}</td>
+                <td style={{ ...s.td, ...s.mono, maxWidth: 180 }}>{l.sage_pieces ?? '—'}</td>
+                <td style={{ ...s.tdNum, borderLeft: '2px solid rgba(166,161,129,0.35)' }}>{qte(l.blg_qte)}</td>
+                <td style={s.tdNum}>{qte(l.blg_qte_facturee)}</td>
+                <td style={s.tdNum}>{qte(l.blg_qte_reste)}</td>
+                <td style={s.tdNum}>{l.blg_reste_facturer == null ? <span style={s.muted}>absent</span> : nfEur2.format(num(l.blg_reste_facturer))}</td>
+                <td style={{ ...s.tdNum, borderLeft: '2px solid rgba(166,161,129,0.35)', ...(ko ? { color: tc(VERDICTS.ECART_VALEUR.color), fontWeight: 700 } : { color: tc('rgba(245,243,236,0.4)') }) }}>
+                  {ko ? nfEurSigne.format(ec) : '='}
+                </td>
+              </tr>
+            )
+          })}
         </tbody>
       </table>
     </div>

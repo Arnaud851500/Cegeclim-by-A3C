@@ -1345,7 +1345,7 @@ function TableCommandesBlg({ commandes, champ, marque }: {
     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
       <thead><tr>
         <th style={thPetit}>CDC</th><th style={thPetit}>Statut BLG</th><th style={thPetit}>Créée</th>
-        <th style={{ ...thPetit, textAlign: 'right' }}>{champ === 'livre_non_facture' ? 'Livré non fact.' : 'Reste à livrer'}</th>
+        <th style={{ ...thPetit, textAlign: 'right' }}>{champ === 'livre_non_facture' ? 'Livré non fact. TTC' : 'Reste à livrer TTC'}</th>
       </tr></thead>
       <tbody>
         {commandes.map((c) => {
