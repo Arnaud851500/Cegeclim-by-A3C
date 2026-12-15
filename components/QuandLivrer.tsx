@@ -82,6 +82,8 @@ type Ligne = {
   prActuel: number | null
   prActuelSource: string | null
   sommeil: boolean
+  /** Ligne d'origine quand la référence a été basculée sur une équivalence (11/12/2026). */
+  origine?: Ligne | null
 }
 
 type Bloc = { bloc: number; libelle: string | null }
@@ -126,6 +128,35 @@ type Dispo = {
   delai_source?: 'REFERENCE' | 'CONSTATE' | 'PARAMETRE' | null
   delai_parametre_jours?: number | null
   nb_receptions?: number | null
+}
+
+// Durée de tenue de la promesse et équivalences (rpc get_quand_livrer_projection, 11/12/2026).
+type EquivalenceProj = {
+  ref: string
+  rang: number
+  origine: string | null
+  commentaire: string | null
+  designation: string | null
+  sommeil: boolean
+  statut: StatutDispo | null
+  stock_dispo: number | null
+  qte_immediate: number | null
+  date_dispo_complete: string | null
+  tenue_jours: number | null
+  conso_mois: number | null
+}
+
+type Projection = {
+  ref: string
+  qte: number
+  /** Jours avant la date promise aujourd'hui (0 = dispo au dépôt aujourd'hui ; null = au-delà de 60 j). */
+  promesse_j: number | null
+  /** Jours pendant lesquels cette date reste tenable au rythme des prises de commande (null = plus de 60 j). */
+  tenue_jours: number | null
+  /** Unités promettables au-delà de la quantité demandée. */
+  marge: number | null
+  conso_mois: number | null
+  equivalences: EquivalenceProj[]
 }
 
 type InfoArticle = {
@@ -387,6 +418,31 @@ function lireDispo(d: Dispo | undefined, aujourdhui: string): Lecture {
   }
 }
 
+// Seuils d'alerte de la durée de tenue de la promesse (jours).
+const TENUE_ROUGE = 7
+const TENUE_ORANGE = 14
+const TENUE_AFFICHEE = 30
+
+/** Date de mise à disposition au dépôt d'une équivalence (null = non promettable). */
+function dateEquivalence(e: EquivalenceProj, aujourdhui: string): string | null {
+  if (!e.statut || e.statut === 'BLOQUE_APPRO') return null
+  if (e.statut === 'DISPO') return aujourdhui
+  return e.date_dispo_complete
+}
+
+function libelleDateDepot(date: string | null, aujourdhui: string) {
+  if (!date) return 'non promettable'
+  return date <= aujourdhui ? 'dispo aujourd’hui' : `dépôt le ${fmtDate(date, false)}`
+}
+
+function libelleTenue(t: number) {
+  return t <= 0 ? 'promesse déjà fragile' : `tient ~${t} j`
+}
+
+function niveauTenue(t: number): 'rouge' | 'orange' | 'doux' {
+  return t <= TENUE_ROUGE ? 'rouge' : t <= TENUE_ORANGE ? 'orange' : 'doux'
+}
+
 // Couleurs pleines (lisibles en clair comme en sombre) : trait = bordure et
 // pastille, fond = teinte de la ligne, encre = texte sur fond de page.
 const COULEURS: Record<Couleur, { trait: string; fond: string; encre: string }> = {
@@ -424,6 +480,7 @@ export default function QuandLivrer({ compact = false, initialDevis, initialList
   const [lignes, setLignes] = useState<Ligne[]>([])
   const [decochees, setDecochees] = useState<Set<string>>(new Set())
   const [dispo, setDispo] = useState<Map<string, Dispo>>(new Map())
+  const [projection, setProjection] = useState<Map<string, Projection>>(new Map())
   const [chargement, setChargement] = useState(false)
   const [calcul, setCalcul] = useState(false)
   const [erreur, setErreur] = useState<string | null>(null)
@@ -721,10 +778,38 @@ export default function QuandLivrer({ compact = false, initialDevis, initialList
 
   useEffect(() => {
     const payload = Array.from(qteParRef.entries()).map(([ref, qte]) => ({ ref, qte }))
-    if (!payload.length) { setDispo(new Map()); return }
+    if (!payload.length) { setDispo(new Map()); setProjection(new Map()); return }
     const id = ++requete.current
     setCalcul(true)
     const t = setTimeout(async () => {
+      // Durée de tenue et équivalences : calcul à part, qui n'empêche pas l'affichage des dates.
+      void supabase.rpc('get_quand_livrer_projection', { p_lignes: payload }).then(({ data: proj, error: errProj }) => {
+        if (id !== requete.current) return
+        if (errProj) { console.error('Quand livrer - projection', errProj); setProjection(new Map()); return }
+        const mp = new Map<string, Projection>()
+        type EqBrute = Omit<EquivalenceProj, 'rang' | 'stock_dispo' | 'qte_immediate' | 'tenue_jours' | 'conso_mois' | 'sommeil'> & Record<'rang' | 'stock_dispo' | 'qte_immediate' | 'tenue_jours' | 'conso_mois' | 'sommeil', unknown>
+        type ProjBrute = { ref: string; qte: unknown; promesse_j: unknown; tenue_jours: unknown; marge: unknown; conso_mois: unknown; equivalences: EqBrute[] | null }
+        for (const r of (proj as ProjBrute[] | null) || []) {
+          mp.set(r.ref, {
+            ref: r.ref,
+            qte: Number(r.qte) || 0,
+            promesse_j: num(r.promesse_j),
+            tenue_jours: num(r.tenue_jours),
+            marge: num(r.marge),
+            conso_mois: num(r.conso_mois),
+            equivalences: (r.equivalences || []).map((e) => ({
+              ...e,
+              rang: Number(e.rang) || 0,
+              stock_dispo: num(e.stock_dispo),
+              qte_immediate: num(e.qte_immediate),
+              tenue_jours: num(e.tenue_jours),
+              conso_mois: num(e.conso_mois),
+              sommeil: Boolean(e.sommeil),
+            })),
+          })
+        }
+        setProjection(mp)
+      })
       const { data, error } = await supabase.rpc('get_quand_livrer_dispo', { p_lignes: payload })
       if (id !== requete.current) return
       setCalcul(false)
@@ -795,6 +880,52 @@ export default function QuandLivrer({ compact = false, initialDevis, initialList
     return { refs, lectures, pret, dateMax, couleur, bloquees, aCommander, limitantes: new Set([...limitantes, ...bloquees]), horsAccessoires, cible }
   }, [qteParRef, valeurParRef, dispo, aujourdhui, dateCible])
 
+  // ── Tenue des promesses et date en basculant sur les équivalences ─────
+  const promesses = useMemo(() => {
+    const fragiles: { ref: string; tenue: number }[] = []
+    const bascules: { ref: string; vers: string; rang: number; date: string }[] = []
+    let dateAlt: string | null = null
+    let altBloquee = false
+    for (const r of synthese.refs) {
+      const lec = synthese.lectures.get(r)
+      const p = projection.get(r)
+      if (lec?.date && p && p.tenue_jours !== null && p.tenue_jours <= TENUE_ORANGE) fragiles.push({ ref: r, tenue: p.tenue_jours })
+      const propre = lec?.date ?? null
+      let meilleure: { vers: string; rang: number; date: string } | null = null
+      for (const e of p?.equivalences ?? []) {
+        const d = dateEquivalence(e, aujourdhui)
+        if (d && (!meilleure || d < meilleure.date)) meilleure = { vers: e.ref, rang: e.rang, date: d }
+      }
+      let retenue = propre
+      if (meilleure && (!propre || meilleure.date < propre)) {
+        bascules.push({ ref: r, ...meilleure })
+        retenue = meilleure.date
+      }
+      if (!retenue) altBloquee = true
+      else if (!dateAlt || retenue > dateAlt) dateAlt = retenue
+    }
+    fragiles.sort((x, y) => x.tenue - y.tenue)
+    return { fragiles, bascules, dateAlt: altBloquee ? null : dateAlt, altBloquee }
+  }, [synthese, projection, aujourdhui])
+
+  // Bascule d'une ligne sur une équivalence (la ligne d'origine est gardée pour revenir).
+  const basculerEquivalence = (id: string, e: EquivalenceProj) => {
+    setLignes((prev) => prev.map((l) => (l.id !== id ? l : {
+      ...l,
+      origine: l.origine ?? { ...l, origine: null },
+      ref: e.ref,
+      designation: e.designation,
+      type: 'ARTICLE',
+      sommeil: e.sommeil,
+      puActuel: null,
+      prActuel: null,
+      prActuelSource: null,
+    })))
+  }
+  const annulerBascule = (id: string) => {
+    setLignes((prev) => prev.map((l) => (l.id === id && l.origine ? { ...l.origine, origine: null } : l)))
+  }
+
   const controles = useMemo(() => {
     const articles = selection.filter((l) => l.ref && l.type !== 'COMMENTAIRE')
     const sommeil = articles.filter((l) => l.sommeil)
@@ -863,6 +994,12 @@ export default function QuandLivrer({ compact = false, initialDevis, initialList
     if (synthese.limitantes.size) lignesTxt.push(`Référence(s) limitante(s) : ${Array.from(synthese.limitantes).join(', ')}`)
     if (synthese.bloquees.length) lignesTxt.push(`Non promettable (blocage appro) : ${synthese.bloquees.join(', ')}`)
     if (synthese.aCommander.length) lignesTxt.push(`Commande d’appro à passer : ${synthese.aCommander.join(', ')}`)
+    if (promesses.fragiles.length) lignesTxt.push(`Promesse fragile : ${promesses.fragiles.map((f) => `${f.ref} (${libelleTenue(f.tenue)})`).join(', ')}`)
+    if (promesses.bascules.length) {
+      lignesTxt.push(`Avec équivalences : ${promesses.dateAlt ? `livraison client le ${fmtDate(dateClient(promesses.dateAlt))}` : 'toujours non promettable'} — ${promesses.bascules.map((b) => `${b.ref} → ${b.vers}`).join(', ')}`)
+    }
+    const basculees = selection.filter((l) => l.origine?.ref)
+    if (basculees.length) lignesTxt.push(`Lignes basculées sur équivalence : ${basculees.map((l) => `${l.origine!.ref} → ${l.ref}`).join(', ')}`)
     try {
       await navigator.clipboard.writeText(lignesTxt.join('\n'))
       setMessage('Résumé copié.')
@@ -1115,6 +1252,24 @@ export default function QuandLivrer({ compact = false, initialDevis, initialList
               {synthese.pret && synthese.aCommander.length > 0 && (
                 <div className="qlVerdictSous">🛒 Commande d’appro à passer : {synthese.aCommander.join(', ')}</div>
               )}
+              {synthese.pret && promesses.fragiles.length > 0 && (
+                <div className="qlVerdictSous" title="Au rythme actuel des prises de commande des autres clients, la date affichée ne sera plus tenable au-delà de ce délai si la commande n’est pas passée.">
+                  ⏳ Promesse fragile :{' '}
+                  {promesses.fragiles.map((f) => (
+                    <span key={f.ref} className={`qlTenue ${niveauTenue(f.tenue)}`}>{f.ref} · {libelleTenue(f.tenue)}</span>
+                  ))}
+                </div>
+              )}
+              {synthese.pret && promesses.bascules.length > 0 && (
+                <div className="qlVerdictSous qlAvecEq">
+                  ↔ Avec équivalences :{' '}
+                  <b>{promesses.dateAlt ? `livraison client le ${fmtDate(dateClient(promesses.dateAlt))}` : 'toujours non promettable'}</b>
+                  {' '}en basculant{' '}
+                  {promesses.bascules.map((b) => (
+                    <span key={b.ref} className="qlLimitante">{b.ref} → {b.vers}</span>
+                  ))}
+                </div>
+              )}
             </div>
             <div className="qlVerdictCote">
               {devis && devis.entete.age_jours !== null && devis.entete.age_jours > 60 && (
@@ -1150,6 +1305,8 @@ export default function QuandLivrer({ compact = false, initialDevis, initialList
             <span><i style={{ background: COULEURS.orange.trait }} /> dispo au dépôt à une date future</span>
             <span><i style={{ background: COULEURS.rouge.trait }} /> commande d’appro à passer / non promettable</span>
             <span>⚑ référence limitante</span>
+            <span>⏳ tient ~N j : délai au-delà duquel la date ne sera plus tenable au rythme actuel des commandes</span>
+            <span>↔ équivalence (rang) : référence de remplacement, à valider avec le client</span>
             <span>Dates des lignes = mise à disposition au dépôt ; livraison client = + {DELAI_LOGISTIQUE_JOURS} j</span>
             {onOuvrirArticle && <span className="qlAide">Cliquez une référence pour voir la projection de son stock (courbe).</span>}
             {devis?.source === 'LIGNES' && <span className="qlAide">Devis antérieur au tri des lignes : un seul bloc, cochez ligne à ligne.</span>}
@@ -1215,6 +1372,10 @@ export default function QuandLivrer({ compact = false, initialDevis, initialList
                         avecPrixDevis={Boolean(devis)}
                         onOuvrirArticle={onOuvrirArticle ? ouvrirArticle : undefined}
                         depotMaxCible={synthese.cible?.depotMax ?? null}
+                        projection={l.ref ? projection.get(l.ref) : undefined}
+                        aujourdhui={aujourdhui}
+                        onBasculer={(e) => basculerEquivalence(l.id, e)}
+                        onAnnulerBascule={() => annulerBascule(l.id)}
                       />
                     )
                   })}
@@ -1229,6 +1390,10 @@ export default function QuandLivrer({ compact = false, initialDevis, initialList
             une commande mal datée peut retarder la date affichée. Sans stock ni commande fournisseur suffisants, la date est celle d’un nouvel appro :
             aujourd’hui + délai article saisi dans « Calcul d’appro » (sinon délai constaté, sinon délai fournisseur). Références bloquées achat dans BLG :
             non promettables.
+            {' '}« Tient ~N j » : au rythme actuel des prises de commande des autres clients (prévision 3 mois, sinon moyenne 12 mois), nombre de jours
+            pendant lesquels la date affichée reste tenable si la commande n’est pas encore passée (en rouge sous {TENUE_ROUGE + 1} jours, en orange sous {TENUE_ORANGE + 1} jours ;
+            rien au-delà de {TENUE_AFFICHEE} jours). C’est une estimation à partir d’une moyenne. Les équivalences viennent de la table des équivalences stock
+            (rang 1 = préférée) ; une équivalence peut changer de puissance ou de marque : à valider avec le client avant de basculer.
           </p>
         </>
       )}
@@ -1242,6 +1407,7 @@ export default function QuandLivrer({ compact = false, initialDevis, initialList
 
 function LigneVue({
   l, coche, onBascule, lecture, dispo, qteTotaleRef, limitante, onOuvrirArticle, depotMaxCible,
+  projection, aujourdhui, onBasculer, onAnnulerBascule,
 }: {
   l: Ligne
   coche: boolean
@@ -1254,6 +1420,10 @@ function LigneVue({
   onOuvrirArticle?: (ref: string) => void
   /** Date limite de mise à disposition au dépôt pour tenir la date prévue (null = pas de date prévue). */
   depotMaxCible: string | null
+  projection: Projection | undefined
+  aujourdhui: string
+  onBasculer: (e: EquivalenceProj) => void
+  onAnnulerBascule: () => void
 }) {
   const estArticle = l.type === 'ARTICLE'
 
@@ -1280,7 +1450,15 @@ function LigneVue({
     estArticle && coche && dispo ? `stock dispo ${fmtQte(dispo.stock_dispo)}` : null,
   ].filter(Boolean).join(' · ')
 
+  const tenue = estArticle && coche && lecture?.date && projection && projection.tenue_jours !== null && projection.tenue_jours <= TENUE_AFFICHEE
+    ? projection.tenue_jours
+    : null
+  const equivalences = estArticle && coche ? projection?.equivalences ?? [] : []
+  const montrerEq = equivalences.length > 0 && (
+    !lecture || lecture.couleur !== 'vert' || (tenue !== null && tenue <= TENUE_ORANGE) || Boolean(l.origine))
+
   return (
+    <>
     <div
       className={`qlLigne ${coche ? '' : 'off'} ${lim ? 'limitante' : ''}`}
       style={{ borderLeftColor: c.trait, background: lim ? undefined : c.fond, ...(lim ? { ['--ql-lim' as string]: c.trait } : {}) }}
@@ -1298,6 +1476,7 @@ function LigneVue({
         )}
         {l.sommeil && <span className="qlBadge qlBadgeErr">sommeil</span>}
         {l.type === 'INCONNU' && <span className="qlBadge qlBadgeErr">inconnue</span>}
+        {l.origine?.ref && <span className="qlBadge qlBadgeEq" title={`Ligne basculée : référence du devis ${l.origine.ref}`}>↔ remplace {l.origine.ref}</span>}
       </div>
 
       <div className="qlDesign" title={l.designation || ''}>{l.designation || '—'}</div>
@@ -1313,6 +1492,15 @@ function LigneVue({
         {estArticle && coche ? (
           <>
             <span className="qlPill" style={{ background: c.trait }}>{lecture?.titre ?? '…'}</span>
+            {tenue !== null && (
+              <span
+                className={`qlTenue ${niveauTenue(tenue)}`}
+                title={`Au rythme des prises de commande (~${fmtQte(projection?.conso_mois ?? 0)} / mois), cette date ne sera plus tenable dans ~${tenue} jour${tenue > 1 ? 's' : ''} si la commande n’est pas passée`
+                  + (projection?.marge !== null && projection?.marge !== undefined ? ` · marge ${fmtQte(projection.marge)} unité${projection.marge > 1 ? 's' : ''} au-delà de la quantité demandée` : '')}
+              >
+                ⏳ {libelleTenue(tenue)}
+              </span>
+            )}
             {depotMaxCible && lecture && lecture.couleur !== 'neutre' && (
               lecture.date && lecture.date <= depotMaxCible
                 ? <span className="qlTient ok" title="Au dépôt à temps pour la date de livraison prévue">✔ tient la date</span>
@@ -1342,6 +1530,35 @@ function LigneVue({
         )}
       </div>
     </div>
+    {(montrerEq || (coche && l.origine)) && (
+      <div className="qlEqLigne">
+        <span className="qlEqTitre">↔ Équivalences</span>
+        {equivalences.map((e) => {
+          const d = dateEquivalence(e, aujourdhui)
+          const mieux = d !== null && (!lecture?.date || d < lecture.date)
+          const t = e.tenue_jours
+          return (
+            <span key={e.ref} className={`qlEq ${d === null ? 'ko' : mieux ? 'mieux' : ''}`} title={[e.designation, e.origine === 'manuel' ? 'équivalence saisie' : 'équivalence automatique', e.commentaire].filter(Boolean).join(' · ')}>
+              <span className="qlMono">{e.ref}</span>
+              <span className="qlEqRang">rang {e.rang}</span>
+              <span>{libelleDateDepot(d, aujourdhui)}</span>
+              {d !== null && e.stock_dispo !== null && <span className="qlEqDoux">stock {fmtQte(e.stock_dispo)}</span>}
+              {d !== null && t !== null && t <= TENUE_AFFICHEE && <span className={`qlTenue ${niveauTenue(t)}`}>⏳ {libelleTenue(t)}</span>}
+              {e.sommeil && <span className="qlBadge qlBadgeErr">sommeil</span>}
+              {d !== null && (
+                <button type="button" className="qlBtn qlBtnSmall qlBtnGhost" onClick={() => onBasculer(e)} title="Remplacer la référence de cette ligne par l’équivalence pour recalculer la date">
+                  Basculer
+                </button>
+              )}
+            </span>
+          )
+        })}
+        {l.origine && (
+          <button type="button" className="qlBtn qlBtnSmall" onClick={onAnnulerBascule}>↩ Revenir à {l.origine.ref}</button>
+        )}
+      </div>
+    )}
+    </>
   )
 }
 
@@ -1464,6 +1681,21 @@ button.qlLimitante.qlLienRef { padding: 2px 8px; background: rgba(var(--cg-ink-r
 .qlPrixDoux { color: rgba(var(--cg-ink-rgb),0.6); }
 .qlPrixAlerte { color: var(--cg-warn-ink); font-weight: 600; }
 .qlRemise { color: rgba(var(--cg-ink-rgb),0.5); font-weight: 400; }
+.qlTenue { display: inline-block; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.qlTenue.rouge { background: rgba(200,55,45,0.18); color: var(--cg-danger-text); border: 1px solid rgba(200,55,45,0.5); }
+.qlTenue.orange { background: rgba(217,134,28,0.16); color: var(--cg-warn-ink); border: 1px solid rgba(217,134,28,0.5); }
+.qlTenue.doux { background: rgba(var(--cg-ink-rgb),0.07); color: rgba(var(--cg-ink-rgb),0.7); border: 1px solid rgba(var(--cg-ink-rgb),0.15); }
+.qlAvecEq { padding: 4px 10px; border-radius: 8px; background: rgba(46,139,87,0.10); }
+.qlBadgeEq { background: rgba(46,139,87,0.16); color: var(--cg-ok-text); }
+.qlEqLigne { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 4px 14px 6px 48px; border-left: 6px solid transparent; font-size: 12.5px; background: rgba(var(--cg-ink-rgb),0.03); }
+.qlEqTitre { font-weight: 700; color: rgba(var(--cg-ink-rgb),0.7); }
+.qlEq { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 3px 4px 3px 10px; border-radius: 10px; border: 1px solid rgba(var(--cg-ink-rgb),0.18); background: var(--cg-surface); }
+.qlEq.mieux { border-color: rgba(46,139,87,0.6); background: rgba(46,139,87,0.10); }
+.qlEq.ko { opacity: 0.6; padding-right: 10px; }
+.qlEq .qlMono { font-size: 12.5px; }
+.qlEqRang { font-size: 11px; color: rgba(var(--cg-ink-rgb),0.55); }
+.qlEqDoux { color: rgba(var(--cg-ink-rgb),0.55); }
+.qlEq .qlBtnSmall { padding: 3px 9px; font-size: 12px; }
 .qlNote { font-size: 12px; color: rgba(var(--cg-ink-rgb),0.5); margin-top: 14px; }
 .qlSpin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid rgba(var(--cg-ink-rgb),0.25); border-top-color: var(--cg-ink); animation: qlTourne 0.8s linear infinite; display: inline-block; }
 @keyframes qlTourne { to { transform: rotate(360deg); } }
@@ -1472,6 +1704,7 @@ button.qlLimitante.qlLienRef { padding: 2px 8px; background: rgba(var(--cg-ink-r
   .qlDesign { grid-column: 2 / -1; grid-row: 2; }
   .qlDispo, .qlPrix { grid-column: 2 / -1; text-align: left; flex-wrap: wrap; }
   .qlDispoDetail { white-space: normal; }
+  .qlEqLigne { padding-left: 32px; }
   .qlVerdictCote { align-items: flex-start; flex-basis: 100%; }
   .qlMarge { text-align: left; }
   .qlVerdictDate { font-size: 21px; }

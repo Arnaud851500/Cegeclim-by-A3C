@@ -154,13 +154,19 @@ export default function AccueilPage() {
 
   const onBlocClick = useCallback(
     (bloc: NavBloc) => {
+      // (10/12/2026) Bloc avec un écran d'entrée (ex. Démarrage BLG → carte).
+      if (bloc.entree) {
+        setOpenBloc(null)
+        router.push(bloc.entree)
+        return
+      }
       if (bloc.pages.length === 1) {
         goTo(bloc.pages[0])
         return
       }
       setOpenBloc(bloc)
     },
-    [goTo]
+    [goTo, router]
   )
 
   useEffect(() => {

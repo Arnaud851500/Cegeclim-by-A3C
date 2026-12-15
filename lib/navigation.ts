@@ -82,6 +82,9 @@
 // (can_hotline_expert). Migration 20261102_hotline_technique.sql.
 // ÉVOLUTION (2026-11-26) : « Analyse des ventes & devis » (/analyse-ventes) ajouté au bloc Mon activité —
 // droit dédié can_analyse_ventes (+ can_voir_marge pour la marge). Migration 20261126d_analyse_ventes_devis.sql.
+// ÉVOLUTION (2026-12-10) : « Construction du budget » (/budget) ajouté au bloc Mes agences / Mes
+// commerciaux, droit can_contrats_objectifs (direction), verrouillé en base par budget_peut_acceder.
+// Migration 20261210_budget_construction.sql.
 // ÉVOLUTION (2026-11-25) : « Contrats d’objectifs » sort du droit can_dashboard → droit dédié
 // can_contrats_objectifs (profils Direction et Administrateur), verrouillé aussi en base (obj_peut_lire).
 // ÉVOLUTION (2026-11-03) : « Contrats d’objectifs » (/objectifs/contrats) ajouté au bloc
@@ -167,6 +170,9 @@ export type NavBloc = {
   gradient: [string, string]
   /** Fond du carré icône. */
   iconBg: string
+  /** (10/12/2026) Écran ouvert directement au clic sur le bloc de l'accueil,
+   * à la place du panneau listant les écrans (ex. carte du démarrage BLG). */
+  entree?: string
   pages: NavPage[]
 }
 
@@ -231,6 +237,7 @@ export const NAV_BLOCS: NavBloc[] = [
     iconBg: 'rgba(255,255,255,0.18)',
     pages: [
       { label: 'Suivi agences – commerciaux', path: '/suivi-agences', activeLabel: 'Suivi agences – commerciaux', accessKey: 'can_suivi_agences', description: 'CA facturé N-2 / N-1 / N par agence et collaborateur, évolution vs N-1 et vs entreprise, croix de positionnement trimestrielle, fiche détaillée — limité aux agences / collaborateurs autorisés.' },
+      { label: 'Construction du budget', path: '/budget', activeLabel: 'Construction du budget', accessKey: 'can_budget', description: 'Budget de CA de l’année suivante par famille : atterrissage de l’année (facturé, expédié, reste à sortir), évolution à ISO périmètre, agences, résorption du carnet de commandes, nouveaux départements, grands comptes, puis budget achats et part Hitachi. Scénarios partagés.' },
       { label: 'Contrats d’objectifs', path: '/objectifs/contrats', activeLabel: 'Contrats d’objectifs', accessKey: 'can_contrats_objectifs', description: 'Contrat d’objectifs signé par chaque commercial : objectif CA, commission sur marge, avances, primes annuelles. Le commercial voit sa fiche ; la direction modifie, évalue et importe le classeur.' },
     ],
   },
@@ -273,6 +280,7 @@ export const NAV_BLOCS: NavBloc[] = [
       { label: 'Portefeuille de commandes', path: '/portefeuille-livraison', activeLabel: 'Portefeuille cde', accessKey: 'can_stocks', description: 'CDC à livrer, contrôle des frais de port, couverture stock.' },
       { label: 'Références en pénurie', path: '/stock/penurie', activeLabel: 'Références en pénurie', accessKey: 'can_appro', description: 'Prochaine date de dispo pour une nouvelle commande client (stock, CDC, CDF, délai d’appro) — vue commandes clients et vue appro.' },
       { label: 'Équivalences R/O AirH2O', path: '/stock/equivalences-ro', activeLabel: 'Équivalences R/O AirH2O 600 / 800', accessKey: 'can_stocks', description: 'Groupes AirH2O 600 / 800 par taille et par usage (S, S + ECS, Combi, monobloc H) : solution actuelle et solutions d’anciennes générations en stock, composant limitant, quantité réalisable et écart de prix, en glisser-déposer.' },
+      { label: 'Équivalences articles', path: '/stock/equivalences', activeLabel: 'Équivalences articles', accessKey: 'can_stocks', description: 'Références de remplacement par référence demandée (toutes familles), classées par rang, avec commentaire et dispo de chacune ; proposées dans « Quand puis-je livrer ? ». Saisie : droits Appro ou Administrateur.' },
       { label: 'Pénuries – vue mensuelle', path: '/stock/penurie/mensuel', activeLabel: 'Pénuries – vue mensuelle', accessKey: 'can_appro', description: 'Octobre → mars : arrivages, commandes fermes, commandes non tenables et solde projeté, en ferme ou avec prévisions (N-1 × coef.), par référence ou en quantité pertinente, avec courbes.' },
       { label: 'Contrôle des transferts agence', path: '/stock/controle-transferts', activeLabel: 'Contrôle des transferts agence', accessKey: 'can_appro', description: 'Demande de transfert FMS → agence (PDF du mouvement SAGE, capture d’écran ou liste) : dispo FMS immédiate ou date de première dispo, commandes clients à livrer depuis l’agence et depuis FMS (30 j / total), décision proposée par ligne.' },
       { label: 'Calcul de besoin - Appro', path: '/stock/calcul-besoin', activeLabel: 'Calcul de besoin - Appro', accessKey: 'can_appro', description: 'Propositions de commande fournisseur par article, paramètres d’appro, conso retenue et écrêtage des ventes exceptionnelles.' },
@@ -335,6 +343,7 @@ export const NAV_BLOCS: NavBloc[] = [
       { label: 'Clients SAGE – BLG', path: '/controle-sage-blg/clients', activeLabel: 'Contrôle cohérence Client SAGE-BLG', accessKey: 'can_projetblg', description: 'Contrôle de cohérence des tiers, contacts et adresses de livraison.' },
       { label: 'Fournisseurs SAGE – BLG', path: '/controle-sage-blg/fournisseur-sage-blg', activeLabel: 'Contrôle cohérence Fournisseur SAGE-BLG', accessKey: 'can_projetblg', description: 'Contrôle de cohérence fournisseurs et articles entre SAGE et BLG.' },
       { label: 'Rapprochement SAGE-BLG', path: '/controle-sage-blg/rapprochement-sage-blg', activeLabel: 'Rapprochement Sage-BLG, CDC, CDF, Stocks', accessKey: 'can_projetblg', description: 'Contrôle de cohérence SAGE-BLG CDC, CDF, Stock' },
+      { label: 'Stock & PUMP SAGE – BLG', path: '/controle-sage-blg/stock-pump-sage-blg', activeLabel: 'Stock & PUMP SAGE ↔ BLG', accessKey: 'can_projetblg', description: 'Photo du stock SAGE du soir (23h20) comparée au stock BLG, par dépôt : écarts de quantité et de PUMP, synthèse par dépôt et export Excel.' },
       { label: 'Portefeuille BLG – SAGE', path: '/controle-sage-blg/portefeuille-blg-sage', activeLabel: 'Portefeuille BLG ↔ SAGE', accessKey: 'can_projetblg', description: 'Ventes (CDC) et achats (CDF) : commandes BLG ouvertes, terminées encore ouvertes dans SAGE et archivées × situation dans SAGE, plus les commandes SAGE absentes de BLG et les PL / BL / BR sans CDC — cases à corriger chaque jour, listes et export.' },
       { label: 'Flux des CDC SAGE', path: '/controle-sage-blg/flux-cdc-sage', activeLabel: 'Flux des CDC SAGE (suppressions / modifications)', accessKey: 'can_projetblg', description: 'Suppressions et modifications des commandes clients SAGE, datées à chaque import, et leur répercussion dans BLG.' },
       { label: 'Encours clients BLG', path: '/controle-sage-blg/encours-clients', activeLabel: 'Encours clients BLG', accessKey: 'can_projetblg', description: 'Encours contrôlé TTC (factures non acquittées + livré non facturé) face à l’encours autorisé, reste à livrer des CDC en indicatif, comparaison SAGE, commandes fantômes et factures de plus de 3 mois non acquittées.' },
@@ -348,10 +357,13 @@ export const NAV_BLOCS: NavBloc[] = [
     icon: '🚀',
     gradient: ['#8A4B14', '#5A2E0A'],
     iconBg: 'rgba(255,255,255,0.18)',
+    // (10/12/2026) Le clic sur le bloc ouvre la carte « Quand ça coince » en plein
+    // écran ; ses liens en tête mènent aux tickets et au monitoring. Le récap
+    // une page et les fiches par agence sont supprimés (remplacés par la carte).
+    entree: '/demarrage-blg/carte',
     pages: [
+      { label: 'Démarrage BLG – carte « Quand ça coince »', path: '/demarrage-blg/carte', activeLabel: 'Démarrage BLG — quand ça coince', description: 'La carte à afficher et à imprimer : agences et interlocuteurs support démarrage, numéros à appeler, les 4 marches de résolution.' },
       { label: 'Démarrage BLG – tickets', path: '/demarrage-blg', activeLabel: 'Démarrage BLG — tickets', description: 'Signaler un blocage ou une demande au démarrage de BLG (photo, capture, PDF), suivre ses tickets ; le support démarrage les prend en charge et les résout.' },
-      { label: 'Démarrage BLG – récap une page', path: '/demarrage-blg/recap', activeLabel: 'Récap du dispositif de démarrage', accessKey: 'can_demarrage_blg', description: 'Une feuille : qui est où la première semaine (par agence et par jour), système de remontée des problèmes, point quotidien appuyé sur le monitoring.' },
-      { label: 'Démarrage BLG – fiche « Qui appeler ? »', path: '/demarrage-blg/fiche', activeLabel: 'Fiche « Qui appeler ? »', accessKey: 'can_demarrage_blg', description: 'Carte recto-verso par agence à imprimer : référents présents, key users par domaine, escalade en 4 niveaux, règle du bloquant, ticket démarrage.' },
       { label: 'Démarrage BLG – monitoring', path: '/demarrage-blg/monitoring', activeLabel: 'Monitoring du démarrage BLG', accessKey: 'can_demarrage_blg', description: 'Point quotidien avec la direction : flux BLG par agence (BL, CA, CDC, devis et marge, transferts, réceptions) vs veille et N-1, tickets, météo de l’équipe projet, voyant par agence.' },
     ],
   },

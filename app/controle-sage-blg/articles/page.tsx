@@ -22,8 +22,8 @@
  *    tous les champs comparés et le détail de la nomenclature, champs « BLG
  *    maître » (table controle_champ_maitre, domaine 'article'), export Excel coloré.
  *
- * Appariement SAGE ↔ BLG : public.v_controle_article_blg_cles (référence BLG, puis
- * référence interne, puis références actives BLG : interne, fournisseur principal,
+ * Appariement SAGE ↔ BLG : public.v_controle_article_blg_cles (référence interne BLG d'abord
+ * — depuis le 08/12/2026, cf. 20261208e —, puis référence BLG, puis références actives BLG : interne, fournisseur principal,
  * autre fournisseur). Certains articles BLG ont une référence principale vide dans
  * la synchro (ex. RAK-25PSE-S) : ils ne sont retrouvés que par leurs références actives.
  *
