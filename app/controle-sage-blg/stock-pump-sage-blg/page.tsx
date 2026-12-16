@@ -13,6 +13,10 @@
  *  - Le champ « PUMP » par dépôt de BLG contient le plus souvent le PUMP unitaire, mais parfois la valeur
  *    totale du stock : la vue le détecte (interpretation_champ_blg) et ramène pump_blg / valeur_blg à l'unité.
  *
+ * 16/12/2026 : identifiants article (ID BLG, réf. interne, réf. fournisseur, fournisseur) dans l'export
+ *   Excel (migration 20261216b) + export CSV « PUMP à mettre à jour » : une ligne par article BLG, une
+ *   colonne PUMP par dépôt, renseignée avec le CMUP SAGE quand le PUMP BLG est absent ou différent.
+ *
  * Route : /controle-sage-blg/stock-pump-sage-blg (bloc « Projet BLG », droit can_projetblg)
  */
 
@@ -58,6 +62,28 @@ type Ligne = {
   statut: string;
   photo_sage_le: string | null;
   blg_synchro_le: string | null;
+  id_blg: number | null;
+  ref_interne: string | null;
+  ref_fournisseur: string | null;
+  fournisseur: string | null;
+  blg_warehouse_id: number | null;
+};
+
+/** PUMP BLG à remplacer par le CMUP SAGE : absent, champ = valeur totale, ou écart > max(1 %, 0,02 €). */
+const pumpAMettreAJour = (l: Ligne): boolean => {
+  if (l.cmup_sage == null || l.id_blg == null) return false;
+  if (l.qte_sage_photo <= 0 && l.qte_blg <= 0) return false;
+  if (l.pump_blg == null || l.interpretation_champ_blg === 'valeur totale') return true;
+  return Math.abs(l.pump_blg - l.cmup_sage) > Math.max(0.01 * l.cmup_sage, 0.02);
+};
+
+/** Ordre des colonnes dépôt du CSV : agences, FMS, puis transits et autres. */
+const ordreDepot = (d: string) => (d.startsWith('TRANSIT') ? 2 : d === 'FMS' ? 1 : d.endsWith('CEGECLIM') ? 0 : 3);
+
+const csvCellule = (v: string | number | null | undefined): string => {
+  if (v == null) return '';
+  const t = typeof v === 'number' ? v.toFixed(4).replace('.', ',') : String(v);
+  return /[";\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
 };
 
 const STATUTS: { code: string; couleur: string; aide: string }[] = [
@@ -123,6 +149,8 @@ export default function StockPumpSageBlgPage() {
           valeur_blg: num(r.valeur_blg),
           ecart_pump_pct: num(r.ecart_pump_pct),
           ecart_valeur: num(r.ecart_valeur),
+          id_blg: num(r.id_blg),
+          blg_warehouse_id: num(r.blg_warehouse_id),
         })),
       );
       setGenereAt((data as { genere_at?: string })?.genere_at ?? null);
@@ -221,10 +249,14 @@ export default function StockPumpSageBlgPage() {
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('Stock & PUMP SAGE-BLG');
     ws.columns = [
-      { header: 'Référence', key: 'reference_article', width: 20 },
+      { header: 'ID BLG', key: 'id_blg', width: 9 },
+      { header: 'Réf. interne', key: 'ref_interne', width: 20 },
+      { header: 'Réf. fournisseur', key: 'ref_fournisseur', width: 20 },
+      { header: 'Fournisseur', key: 'fournisseur', width: 26 },
+      { header: 'Référence SAGE', key: 'reference_article', width: 20 },
       { header: 'Désignation', key: 'designation', width: 40 },
       { header: 'Famille', key: 'famille', width: 14 },
-      { header: 'Fournisseur', key: 'fournisseur_principal', width: 12 },
+      { header: 'Code fournisseur SAGE', key: 'fournisseur_principal', width: 12 },
       { header: 'Dépôt', key: 'depot', width: 26 },
       { header: 'Code dépôt BLG', key: 'code_depot_blg', width: 14 },
       { header: 'Qté SAGE (photo soir)', key: 'qte_sage_photo', width: 12 },
@@ -267,6 +299,35 @@ export default function StockPumpSageBlgPage() {
     URL.revokeObjectURL(url);
   };
 
+  // Lignes dont le PUMP BLG doit prendre le CMUP SAGE (respecte les filtres de l'écran).
+  const lignesPumpAMaj = useMemo(() => filtrees.filter(pumpAMettreAJour), [filtrees]);
+  const nbArticlesPumpAMaj = useMemo(() => new Set(lignesPumpAMaj.map((l) => l.id_blg)).size, [lignesPumpAMaj]);
+
+  const exporterCsvPump = () => {
+    const depots = [...new Set(lignesPumpAMaj.map((l) => l.depot))].sort((a, b) => ordreDepot(a) - ordreDepot(b) || a.localeCompare(b, 'fr'));
+    const codeDepot = new Map<string, string>();
+    for (const l of lignes) if (l.code_depot_blg && !codeDepot.has(l.depot)) codeDepot.set(l.depot, l.code_depot_blg);
+    const parArticle = new Map<number, { l: Ligne; pumps: Map<string, number> }>();
+    for (const l of lignesPumpAMaj) {
+      const id = l.id_blg as number;
+      const a = parArticle.get(id) ?? { l, pumps: new Map<string, number>() };
+      a.pumps.set(l.depot, l.cmup_sage as number);
+      parArticle.set(id, a);
+    }
+    const entete = ['ID BLG', 'Réf. interne', 'Réf. fournisseur', 'Fournisseur',
+      ...depots.map((d) => `PUMP ${d}${codeDepot.get(d) ? ` (${codeDepot.get(d)})` : ''}`)];
+    const corps = [...parArticle.values()]
+      .sort((x, y) => (x.l.ref_interne ?? '').localeCompare(y.l.ref_interne ?? '', 'fr'))
+      .map(({ l, pumps }) => [l.id_blg, l.ref_interne, l.ref_fournisseur, l.fournisseur, ...depots.map((d) => pumps.get(d) ?? null)]);
+    const csv = '\uFEFF' + [entete, ...corps].map((r) => r.map(csvCellule).join(';')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `pump-blg-a-mettre-a-jour_${(photo ?? new Date().toISOString()).slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const th = (col: keyof Ligne, libelle: string, droite = false) => (
     <th
       onClick={() => trier(col)}
@@ -300,6 +361,14 @@ export default function StockPumpSageBlgPage() {
           </button>
           <button onClick={() => void exporter()} disabled={!filtrees.length} style={btnSecondaire}>
             ⬇ Excel ({nf0.format(filtrees.length)} lignes)
+          </button>
+          <button
+            onClick={exporterCsvPump}
+            disabled={!lignesPumpAMaj.length}
+            style={btnSecondaire}
+            title="Une ligne par article BLG, une colonne PUMP par dépôt : CMUP SAGE là où le PUMP BLG est absent, en valeur totale ou différent (> 1 %). Cellule vide = pas de changement."
+          >
+            ⬇ CSV PUMP à mettre à jour ({nf0.format(nbArticlesPumpAMaj)} articles)
           </button>
         </div>
       </div>
