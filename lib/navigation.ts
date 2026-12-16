@@ -114,6 +114,9 @@
 // ÉVOLUTION (2026-12-07) : « Contrôle des transferts agence » (/stock/controle-transferts,
 // can_appro) — demande de transfert FMS → agence (PDF SAGE, capture ou liste) confrontée à la
 // dispo FMS et aux commandes clients agence / FMS. Migration 20261207d_controle_transferts_agence.sql.
+// ÉVOLUTION (2026-12-15) : « Bridge CA hors stat » (/bridge-ca) ajouté au bloc Mon activité — droit
+// calculé can_bridge_ca (liste nominative ecrans_reserves 'bridge_ca' : Laetitia C. et Arnaud).
+// Migration 20261215b_bridge_ca_hors_stat.sql.
 // Le bloc « Mes alertes » de l'accueil n'est pas ici : il n'a pas de page, il
 // ouvre le Centre d'alertes (components/AlertsContext.tsx + ClientRootShell).
 
@@ -206,6 +209,7 @@ export const NAV_BLOCS: NavBloc[] = [
       { label: 'Activité quotidienne', path: '/focus_mensuel2', accessKey: 'can_dashboard', description: 'Focus mensuel jour par jour, faits marquants et projection de CA.' },
       { label: 'Tableaux de bord', path: '/atelier-analyse', accessKey: 'can_autorisation', description: 'Atelier d’analyse et tableaux de bord personnalisables.' },
       { label: 'Analyse devis', path: '/cycle-documents', accessKey: 'can_dashboard', description: 'Cycle des documents et transformation des devis.' },
+      { label: 'Bridge CA hors stat', path: '/bridge-ca', activeLabel: 'Bridge CA hors stat', accessKey: 'can_bridge_ca', description: 'Passage du CA facturé hors stat exclu au CA hors stat inclus sur une période : BFA, refacturations interco et éléments exceptionnels, avec le détail des factures.' },
       { label: 'Analyse des ventes & devis', path: '/analyse-ventes', accessKey: 'can_analyse_ventes', description: 'CA et quantités par client, famille macro, famille ou article sur une période (factures, BL, CDC ou devis), top N, sous-totaux et export Excel.' },
       { label: 'Courbes de flux', path: '/approvisionnements', accessKey: 'can_dashboard', description: 'Courbes Devis – CDC – BL – Factures dans le temps.' },
       { label: 'Activités – CA', path: '/activites', accessKey: 'can_activites', description: 'Suivre les activités et les indicateurs de chiffre d’affaires.' },
