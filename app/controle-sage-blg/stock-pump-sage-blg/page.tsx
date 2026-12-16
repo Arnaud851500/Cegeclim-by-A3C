@@ -17,6 +17,11 @@
  *   Excel (migration 20261216b) + export CSV « PUMP à mettre à jour » : une ligne par article BLG, une
  *   colonne PUMP par dépôt, renseignée avec le CMUP SAGE quand le PUMP BLG est absent ou différent.
  *
+ * 16/12/2026 (bis) : rectifications PAMP saisies dans BLG (blg.article_part_movement_price_history, lignes
+ *   reset, migration 20261216c) : statuts « Rectification en attente » (recalcul de nuit pas passé) et
+ *   « Rectification non appliquée » (recalcul passé sans effet : stock ≤ 0 au moment de la saisie). Les
+ *   rectifications en attente ne sont plus proposées dans le CSV.
+ *
  * Route : /controle-sage-blg/stock-pump-sage-blg (bloc « Projet BLG », droit can_projetblg)
  */
 
@@ -67,11 +72,17 @@ type Ligne = {
   ref_fournisseur: string | null;
   fournisseur: string | null;
   blg_warehouse_id: number | null;
+  pamp_rectifie: number | null;
+  pamp_rectifie_le: string | null;
+  rectification_statut: 'en attente' | 'appliquée' | 'non appliquée' | null;
 };
 
 /** PUMP BLG à remplacer par le CMUP SAGE : absent, champ = valeur totale, ou écart > max(1 %, 0,02 €). */
 const pumpAMettreAJour = (l: Ligne): boolean => {
   if (l.cmup_sage == null || l.id_blg == null) return false;
+  // Déjà saisie dans BLG avec le CMUP SAGE, en attente du recalcul de nuit : ne pas la ressaisir.
+  if (l.rectification_statut === 'en attente' && l.pamp_rectifie != null
+    && Math.abs(l.pamp_rectifie - l.cmup_sage) <= Math.max(0.01 * l.cmup_sage, 0.02)) return false;
   if (l.qte_sage_photo <= 0 && l.qte_blg <= 0) return false;
   if (l.pump_blg == null || l.interpretation_champ_blg === 'valeur totale') return true;
   return Math.abs(l.pump_blg - l.cmup_sage) > Math.max(0.01 * l.cmup_sage, 0.02);
@@ -89,6 +100,8 @@ const csvCellule = (v: string | number | null | undefined): string => {
 const STATUTS: { code: string; couleur: string; aide: string }[] = [
   { code: 'Écart quantité', couleur: C.rouge, aide: 'La quantité BLG diffère de la photo SAGE du soir.' },
   { code: 'Écart PUMP', couleur: C.alerte, aide: 'Quantités identiques, PUMP BLG différent du CMUP SAGE de plus de 1 % (PUMP BLG à 0 compris).' },
+  { code: 'Rectification en attente', couleur: C.bleu, aide: 'Rectification PAMP saisie dans BLG avec le CMUP SAGE : BLG ne recalcule le PAMP que la nuit (~21h35), visible ici après la synchro du matin.' },
+  { code: 'Rectification non appliquée', couleur: C.rouge, aide: 'Une rectification PAMP a été saisie dans BLG mais le recalcul de nuit ne l’a pas prise (constaté quand le stock du dépôt était ≤ 0 au moment de la saisie). À ressaisir.' },
   { code: 'Sans valeur BLG', couleur: C.jaune, aide: 'Quantités identiques, aucun PUMP renseigné dans BLG pour ce dépôt.' },
   { code: 'Champ BLG = valeur totale', couleur: C.violet, aide: 'Le champ PUMP de BLG contient la valeur totale du stock ; ramené à l’unité, il est cohérent avec SAGE.' },
   { code: 'Sans CMUP SAGE', couleur: C.gris, aide: 'Pas de CMUP exploitable dans SAGE (stock dépôt nul ou négatif).' },
@@ -151,6 +164,7 @@ export default function StockPumpSageBlgPage() {
           ecart_valeur: num(r.ecart_valeur),
           id_blg: num(r.id_blg),
           blg_warehouse_id: num(r.blg_warehouse_id),
+          pamp_rectifie: num(r.pamp_rectifie),
         })),
       );
       setGenereAt((data as { genere_at?: string })?.genere_at ?? null);
@@ -272,6 +286,9 @@ export default function StockPumpSageBlgPage() {
       { header: 'Écart PUMP %', key: 'ecart_pump_pct', width: 11 },
       { header: 'Écart valeur', key: 'ecart_valeur', width: 13 },
       { header: 'Statut', key: 'statut', width: 24 },
+      { header: 'PAMP rectifié BLG', key: 'pamp_rectifie', width: 13 },
+      { header: 'Rectifié le', key: 'pamp_rectifie_le', width: 17 },
+      { header: 'Rectification', key: 'rectification_statut', width: 14 },
       { header: 'Photo SAGE le', key: 'photo_sage_le', width: 17 },
       { header: 'Synchro BLG le', key: 'blg_synchro_le', width: 17 },
     ];
@@ -280,15 +297,16 @@ export default function StockPumpSageBlgPage() {
         ...l,
         photo_sage_le: l.photo_sage_le ? new Date(l.photo_sage_le) : null,
         blg_synchro_le: l.blg_synchro_le ? new Date(l.blg_synchro_le) : null,
+        pamp_rectifie_le: l.pamp_rectifie_le ? new Date(l.pamp_rectifie_le) : null,
       });
     }
     ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
     ws.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0B1220' } };
     ws.views = [{ state: 'frozen', ySplit: 1 }];
     ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: ws.columns.length } };
-    for (const k of ['cmup_sage', 'pump_blg', 'champ_pump_blg_brut']) ws.getColumn(k).numFmt = '#,##0.0000';
+    for (const k of ['cmup_sage', 'pump_blg', 'champ_pump_blg_brut', 'pamp_rectifie']) ws.getColumn(k).numFmt = '#,##0.0000';
     for (const k of ['valeur_sage', 'valeur_blg', 'ecart_valeur', 'ecart_pump_pct']) ws.getColumn(k).numFmt = '#,##0.00';
-    for (const k of ['photo_sage_le', 'blg_synchro_le']) ws.getColumn(k).numFmt = 'dd/mm/yyyy hh:mm';
+    for (const k of ['photo_sage_le', 'blg_synchro_le', 'pamp_rectifie_le']) ws.getColumn(k).numFmt = 'dd/mm/yyyy hh:mm';
 
     const buf = await wb.xlsx.writeBuffer();
     const url = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
