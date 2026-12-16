@@ -22,6 +22,10 @@
  *   « Rectification non appliquée » (recalcul passé sans effet : stock ≤ 0 au moment de la saisie). Les
  *   rectifications en attente ne sont plus proposées dans le CSV.
  *
+ * 16/12/2026 (ter) : case « Exclure les fournisseurs non reconnus par l'import BLG » pour le CSV : fiches
+ *   tiers taguées « Cloture » (fournisseur_cloture, migration 20261216d) + fournisseurs sans
+ *   correspondance constatée à l'import (FOURNISSEURS_SANS_CORRESPONDANCE_IMPORT).
+ *
  * Route : /controle-sage-blg/stock-pump-sage-blg (bloc « Projet BLG », droit can_projetblg)
  */
 
@@ -75,7 +79,17 @@ type Ligne = {
   pamp_rectifie: number | null;
   pamp_rectifie_le: string | null;
   rectification_statut: 'en attente' | 'appliquée' | 'non appliquée' | null;
+  fournisseur_code_blg: string | null;
+  fournisseur_cloture: boolean | null;
 };
+
+/**
+ * Fournisseurs actifs que l'import « Importer une liste d'articles » de BLG ne reconnaît pas
+ * (constaté le 16/12/2026, cause non visible dans les données synchronisées) — codes BLG.
+ */
+const FOURNISSEURS_SANS_CORRESPONDANCE_IMPORT = new Set(['fA0029F', 'fA0013F', 'fD0003F', 'fS0019F']);
+const fournisseurNonImportable = (l: Ligne) =>
+  Boolean(l.fournisseur_cloture) || FOURNISSEURS_SANS_CORRESPONDANCE_IMPORT.has(l.fournisseur_code_blg ?? '');
 
 /** PUMP BLG à remplacer par le CMUP SAGE : absent, champ = valeur totale, ou écart > max(1 %, 0,02 €). */
 const pumpAMettreAJour = (l: Ligne): boolean => {
@@ -318,7 +332,16 @@ export default function StockPumpSageBlgPage() {
   };
 
   // Lignes dont le PUMP BLG doit prendre le CMUP SAGE (respecte les filtres de l'écran).
-  const lignesPumpAMaj = useMemo(() => filtrees.filter(pumpAMettreAJour), [filtrees]);
+  const [exclureNonImportables, setExclureNonImportables] = useState(true);
+  const lignesPumpAMajToutes = useMemo(() => filtrees.filter(pumpAMettreAJour), [filtrees]);
+  const lignesPumpAMaj = useMemo(
+    () => (exclureNonImportables ? lignesPumpAMajToutes.filter((l) => !fournisseurNonImportable(l)) : lignesPumpAMajToutes),
+    [lignesPumpAMajToutes, exclureNonImportables],
+  );
+  const nbArticlesNonImportables = useMemo(
+    () => new Set(lignesPumpAMajToutes.filter(fournisseurNonImportable).map((l) => l.id_blg)).size,
+    [lignesPumpAMajToutes],
+  );
   const nbArticlesPumpAMaj = useMemo(() => new Set(lignesPumpAMaj.map((l) => l.id_blg)).size, [lignesPumpAMaj]);
 
   const exporterCsvPump = () => {
@@ -373,7 +396,7 @@ export default function StockPumpSageBlgPage() {
             que les quantités). Le champ PUMP de BLG contient parfois la valeur totale du stock : il est alors ramené à l’unité.
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
           <button onClick={() => void charger()} disabled={chargement} style={btnSecondaire}>
             {chargement ? 'Chargement…' : '↻ Actualiser'}
           </button>
@@ -388,6 +411,13 @@ export default function StockPumpSageBlgPage() {
           >
             ⬇ CSV PUMP à mettre à jour ({nf0.format(nbArticlesPumpAMaj)} articles)
           </button>
+          <label
+            style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: C.texte2, maxWidth: 260 }}
+            title="Fournisseurs dont la fiche tiers BLG est taguée « Cloture » (AIRTECH, ATLANTIC, FERNOX, PUM PLASTIQUES, OEG, COMAP…) et fournisseurs sans correspondance à l'import BLG (ALPHA ASSEMBLY SOLUTIONS, APPLIMO, DELCLIM BORDEAUX, SOMFY)."
+          >
+            <input type="checkbox" checked={exclureNonImportables} onChange={(e) => setExclureNonImportables(e.target.checked)} />
+            Exclure du CSV les fournisseurs non reconnus par l’import BLG ({nf0.format(nbArticlesNonImportables)} art.)
+          </label>
         </div>
       </div>
 
