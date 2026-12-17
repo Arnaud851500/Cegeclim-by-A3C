@@ -571,6 +571,19 @@ export async function excelEcarts(
     val: blgTri.reduce((s, l) => s + Math.round(n0(l.ecart) * n0(l.pump) * 100) / 100, 0),
   })
   totB.font = { bold: true }
+  // Ligne 1 : lien direct vers la liste des articles BLG (17/12/2026), en-têtes décalés en ligne 2.
+  const URL_BLG_ARTICLES = 'https://app.blgcloud.com/dakar-11-test/?app/article/part#'
+  wsB.insertRow(1, [])
+  const lien = wsB.getRow(1)
+  lien.getCell(1).value = { text: `Ouvrir BLG – Articles : ${URL_BLG_ARTICLES}`, hyperlink: URL_BLG_ARTICLES }
+  lien.getCell(1).font = { bold: true, underline: true, color: { argb: 'FF1D4F91' } }
+  lien.fill = { type: 'pattern', pattern: 'none' }
+  lien.height = 20
+  wsB.mergeCells(1, 1, 1, 8)
+  wsB.getCell('I1').value = 'Filtre « Réf » de BLG : choisir « Est égale à » (et non « Commence par ») avant de coller les références.'
+  wsB.getCell('I1').font = { bold: true, color: { argb: 'FFC0392B' } }
+  wsB.views = [{ state: 'frozen', ySplit: 2 }]
+  wsB.autoFilter = { from: { row: 2, column: 1 }, to: { row: 2, column: wsB.columnCount } }
 
   // 2. Détail de tous les écarts avec comptages et décisions
   const ws2 = wb.addWorksheet('Détail des écarts')
