@@ -954,6 +954,40 @@ export default function QuandLivrer({ compact = false, initialDevis, initialList
     }
   }, [selection])
 
+  // ── Points clés du pavé de synthèse (17/12/2026) ──────────────────────
+  // Article limitant, équivalence plus rapide, manque à gagner et durée de
+  // validité estimée de la promesse, affichés en grand dans le verdict.
+  const cles = useMemo(() => {
+    const designations = new Map<string, string>()
+    for (const l of selection) if (l.ref && l.designation && !designations.has(l.ref)) designations.set(l.ref, l.designation)
+    const limitants = Array.from(synthese.limitantes).map((r) => ({
+      ref: r,
+      designation: designations.get(r) ?? null,
+      bloque: synthese.bloquees.includes(r),
+      date: synthese.lectures.get(r)?.date ?? null,
+    }))
+    // Équivalences : d'abord celles qui débloquent une référence limitante.
+    const bascules = [...promesses.bascules].sort((a, b) => Number(synthese.limitantes.has(b.ref)) - Number(synthese.limitantes.has(a.ref)) || a.date.localeCompare(b.date))
+    const dateAvant = synthese.dateMax
+    const dateMeilleure = promesses.dateAlt && (synthese.bloquees.length > 0 || !dateAvant || promesses.dateAlt < dateAvant) ? promesses.dateAlt : null
+    const gainJours = dateMeilleure && dateAvant && synthese.bloquees.length === 0 ? joursEntre(dateMeilleure, dateAvant) : null
+    // Manque à gagner : écarts de prix regroupés par référence.
+    const parRef = new Map<string, number>()
+    for (const l of controles.ecartPrix) parRef.set(l.ref!, (parRef.get(l.ref!) ?? 0) + (alertePrix(l)?.valeur ?? 0))
+    const ecarts = Array.from(parRef, ([ref, valeur]) => ({ ref, valeur, designation: designations.get(ref) ?? null }))
+      .sort((a, b) => Math.abs(b.valeur) - Math.abs(a.valeur))
+    // Validité de la promesse : la plus courte tenue parmi les références promises.
+    let validite: { jours: number | null; ref: string | null; connue: boolean } = { jours: null, ref: null, connue: false }
+    for (const r of synthese.refs) {
+      if (!synthese.lectures.get(r)?.date) continue
+      const p = projection.get(r)
+      if (!p) continue
+      if (!validite.connue) validite = { jours: null, ref: null, connue: true }
+      if (p.tenue_jours !== null && (validite.jours === null || p.tenue_jours < validite.jours)) validite = { jours: p.tenue_jours, ref: r, connue: true }
+    }
+    return { limitants, bascules, dateMeilleure, gainJours, ecarts, ecartTotal: controles.ecartPrixValeur, validite, designations }
+  }, [selection, synthese, promesses, controles, projection])
+
   // ── Actions de sélection ───────────────────────────────────────────────
   const basculerLigne = (id: string) => {
     setDecochees((prev) => {
@@ -997,6 +1031,12 @@ export default function QuandLivrer({ compact = false, initialDevis, initialList
     if (promesses.fragiles.length) lignesTxt.push(`Promesse fragile : ${promesses.fragiles.map((f) => `${f.ref} (${libelleTenue(f.tenue)})`).join(', ')}`)
     if (promesses.bascules.length) {
       lignesTxt.push(`Avec équivalences : ${promesses.dateAlt ? `livraison client le ${fmtDate(dateClient(promesses.dateAlt))}` : 'toujours non promettable'} — ${promesses.bascules.map((b) => `${b.ref} → ${b.vers}`).join(', ')}`)
+    }
+    if (cles.ecarts.length) lignesTxt.push(`${cles.ecartTotal > 0 ? 'Manque à gagner' : 'Gain sur prix'} : ${fmtEur(Math.abs(cles.ecartTotal), 0)} — ${cles.ecarts.map((e) => `${e.ref} ${fmtEur(e.valeur, 0)}`).join(', ')}`)
+    if (cles.validite.connue) {
+      lignesTxt.push(cles.validite.jours === null
+        ? 'Validité estimée de la promesse : plus de 60 jours'
+        : `Validité estimée de la promesse : ~${Math.max(cles.validite.jours, 0)} j (jusqu’au ~${fmtDate(ajouterJours(aujourdhui, Math.max(cles.validite.jours, 0)), false)}, fixée par ${cles.validite.ref})`)
     }
     const basculees = selection.filter((l) => l.origine?.ref)
     if (basculees.length) lignesTxt.push(`Lignes basculées sur équivalence : ${basculees.map((l) => `${l.origine!.ref} → ${l.ref}`).join(', ')}`)
@@ -1268,6 +1308,90 @@ export default function QuandLivrer({ compact = false, initialDevis, initialList
                   {promesses.bascules.map((b) => (
                     <span key={b.ref} className="qlLimitante">{b.ref} → {b.vers}</span>
                   ))}
+                </div>
+              )}
+              {synthese.pret && synthese.refs.length > 0 && (
+                <div className="qlCles">
+                  <div className={`qlCle ${cles.limitants.some((x) => x.bloque) ? 'ko' : cles.limitants.length ? 'warn' : 'ok'}`}>
+                    <div className="qlCleTitre">⚑ Article limitant</div>
+                    {cles.limitants.length === 0 ? (
+                      <div className="qlCleValeur">Aucun — tout est dispo au dépôt</div>
+                    ) : cles.limitants.slice(0, 3).map((x) => (
+                      <div key={x.ref} className="qlCleLigne">
+                        {onOuvrirArticle
+                          ? <button type="button" className="qlCleRef qlLienRef" title="Voir la projection du stock (courbe)" onClick={() => ouvrirArticle(x.ref)}>{x.ref} ↗</button>
+                          : <span className="qlCleRef">{x.ref}</span>}
+                        {x.designation && <span className="qlCleDesig">{x.designation}</span>}
+                        <span className="qlCleDetail">{x.bloque ? '⛔ non promettable (blocage appro)' : `au dépôt le ${fmtDate(x.date, false)}`}</span>
+                      </div>
+                    ))}
+                    {cles.limitants.length > 3 && <div className="qlCleDetail">+ {cles.limitants.length - 3} autre{cles.limitants.length > 4 ? 's' : ''}</div>}
+                  </div>
+
+                  <div className={`qlCle ${cles.dateMeilleure ? 'ok' : 'neutre'}`}>
+                    <div className="qlCleTitre">↔ Équivalence &amp; date meilleure</div>
+                    {cles.bascules.length === 0 ? (
+                      <div className="qlCleValeur qlCleMuet">Aucune équivalence plus rapide</div>
+                    ) : (
+                      <>
+                        {cles.dateMeilleure && (
+                          <div className="qlCleValeur">
+                            Livraison client le {fmtDate(dateClient(cles.dateMeilleure))}
+                            {cles.gainJours !== null && cles.gainJours > 0 && <span className="qlCleGain"> · {cles.gainJours} j gagné{cles.gainJours > 1 ? 's' : ''}</span>}
+                          </div>
+                        )}
+                        {cles.bascules.slice(0, 3).map((b) => (
+                          <div key={b.ref} className="qlCleLigne">
+                            <span className="qlCleRef">{b.ref} → {b.vers}</span>
+                            <span className="qlCleDetail">rang {b.rang} · {b.date <= aujourdhui ? 'dispo aujourd’hui' : `au dépôt le ${fmtDate(b.date, false)}`}</span>
+                            {cles.designations.get(b.ref) && <span className="qlCleDesig">{cles.designations.get(b.ref)}</span>}
+                          </div>
+                        ))}
+                        {!cles.dateMeilleure && <div className="qlCleDetail">Ne change pas la date globale</div>}
+                      </>
+                    )}
+                  </div>
+
+                  <div className={`qlCle ${cles.ecartTotal > 0 ? 'ko' : cles.ecarts.length ? 'ok' : 'neutre'}`}>
+                    <div className="qlCleTitre">€ {cles.ecartTotal < 0 ? 'Gain sur prix' : 'Manque à gagner'}</div>
+                    {cles.ecarts.length === 0 ? (
+                      <div className="qlCleValeur qlCleMuet">Aucun écart de prix significatif</div>
+                    ) : (
+                      <>
+                        <div className="qlCleValeur">{fmtEur(Math.abs(cles.ecartTotal), 0)}</div>
+                        {cles.ecarts.slice(0, 3).map((e) => (
+                          <div key={e.ref} className="qlCleLigne">
+                            <span className="qlCleRef">{e.ref}</span>
+                            <span className="qlCleDetail">{e.valeur > 0 ? '−' : '+'}{fmtEur(Math.abs(e.valeur), 0)}</span>
+                            {e.designation && <span className="qlCleDesig">{e.designation}</span>}
+                          </div>
+                        ))}
+                        {cles.ecarts.length > 3 && <div className="qlCleDetail">+ {cles.ecarts.length - 3} autre{cles.ecarts.length > 4 ? 's' : ''}</div>}
+                      </>
+                    )}
+                  </div>
+
+                  <div
+                    className={`qlCle qlCleValidite ${!cles.validite.connue ? 'neutre' : cles.validite.jours === null ? 'ok' : niveauTenue(cles.validite.jours) === 'doux' ? 'ok' : niveauTenue(cles.validite.jours) === 'orange' ? 'warn' : 'ko'}`}
+                    title="Durée pendant laquelle la date annoncée reste tenable au rythme actuel des prises de commande des autres clients, si la commande n’est pas passée entre-temps."
+                  >
+                    <div className="qlCleTitre">⏳ Validité estimée de la promesse</div>
+                    {!cles.validite.connue ? (
+                      <div className="qlCleValeur qlCleMuet">{synthese.dateMax ? 'Calcul en cours…' : 'Sans objet (non promettable)'}</div>
+                    ) : cles.validite.jours === null ? (
+                      <div className="qlCleValeur">Plus de 60 jours</div>
+                    ) : cles.validite.jours <= 0 ? (
+                      <>
+                        <div className="qlCleValeur">Déjà fragile</div>
+                        <div className="qlCleDetail">À confirmer aujourd’hui — fixée par {cles.validite.ref}</div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="qlCleValeur">≈ {cles.validite.jours} jour{cles.validite.jours > 1 ? 's' : ''}</div>
+                        <div className="qlCleDetail">jusqu’au ~{fmtDate(ajouterJours(aujourdhui, cles.validite.jours), false)} · fixée par <b>{cles.validite.ref}</b></div>
+                      </>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -1628,6 +1752,25 @@ button.qlLimitante.qlLienRef { padding: 2px 8px; background: rgba(var(--cg-ink-r
 .qlLienRef:hover { color: var(--cg-accent); }
 .qlRefCode.qlLienRef { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-weight: 600; font-size: 14px; white-space: nowrap; }
 .qlLigne.limitante .qlRefCode.qlLienRef { font-size: 15.5px; }
+.qlCles { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; margin: 10px 0 6px; }
+.qlCle { border-radius: 10px; padding: 8px 12px; background: var(--cg-surface, rgba(255,255,255,0.6)); border: 1px solid rgba(var(--cg-ink-rgb),0.12); border-top-width: 4px; min-width: 0; }
+.qlCle.ok { border-top-color: #2E8B57; }
+.qlCle.warn { border-top-color: #D9861C; }
+.qlCle.ko { border-top-color: #C8372D; }
+.qlCle.neutre { border-top-color: rgba(var(--cg-ink-rgb),0.25); }
+.qlCleTitre { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; color: rgba(var(--cg-ink-rgb),0.65); margin-bottom: 4px; }
+.qlCleValeur { font-size: 19px; font-weight: 800; line-height: 1.2; margin-bottom: 2px; }
+.qlCleValidite .qlCleValeur { font-size: 24px; }
+.qlCle.ko .qlCleValeur { color: var(--cg-danger-text); }
+.qlCle.warn .qlCleValeur { color: var(--cg-warn-ink); }
+.qlCle.ok .qlCleValeur { color: var(--cg-ok-text); }
+.qlCleMuet { font-size: 14px !important; font-weight: 600 !important; color: rgba(var(--cg-ink-rgb),0.6) !important; }
+.qlCleLigne { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; margin-top: 3px; }
+.qlCleRef { font-size: 16px; font-weight: 800; font-family: ui-monospace, monospace; background: none; border: 0; padding: 0; color: inherit; }
+button.qlCleRef { cursor: pointer; text-decoration: underline dotted; }
+.qlCleDesig { flex-basis: 100%; font-size: 12px; color: rgba(var(--cg-ink-rgb),0.7); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qlCleDetail { font-size: 13px; color: rgba(var(--cg-ink-rgb),0.8); }
+.qlCleGain { font-size: 14px; color: var(--cg-ok-text); }
 .qlVerdictSous { font-size: 13px; margin-top: 2px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .qlLimitante { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: rgba(var(--cg-ink-rgb),0.12); }
 .qlVerdictCote { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: 0 1 340px; }
