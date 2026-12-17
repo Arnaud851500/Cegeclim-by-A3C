@@ -49,9 +49,9 @@ import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'reac
 import { useRouter, useSearchParams } from 'next/navigation'
 import { supabase } from '@/lib/supabaseClient'
 import {
-  ORDINAL, commentairesLigne, couleurStatut, excelEcarts, fmtDate, fmtDateHeure, fmtEuro, fmtNum, fmtQte,
+  ORDINAL, commentairesLigne, couleurStatut, depotEcart, excelEcarts, fmtDate, fmtDateHeure, fmtEuro, fmtNum, fmtQte,
   libelleDecision, libelleStatut, messageErreur, n0, pdfEcarts, pdfListeComptageV2, LIB_TRI, type TriListe,
-  type Campagne, type InvDepot, type LignePilotage, type ListeSaisie, type SuiviDepot,
+  type Campagne, type CorrespondancesBlg, type InvDepot, type LignePilotage, type ListeSaisie, type SuiviDepot,
 } from '@/lib/inventaire'
 import ImportFeuilles from '@/components/inventaire/ImportFeuilles'
 import CorrectionsFinales from '@/components/inventaire/CorrectionsFinales'
@@ -300,9 +300,18 @@ function PilotageInventaire() {
     if (!campagneId || !campagne) return
     await executer('excel', async () => {
       const lignes = await rpc<LignePilotage[]>('inv_campagne_ecarts', { p_campagne_id: campagneId, p_depot_ids: null })
-      await excelEcarts(lignes, suivi, { campagne: campagne.libelle, dateInventaire: campagne.date_inventaire })
-      const nbVal = lignes.filter((l) => l.decision === 'valide').length
-      return `Export : ${nbVal} écart(s) validé(s) à passer dans SAGE, ${lignes.length} écart(s) au total.`
+      const valides = lignes.filter((l) => l.decision === 'valide')
+      // Correspondances SAGE → BLG pour l'onglet « Écarts à passer BLG » (référence interne, dépôt BLG).
+      let blg: CorrespondancesBlg | null = null
+      try {
+        blg = await rpc<CorrespondancesBlg>('inv_correspondances_blg', {
+          p_refs: [...new Set(valides.map((l) => l.reference))],
+          p_depots: [...new Set(valides.map(depotEcart))],
+        })
+      } catch { blg = null }
+      await excelEcarts(lignes, suivi, { campagne: campagne.libelle, dateInventaire: campagne.date_inventaire, blg })
+      const nbVal = valides.length
+      return `Export : ${nbVal} écart(s) validé(s) à passer dans SAGE / BLG, ${lignes.length} écart(s) au total.${blg ? '' : ' Correspondances BLG indisponibles : références BLG non renseignées.'}`
     })
   }
 
