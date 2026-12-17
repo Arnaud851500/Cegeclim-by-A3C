@@ -456,7 +456,23 @@ export function pdfEcarts(lignes: LignePilotage[], opts: { campagne: string; dat
 // Excel — écarts à passer dans SAGE
 // ─────────────────────────────────────────────────────────────────────────
 
-export async function excelEcarts(lignes: LignePilotage[], suivi: SuiviDepot[], opts: { campagne: string; dateInventaire?: string | null }) {
+/** Correspondances SAGE → BLG pour l'onglet « Écarts à passer BLG » (rpc inv_correspondances_blg). */
+export type CorrespondancesBlg = {
+  /** Clé : référence SAGE en majuscules, sans espaces autour. */
+  articles: Record<string, { blg_reference_interne: string | null; blg_reference: string | null; blg_libelle: string | null }>
+  /** Clé : n° de dépôt SAGE. */
+  depots: Record<string, { code: string | null; libelle: string | null }>
+}
+
+/** Dépôt SAGE où passer l'écart (dépôt transit pour une ligne en transit). */
+export function depotEcart(l: LignePilotage): string {
+  return String(l.depot_stock || l.depot_num || '')
+}
+
+export async function excelEcarts(
+  lignes: LignePilotage[], suivi: SuiviDepot[],
+  opts: { campagne: string; dateInventaire?: string | null; blg?: CorrespondancesBlg | null },
+) {
   const wb = new ExcelJS.Workbook()
   wb.creator = 'Compagnon CEGECLIM'
   const entete = (ws: ExcelJS.Worksheet) => {
@@ -498,6 +514,63 @@ export async function excelEcarts(lignes: LignePilotage[], suivi: SuiviDepot[], 
   entete(ws1)
   const tot1 = ws1.addRow({ designation: `Total (${valides.length} lignes)`, montant: valides.reduce((s, l) => s + Math.round(n0(l.ecart) * n0(l.pump) * 100) / 100, 0) })
   tot1.font = { bold: true }
+
+  // 1 bis. Écarts à passer dans BLG (17/12/2026, demandé par Arnaud) : un bon logistique par dépôt,
+  // code mouvement « Régul négative » puis « Régul positive ». Tri : dépôt, négatifs, positifs, référence.
+  const ordreDepot = new Map<string, number>()
+  valides.forEach((l, i) => { if (!ordreDepot.has(depotEcart(l))) ordreDepot.set(depotEcart(l), i) })
+  const blgTri = [...valides].sort((a, b) =>
+    (ordreDepot.get(depotEcart(a))! - ordreDepot.get(depotEcart(b))!)
+    || ((n0(a.ecart) > 0 ? 1 : 0) - (n0(b.ecart) > 0 ? 1 : 0))
+    || a.reference.localeCompare(b.reference, 'fr'))
+  const wsB = wb.addWorksheet('Écarts à passer BLG')
+  wsB.columns = [
+    { header: 'N° dépôt SAGE', key: 'depot_num', width: 9 },
+    { header: 'Dépôt', key: 'depot', width: 24 },
+    { header: 'Code dépôt BLG', key: 'blg_depot_code', width: 13 },
+    { header: 'Dépôt BLG', key: 'blg_depot', width: 24 },
+    { header: 'Code mouvement', key: 'mvt', width: 15 },
+    { header: 'Référence interne BLG', key: 'blg_ref', width: 22 },
+    { header: 'Référence SAGE', key: 'reference', width: 20 },
+    { header: 'Désignation', key: 'designation', width: 46 },
+    { header: 'Qté théorique', key: 'theo', width: 11, style: { numFmt: qte } },
+    { header: 'Qté comptée', key: 'compte', width: 11, style: { numFmt: qte } },
+    { header: 'Écart', key: 'ecart', width: 9, style: { numFmt: qte } },
+    { header: 'Qté à saisir', key: 'qte_abs', width: 10, style: { numFmt: qte } },
+    { header: 'PUMP', key: 'pump', width: 12, style: { numFmt: euro } },
+    { header: 'Valeur écart', key: 'val', width: 13, style: { numFmt: euro } },
+    { header: 'Commentaire', key: 'com', width: 60 },
+  ]
+  let depotPrec = ''
+  let bande = false
+  let sansBlg = 0
+  for (const l of blgTri) {
+    const dep = depotEcart(l)
+    if (dep !== depotPrec) { bande = !bande; depotPrec = dep }
+    const art = opts.blg?.articles[l.reference.trim().toUpperCase()]
+    const wh = opts.blg?.depots[dep]
+    const refBlg = art?.blg_reference_interne || art?.blg_reference || ''
+    if (!refBlg) sansBlg++
+    const r = wsB.addRow({
+      depot_num: dep, depot: l.depot_stock_libelle || l.depot_libelle,
+      blg_depot_code: wh?.code || '', blg_depot: wh?.libelle || (opts.blg ? 'Dépôt BLG non rattaché' : ''),
+      mvt: n0(l.ecart) < 0 ? 'Régul négative' : 'Régul positive',
+      blg_ref: refBlg || 'Absent de BLG', reference: l.reference, designation: l.designation,
+      theo: n0(l.qte_theorique), compte: n0(l.qte_finale), ecart: n0(l.ecart), qte_abs: Math.abs(n0(l.ecart)),
+      pump: n0(l.pump), val: Math.round(n0(l.ecart) * n0(l.pump) * 100) / 100,
+      com: commentairesLigne(l),
+    })
+    if (bande) r.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F1EC' } }
+    r.getCell('mvt').font = { bold: true, color: { argb: n0(l.ecart) < 0 ? 'FFC0392B' : 'FF1E7B45' } }
+    if (!refBlg) r.getCell('blg_ref').font = { bold: true, color: { argb: 'FFC0392B' } }
+    r.getCell('com').alignment = { wrapText: true, vertical: 'top' }
+  }
+  entete(wsB)
+  const totB = wsB.addRow({
+    designation: `Total (${blgTri.length} lignes${sansBlg ? `, dont ${sansBlg} absente${sansBlg > 1 ? 's' : ''} de BLG` : ''})`,
+    val: blgTri.reduce((s, l) => s + Math.round(n0(l.ecart) * n0(l.pump) * 100) / 100, 0),
+  })
+  totB.font = { bold: true }
 
   // 2. Détail de tous les écarts avec comptages et décisions
   const ws2 = wb.addWorksheet('Détail des écarts')
