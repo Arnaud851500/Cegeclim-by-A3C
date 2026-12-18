@@ -43,6 +43,8 @@ type Message = {
   enCours?: boolean
   erreur?: string
   duree_ms?: number
+  modele?: string
+  cout_usd?: number
 }
 
 type Etat = {
@@ -254,12 +256,13 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
   const [enCours, setEnCours] = useState(false)
   const [vueHistorique, setVueHistorique] = useState(false)
   const [pleinEcran, setPleinEcran] = useState<Etape | null>(null)
-  // Rapide = Claude Sonnet (réponses plus vives, défaut depuis le 18/12/2026) ; Approfondi = Claude Opus (analyses complexes)
-  const [mode, setModeEtat] = useState<'rapide' | 'approfondi'>(() => {
+  // Léger = Claude Haiku (défaut depuis le 19/12/2026, très économique) ; Rapide = Sonnet ; Approfondi = Opus
+  const [mode, setModeEtat] = useState<'leger' | 'rapide' | 'approfondi'>(() => {
     try {
-      return typeof window !== 'undefined' && window.localStorage.getItem('assistantModeV2') === 'approfondi' ? 'approfondi' : 'rapide'
+      const m = typeof window !== 'undefined' ? window.localStorage.getItem('assistantModeV3') : null
+      return m === 'rapide' || m === 'approfondi' ? m : 'leger'
     } catch {
-      return 'rapide'
+      return 'leger'
     }
   })
   const voix = useVoixAssistant(email)
@@ -285,10 +288,10 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
       /* stockage indisponible */
     }
   }
-  const setMode = (m: 'rapide' | 'approfondi') => {
+  const setMode = (m: 'leger' | 'rapide' | 'approfondi') => {
     setModeEtat(m)
     try {
-      window.localStorage.setItem('assistantModeV2', m)
+      window.localStorage.setItem('assistantModeV3', m)
     } catch {
       /* stockage indisponible */
     }
@@ -447,7 +450,13 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
               }))
               break
             case 'fin':
-              majDernier((m) => ({ ...m, enCours: false, duree_ms: Number(evt.duree_ms) || Date.now() - debut }))
+              majDernier((m) => ({
+                ...m,
+                enCours: false,
+                duree_ms: Number(evt.duree_ms) || Date.now() - debut,
+                modele: evt.modele ? String(evt.modele) : undefined,
+                cout_usd: evt.cout_usd !== undefined ? Number(evt.cout_usd) : undefined,
+              }))
               break
             case 'erreur':
               majDernier((m) => ({ ...m, enCours: false, erreur: String(evt.message || 'Erreur') }))
@@ -603,7 +612,12 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
                       ))}
                     {m.contenu ? <Markdown texte={m.contenu} /> : m.enCours ? <div className="ast-points"><span /><span /><span /></div> : null}
                     {m.erreur && <div className="ast-erreur">⚠ {m.erreur}</div>}
-                    {!m.enCours && m.duree_ms ? <div className="ast-pied-msg">{(m.duree_ms / 1000).toFixed(1)} s</div> : null}
+                    {!m.enCours && m.duree_ms ? (
+                      <div className="ast-pied-msg">
+                        {(m.duree_ms / 1000).toFixed(1)} s{m.modele ? ` · ${m.modele.replace('claude-', '').replace(/-\d.*$/, '')}` : ''}
+                        {m.cout_usd !== undefined ? ` · ${m.cout_usd < 0.01 ? '< 0,01' : m.cout_usd.toLocaleString('fr-FR', { maximumFractionDigits: 2 })} $` : ''}
+                      </div>
+                    ) : null}
                   </div>
                 )
               )}
@@ -613,7 +627,10 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
 
           <div className="ast-mode">
             <span>Mode</span>
-            <button className={mode === 'rapide' ? 'actif' : ''} onClick={() => setMode('rapide')} disabled={enCours} title="Claude Sonnet : réponses plus rapides, idéal pour les questions courantes">
+            <button className={mode === 'leger' ? 'actif' : ''} onClick={() => setMode('leger')} disabled={enCours} title="Claude Haiku : questions simples, réponses courtes, coût minime">
+              ● Léger
+            </button>
+            <button className={mode === 'rapide' ? 'actif' : ''} onClick={() => setMode('rapide')} disabled={enCours} title="Claude Sonnet : questions courantes qui croisent plusieurs données">
               ⚡ Rapide
             </button>
             <button className={mode === 'approfondi' ? 'actif' : ''} onClick={() => setMode('approfondi')} disabled={enCours} title="Claude Opus : analyses plus poussées, un peu plus lent">

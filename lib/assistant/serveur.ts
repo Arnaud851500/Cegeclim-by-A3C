@@ -139,9 +139,10 @@ export async function schemaTablesCles(sb: SupabaseClient) {
 
 const FICHES_INTEGREES = ['regles-gestion', 'architecture-pipeline', 'pieges-techniques']
 
-export function promptSysteme(sommaire: { slug: string; titre: string; description: string }[], email: string, schema = '') {
+export function promptSysteme(sommaire: { slug: string; titre: string; description: string }[], email: string, schema = '', leger = false) {
   const contexte = MEMOIRE_FICHES.find((f) => f.slug === 'contexte-cegeclim')?.contenu || ''
-  const integrees = FICHES_INTEGREES.map((slug) => MEMOIRE_FICHES.find((f) => f.slug === slug))
+  // mode Léger : prompt allégé (les fiches restent accessibles par lire_fiches)
+  const integrees = (leger ? ['regles-gestion'] : FICHES_INTEGREES).map((slug) => MEMOIRE_FICHES.find((f) => f.slug === slug))
     .filter(Boolean)
     .map((f) => `## ${f!.titre}\n${f!.contenu}`)
     .join('\n\n')
@@ -166,7 +167,7 @@ ${contexte}
 Les règles métier, choix d'écrans et décisions d'Arnaud sont rangés en fiches. Sommaire (slug — titre : description) :
 ${sommaire.map((f) => `- ${f.slug} — ${f.titre} : ${f.description}`).join('\n')}
 
-Ouvre les fiches utiles avec lire_fiches (ou cherche avec rechercher_memoire) AVANT de répondre à une question qui touche une règle, un écran ou un calcul. Les trois fiches ci-dessous sont déjà intégrées : ne les relis pas.
+Ouvre les fiches utiles avec lire_fiches (ou cherche avec rechercher_memoire) AVANT de répondre à une question qui touche une règle, un écran ou un calcul. Les fiches ci-dessous sont déjà intégrées : ne les relis pas.
 
 ${integrees}
 
@@ -186,6 +187,8 @@ Pour ces tables, n'appelle pas colonnes_table : les colonnes sont ci-dessus. Pou
 - Ne donne jamais un chiffre que tu n'as pas lu dans les données ou dans la mémoire. Dis-le quand une donnée manque.
 
 # Réponse
+- Par défaut, réponse COURTE : le chiffre ou la liste demandée, une ou deux phrases de contexte utile, un petit tableau seulement s'il aide. Pas de sections multiples, pas d'analyse non demandée. Termine au besoin par une ligne proposant le détail (« Je peux détailler par agence si besoin. »). Développe seulement si la question demande une analyse, une synthèse ou un détail.
+- Fais le minimum de requêtes nécessaire pour une réponse juste.
 - En français, ton professionnel et naturel, pas de jargon technique inutile (l'utilisateur est un métier, pas un développeur, sauf s'il parle technique).
 - Va droit au but : la réponse d'abord, puis le détail utile. Montants en € avec séparateur de milliers, dates au format JJ/MM/AAAA.
 - Markdown simple : titres courts, listes, gras, tableaux.

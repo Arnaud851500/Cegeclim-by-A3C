@@ -8,7 +8,7 @@
 //          {t:'texte', d}                         morceau de réponse
 //          {t:'outil_debut', id, nom, titre, sql} outil lancé (requête, mémoire…)
 //          {t:'outil_fin', id, resume, erreur, tableau?}
-//          {t:'fin', duree_ms, tokens_entree, tokens_sortie}
+//          {t:'fin', duree_ms, tokens_entree, tokens_sortie, cout_usd, modele}
 //          {t:'erreur', message}
 //        Boucle d'outils côté serveur (API Anthropic, modèle ASSISTANT_MODEL,
 //        défaut claude-opus-5-5). Données Supabase en lecture seule.
@@ -29,6 +29,15 @@ export const maxDuration = 300
 
 const MODELE = process.env.ASSISTANT_MODEL || 'claude-opus-5-5' // mode « Approfondi »
 const MODELE_RAPIDE = process.env.ASSISTANT_MODEL_RAPIDE || 'claude-sonnet-5-5' // mode « Rapide »
+const MODELE_LEGER = process.env.ASSISTANT_MODEL_LEGER || 'claude-haiku-5-5' // mode « Léger » (défaut depuis le 19/12/2026)
+
+// Tarifs API en $ par million de tokens (platform.claude.com/docs/en/about-claude/pricing, 19/12/2026)
+// [entrée, sortie, lecture cache, écriture cache 5 min]
+const TARIFS: Record<string, [number, number, number, number]> = {
+  'claude-opus-5-5': [4, 20, 0.2, 5],
+  'claude-sonnet-5-5': [2, 10, 0.1, 2.5],
+  'claude-haiku-5-5': [0.1, 0.5, 0.01, 0.125], // jusqu'à 100 k tokens de prompt
+}
 const TOURS_OUTILS_MAX = 14
 const HISTORIQUE_MAX = 24 // messages précédents renvoyés au modèle
 
@@ -105,7 +114,8 @@ export async function POST(req: NextRequest) {
   }
 
   const corps = (await req.json().catch(() => null)) as { question?: string; historique?: MessageClient[]; conversation_id?: string | null; mode?: string; oral?: boolean } | null
-  const modele = corps?.mode === 'rapide' ? MODELE_RAPIDE : MODELE
+  const modele = corps?.mode === 'approfondi' ? MODELE : corps?.mode === 'rapide' ? MODELE_RAPIDE : MODELE_LEGER
+  const leger = modele === MODELE_LEGER
   const question = String(corps?.question || '').trim().slice(0, 20000)
   if (!question) return NextResponse.json({ error: 'Question vide.' }, { status: 400 })
   const historique = (Array.isArray(corps?.historique) ? corps!.historique : [])
@@ -131,6 +141,9 @@ export async function POST(req: NextRequest) {
       let texteFinal = ''
       let tokensEntree = 0
       let tokensSortie = 0
+      let tokensCacheLecture = 0
+      let tokensCacheEcriture = 0
+      let coutUsd = 0
 
       try {
         // Conversation
@@ -180,7 +193,7 @@ export async function POST(req: NextRequest) {
         await synchroniserMemoire(supabaseAdmin, email).catch(() => null)
         const sommaire = await sommaireMemoire(supabaseAdmin)
         const schema = await schemaTablesCles(supabaseAdmin)
-        const systeme = promptSysteme(sommaire, email, schema)
+        const systeme = promptSysteme(sommaire, email, schema, leger)
 
         // messages alternés user / assistant (deux messages de même rôle sont fusionnés)
         const messages: Anthropic.MessageParam[] = []
@@ -222,7 +235,7 @@ export async function POST(req: NextRequest) {
                 : []),
             ],
             tools: OUTILS,
-            thinking: { type: 'adaptive' },
+            ...(leger ? {} : { thinking: { type: 'adaptive' as const } }),
             messages: avecCache(messages),
           })
           stream.on('text', (delta: string) => {
@@ -230,8 +243,17 @@ export async function POST(req: NextRequest) {
             envoyer({ t: 'texte', d: delta })
           })
           const reponse = await stream.finalMessage()
-          tokensEntree += (reponse.usage?.input_tokens || 0) + (reponse.usage?.cache_read_input_tokens || 0) + (reponse.usage?.cache_creation_input_tokens || 0)
-          tokensSortie += reponse.usage?.output_tokens || 0
+          const u = reponse.usage
+          const entree = u?.input_tokens || 0
+          const lecture = u?.cache_read_input_tokens || 0
+          const ecriture = u?.cache_creation_input_tokens || 0
+          const sortie = u?.output_tokens || 0
+          tokensEntree += entree + lecture + ecriture
+          tokensCacheLecture += lecture
+          tokensCacheEcriture += ecriture
+          tokensSortie += sortie
+          const t = TARIFS[modele]
+          if (t) coutUsd += (entree * t[0] + sortie * t[1] + lecture * t[2] + ecriture * t[3]) / 1e6
 
           const appels = reponse.content.filter((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use')
           messages.push({ role: 'assistant', content: reponse.content })
@@ -300,11 +322,14 @@ export async function POST(req: NextRequest) {
             modele,
             tokens_entree: tokensEntree,
             tokens_sortie: tokensSortie,
+            tokens_cache_lecture: tokensCacheLecture,
+            tokens_cache_ecriture: tokensCacheEcriture,
+            cout_usd: Math.round(coutUsd * 10000) / 10000,
             duree_ms: duree,
           })
           await supabaseAdmin.from('assistant_conversations').update({ updated_at: new Date().toISOString() }).eq('id', conversationId)
         }
-        envoyer({ t: 'fin', duree_ms: duree, tokens_entree: tokensEntree, tokens_sortie: tokensSortie })
+        envoyer({ t: 'fin', duree_ms: duree, tokens_entree: tokensEntree, tokens_sortie: tokensSortie, cout_usd: Math.round(coutUsd * 10000) / 10000, modele })
       } catch (e) {
         const message =
           e instanceof Anthropic.APIError
