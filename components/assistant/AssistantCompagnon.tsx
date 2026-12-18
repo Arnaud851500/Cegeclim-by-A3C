@@ -812,5 +812,5 @@ const CSS = `
 .amd-table{border-collapse:collapse;width:100%;font-size:12.5px;font-variant-numeric:tabular-nums}
 .amd-table th{background:#1A2236;padding:6px 9px;border-bottom:1px solid rgba(166,161,129,.3);font-weight:600;white-space:nowrap}
 .amd-table td{padding:5px 9px;border-bottom:1px solid rgba(245,243,236,.06)}
-@media (max-width:640px){.ast-panneau,.ast-panneau.grand{right:0;bottom:0;width:100vw;height:100dvh;border-radius:0}.ast-lanceur{right:14px;bottom:14px}}
+@media (max-width:640px){.ast-panneau,.ast-panneau.grand{right:0;bottom:0;width:100vw;height:100dvh;border-radius:0;padding-top:env(safe-area-inset-top)}.ast-saisie{padding-bottom:calc(10px + env(safe-area-inset-bottom))}.ast-lanceur{right:14px;bottom:calc(16px + env(safe-area-inset-bottom));padding:8px;gap:0}.ast-lanceur-texte{display:none}.ast-lanceur-etoile{width:44px;height:44px;font-size:21px}.ast-saisie textarea{font-size:16px}.ast-tete-actions button[title^="Agrandir"],.ast-tete-actions button[title^="Réduire"]{display:none}}
 `
