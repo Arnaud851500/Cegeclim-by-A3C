@@ -24,10 +24,13 @@ export default function HotlineHeader({
   titre,
   sousTitre,
   actions,
+  logo,
 }: {
   titre: string
   sousTitre?: React.ReactNode
   actions?: React.ReactNode
+  /** (18/12/2026) Logo affiché à gauche du titre (ex. soleil quand la filière Soleil est choisie). */
+  logo?: React.ReactNode
 }) {
   const pathname = usePathname()
   const { rights, email } = useAccess()
@@ -59,10 +62,13 @@ export default function HotlineHeader({
   return (
     <header className="border-b border-[color:var(--cg-hdr-border)] bg-[color:var(--cg-hdr-bg)]">
       <div className="mx-auto flex w-full max-w-[1760px] flex-wrap items-end justify-between gap-4 px-4 pt-4 md:px-8">
-        <div>
-          <div className="text-[11px] font-semibold uppercase tracking-[0.24em] text-[#B4761A]">Hotline technique · SAV</div>
-          <h1 className="mt-1 text-[24px] font-bold leading-tight text-[color:var(--cg-hdr-ink)] md:text-[28px]">{titre}</h1>
-          {sousTitre ? <p className="mt-1 text-[12px] text-[color:var(--cg-hdr-muted)]">{sousTitre}</p> : null}
+        <div className="flex items-center gap-4">
+          {logo ? <div className="shrink-0">{logo}</div> : null}
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-[0.24em] text-[#B4761A]">Hotline technique · SAV</div>
+            <h1 className="mt-1 text-[24px] font-bold leading-tight text-[color:var(--cg-hdr-ink)] md:text-[28px]">{titre}</h1>
+            {sousTitre ? <p className="mt-1 text-[12px] text-[color:var(--cg-hdr-muted)]">{sousTitre}</p> : null}
+          </div>
         </div>
         {actions || rappels ? (
           <div className="flex items-center gap-2 pb-1">
@@ -120,5 +126,37 @@ export function Pastille({ label, tone, bg }: { label: string; tone: string; bg:
     <span className="whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ color: tone, background: bg }}>
       {label}
     </span>
+  )
+}
+
+/** (18/12/2026) Logo soleil de la filière Soleil, affiché dans le bandeau du haut. */
+export function LogoSoleil({ size = 64 }: { size?: number }) {
+  const rayons = Array.from({ length: 12 }, (_, i) => i * 30)
+  return (
+    <svg width={size} height={size} viewBox="0 0 64 64" role="img" aria-label="Filière Soleil" className="drop-shadow-sm">
+      <defs>
+        <radialGradient id="cg-soleil-coeur" cx="40%" cy="38%" r="65%">
+          <stop offset="0%" stopColor="#FFF3B0" />
+          <stop offset="55%" stopColor="#FFC93C" />
+          <stop offset="100%" stopColor="#F29A1F" />
+        </radialGradient>
+        <linearGradient id="cg-soleil-rayon" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#FFB627" />
+          <stop offset="100%" stopColor="#F07F13" />
+        </linearGradient>
+      </defs>
+      <g transform="translate(32 32)">
+        {rayons.map((a, i) => (
+          <path
+            key={a}
+            d={i % 2 === 0 ? 'M -3.2 -17 L 0 -30 L 3.2 -17 Z' : 'M -2.4 -17 L 0 -25 L 2.4 -17 Z'}
+            fill="url(#cg-soleil-rayon)"
+            transform={`rotate(${a})`}
+          />
+        ))}
+        <circle r="15.5" fill="url(#cg-soleil-coeur)" stroke="#E8891A" strokeWidth="1.2" />
+        <circle cx="-5" cy="-5" r="4" fill="#FFFFFF" opacity="0.35" />
+      </g>
+    </svg>
   )
 }
