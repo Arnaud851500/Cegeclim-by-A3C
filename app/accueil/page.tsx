@@ -3,6 +3,8 @@
 // ============================================================================
 // app/accueil/page.tsx — Page d'entrée desktop, même expérience que le mobile
 // ----------------------------------------------------------------------------
+// ÉVOLUTION (2026-12-18) : bouton flottant « Assistant · Mon compagnon » (API Claude,
+// components/assistant/AssistantCompagnon.tsx), réservé aux comptes de lib/assistant/acces.ts.
 // ÉVOLUTION (2026-09-15) : la grille de liens « Accès rapide » (fond clair,
 // sections Base clients / Territoire / Pilotage) est remplacée par les blocs
 // colorés de MobileHome. Un bloc regroupe plusieurs écrans (lib/navigation.ts) :
@@ -24,6 +26,7 @@ import { getVisibleBlocs, type NavBloc, type NavPage } from '@/lib/navigation'
 import { useAlerts, type AlertItem } from '@/components/AlertsContext'
 import { useTheme } from '@/components/ThemeContext'
 import { themed } from '@/lib/theme'
+import AssistantCompagnon from '@/components/assistant/AssistantCompagnon'
 
 // ÉVOLUTION (2026-10-13) : les pastilles d'alerte ont quitté le bandeau ; le
 // bloc « Mes alertes » affiche désormais chaque compteur en grand (rouge = à
@@ -179,7 +182,12 @@ export default function AccueilPage() {
   }, [openBloc])
 
   if (isMobile) {
-    return <MobileShell />
+    return (
+      <>
+        <MobileShell />
+        <AssistantCompagnon email={email} />
+      </>
+    )
   }
 
   return (
@@ -204,6 +212,8 @@ export default function AccueilPage() {
           {nbEcrans} écran{nbEcrans > 1 ? 's' : ''} dans {blocs.length} bloc{blocs.length > 1 ? 's' : ''} — choisissez un bloc ; le bouton MENU du bandeau vous ramène ici.
         </div>
       </div>
+
+      <AssistantCompagnon email={email} />
 
       {rights.can_stocks && <RaccourciQuandLivrer onOpen={(url) => router.push(url)} />}
 

@@ -1,0 +1,678 @@
+'use client'
+
+// ============================================================================
+// components/assistant/AssistantCompagnon.tsx — Assistant virtuel (18/12/2026)
+// ----------------------------------------------------------------------------
+// Bouton flottant « Assistant · Mon compagnon » sur l'accueil, qui ouvre une
+// fenêtre de discussion branchée sur /api/assistant (API Claude) :
+//   - suggestions de questions au démarrage ;
+//   - réponse en direct (flux), étapes visibles : lecture de la mémoire,
+//     tables consultées, requêtes SQL (dépliables) ;
+//   - aperçu des résultats en tableau, plein écran avec tri / filtre,
+//     export Excel et copie ;
+//   - historique des conversations, nouvelle conversation, arrêt.
+// Affiché uniquement pour les comptes de lib/assistant/acces.ts.
+// ============================================================================
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { supabase } from '@/lib/supabaseClient'
+import { peutUtiliserAssistant } from '@/lib/assistant/acces'
+import Markdown from '@/components/assistant/Markdown'
+
+type Tableau = { colonnes: string[]; lignes: Record<string, unknown>[]; nb_lignes: number; tronque: boolean; duree_ms: number }
+
+type Etape = {
+  id: string
+  nom: string
+  titre: string
+  sql?: string
+  resume?: string
+  erreur?: boolean
+  enCours: boolean
+  tableau?: Tableau
+}
+
+type Message = {
+  role: 'user' | 'assistant'
+  contenu: string
+  etapes: Etape[]
+  enCours?: boolean
+  erreur?: string
+  duree_ms?: number
+}
+
+type Etat = {
+  configure: boolean
+  modele: string
+  fiches: number
+  fiches_compagnon: number
+  erreur_synchro: string | null
+  conversations: { id: string; titre: string | null; updated_at: string }[]
+}
+
+const SUGGESTIONS = [
+  'Quelles CDC à livrer dans les 15 prochains jours ne sont pas couvertes par le stock ?',
+  'CA facturé du mois en cours par agence, comparé au même mois l’an dernier',
+  'Quelles références sont en rupture avec des commandes clients ouvertes ?',
+  'Où en sont les containers CONT Hitachi attendus ?',
+  'Liste des devis de plus de 10 000 € créés cette semaine non transformés',
+  'Explique-moi la règle de calcul de l’encours client',
+]
+
+const ICONES: Record<string, string> = {
+  requete_sql: '⌗',
+  lire_fiches: '❖',
+  rechercher_memoire: '⌕',
+  catalogue_tables: '☰',
+  colonnes_table: '▤',
+  noter_memoire: '✎',
+}
+
+async function jeton() {
+  const { data } = await supabase.auth.getSession()
+  return data.session?.access_token || ''
+}
+
+function formatValeur(v: unknown): string {
+  if (v === null || v === undefined) return ''
+  if (typeof v === 'number') return Number.isInteger(v) ? v.toLocaleString('fr-FR') : v.toLocaleString('fr-FR', { maximumFractionDigits: 2 })
+  if (typeof v === 'boolean') return v ? 'oui' : 'non'
+  if (typeof v === 'object') return JSON.stringify(v)
+  const s = String(v)
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s.split('-').reverse().join('/')
+  if (/^\d{4}-\d{2}-\d{2}T/.test(s)) {
+    const d = new Date(s)
+    if (!Number.isNaN(d.getTime())) return d.toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })
+  }
+  return s
+}
+
+function estNumerique(v: unknown) {
+  return typeof v === 'number' || (typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v))
+}
+
+async function exporterExcel(titre: string, t: Tableau) {
+  const XLSX = await import('xlsx')
+  const donnees = t.lignes.map((l) => {
+    const o: Record<string, unknown> = {}
+    for (const c of t.colonnes) {
+      const v = l[c]
+      o[c] = typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v !== null && typeof v === 'object' ? JSON.stringify(v) : v
+    }
+    return o
+  })
+  const ws = XLSX.utils.json_to_sheet(donnees, { header: t.colonnes })
+  ws['!cols'] = t.colonnes.map((c) => ({ wch: Math.min(40, Math.max(10, c.length + 2)) }))
+  const wb = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(wb, ws, 'Résultat')
+  const nom = (titre || 'resultat').replace(/[^\p{L}\p{N} _-]+/gu, ' ').trim().slice(0, 80) || 'resultat'
+  XLSX.writeFile(wb, `${nom}.xlsx`)
+}
+
+function copierTableau(t: Tableau) {
+  const tsv = [t.colonnes.join('\t'), ...t.lignes.map((l) => t.colonnes.map((c) => formatValeur(l[c]).replace(/\t|\n/g, ' ')).join('\t'))].join('\n')
+  void navigator.clipboard?.writeText(tsv)
+}
+
+// ── Tableau (aperçu et plein écran) ────────────────────────────────────────
+
+function TableauResultat({ t, maxLignes, triable }: { t: Tableau; maxLignes?: number; triable?: boolean }) {
+  const [tri, setTri] = useState<{ col: string; sens: 1 | -1 } | null>(null)
+  const [filtre, setFiltre] = useState('')
+  const lignes = useMemo(() => {
+    let l = t.lignes
+    if (filtre.trim()) {
+      const f = filtre.toLowerCase()
+      l = l.filter((r) => t.colonnes.some((c) => formatValeur(r[c]).toLowerCase().includes(f)))
+    }
+    if (tri) {
+      l = [...l].sort((a, b) => {
+        const va = a[tri.col]
+        const vb = b[tri.col]
+        if (estNumerique(va) && estNumerique(vb)) return (Number(va) - Number(vb)) * tri.sens
+        return String(va ?? '').localeCompare(String(vb ?? ''), 'fr') * tri.sens
+      })
+    }
+    return maxLignes ? l.slice(0, maxLignes) : l
+  }, [t, tri, filtre, maxLignes])
+
+  return (
+    <>
+      {triable && (
+        <input className="ast-filtre" placeholder="Filtrer les lignes…" value={filtre} onChange={(e) => setFiltre(e.target.value)} />
+      )}
+      <div className="ast-table-wrap">
+        <table className="ast-table">
+          <thead>
+            <tr>
+              {t.colonnes.map((c) => (
+                <th
+                  key={c}
+                  onClick={triable ? () => setTri((p) => (p?.col === c ? { col: c, sens: p.sens === 1 ? -1 : 1 } : { col: c, sens: 1 })) : undefined}
+                  style={{ cursor: triable ? 'pointer' : 'default', textAlign: estNumerique(t.lignes[0]?.[c]) ? 'right' : 'left' }}
+                >
+                  {c}
+                  {tri?.col === c ? (tri.sens === 1 ? ' ▲' : ' ▼') : ''}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {lignes.map((r, i) => (
+              <tr key={i}>
+                {t.colonnes.map((c) => (
+                  <td key={c} style={{ textAlign: estNumerique(r[c]) ? 'right' : 'left' }}>
+                    {formatValeur(r[c])}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  )
+}
+
+function CarteResultat({ etape, onAgrandir }: { etape: Etape; onAgrandir: () => void }) {
+  const t = etape.tableau!
+  return (
+    <div className="ast-carte">
+      <div className="ast-carte-tete">
+        <span className="ast-carte-titre">{etape.titre}</span>
+        <span className="ast-carte-meta">
+          {t.nb_lignes.toLocaleString('fr-FR')} ligne{t.nb_lignes > 1 ? 's' : ''}
+          {t.tronque ? '+' : ''} · {t.colonnes.length} col.
+        </span>
+      </div>
+      {t.nb_lignes > 0 ? (
+        <TableauResultat t={t} maxLignes={6} />
+      ) : (
+        <div className="ast-vide">Aucune ligne.</div>
+      )}
+      <div className="ast-carte-actions">
+        {t.nb_lignes > 0 && (
+          <>
+            <button onClick={onAgrandir}>⤢ Voir tout</button>
+            <button onClick={() => void exporterExcel(etape.titre, t)}>⬇ Excel</button>
+            <button onClick={() => copierTableau(t)}>⧉ Copier</button>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function EtapeLigne({ etape }: { etape: Etape }) {
+  const [ouvert, setOuvert] = useState(false)
+  return (
+    <div className={`ast-etape ${etape.erreur ? 'err' : ''}`}>
+      <button className="ast-etape-tete" onClick={() => setOuvert((o) => !o)} disabled={!etape.sql}>
+        <span className={`ast-etape-icone ${etape.enCours ? 'tourne' : ''}`}>{etape.enCours ? '◌' : ICONES[etape.nom] || '•'}</span>
+        <span className="ast-etape-titre">{etape.titre}</span>
+        {etape.resume && <span className="ast-etape-resume">{etape.erreur ? '⚠ ' : ''}{etape.resume}</span>}
+        {etape.sql && <span className="ast-etape-chevron">{ouvert ? '▾' : '▸'} SQL</span>}
+      </button>
+      {ouvert && etape.sql && <pre className="ast-sql">{etape.sql}</pre>}
+    </div>
+  )
+}
+
+function Etapes({ etapes, enCours }: { etapes: Etape[]; enCours?: boolean }) {
+  // ouvert pendant la recherche, replié ensuite s'il y a beaucoup d'étapes, sauf choix de l'utilisateur
+  const [choix, setChoix] = useState<boolean | null>(null)
+  const ouvert = choix ?? (Boolean(enCours) || etapes.length <= 3)
+  const setOuvert = (f: (o: boolean) => boolean) => setChoix(f(ouvert))
+  if (!etapes.length) return null
+  const nbSql = etapes.filter((e) => e.nom === 'requete_sql').length
+  return (
+    <div className="ast-etapes">
+      <button className="ast-etapes-tete" onClick={() => setOuvert((o) => !o)}>
+        {ouvert ? '▾' : '▸'} {enCours ? 'Recherche en cours' : 'Étapes'} · {etapes.length} action{etapes.length > 1 ? 's' : ''}
+        {nbSql ? ` dont ${nbSql} requête${nbSql > 1 ? 's' : ''} Supabase` : ''}
+      </button>
+      {ouvert && etapes.map((e) => <EtapeLigne key={e.id} etape={e} />)}
+    </div>
+  )
+}
+
+// ── Composant principal ────────────────────────────────────────────────────
+
+export default function AssistantCompagnon({ email }: { email: string | null }) {
+  const autorise = peutUtiliserAssistant(email)
+  const [ouvert, setOuvert] = useState(false)
+  const [grand, setGrand] = useState(false)
+  const [etat, setEtat] = useState<Etat | null>(null)
+  const [erreurEtat, setErreurEtat] = useState<string | null>(null)
+  const [messages, setMessages] = useState<Message[]>([])
+  const [saisie, setSaisie] = useState('')
+  const [conversationId, setConversationId] = useState<string | null>(null)
+  const [enCours, setEnCours] = useState(false)
+  const [vueHistorique, setVueHistorique] = useState(false)
+  const [pleinEcran, setPleinEcran] = useState<Etape | null>(null)
+  const abort = useRef<AbortController | null>(null)
+  const finRef = useRef<HTMLDivElement | null>(null)
+  const saisieRef = useRef<HTMLTextAreaElement | null>(null)
+  const suivreRef = useRef(true)
+  const listeRef = useRef<HTMLDivElement | null>(null)
+
+  const chargerEtat = useCallback(async (conversation?: string) => {
+    try {
+      const url = conversation ? `/api/assistant?conversation=${encodeURIComponent(conversation)}` : '/api/assistant'
+      const res = await fetch(url, { headers: { Authorization: `Bearer ${await jeton()}` } })
+      const json = await res.json()
+      if (!res.ok) throw new Error(json.error || `Erreur ${res.status}`)
+      setEtat(json)
+      setErreurEtat(null)
+      return json as Etat & { messages: { role: 'user' | 'assistant'; contenu: string; outils: Omit<Etape, 'id' | 'enCours'>[] }[] }
+    } catch (e) {
+      setErreurEtat(e instanceof Error ? e.message : String(e))
+      return null
+    }
+  }, [])
+
+  useEffect(() => {
+    if (ouvert && !etat) void chargerEtat()
+  }, [ouvert, etat, chargerEtat])
+
+  useEffect(() => {
+    if (ouvert) setTimeout(() => saisieRef.current?.focus(), 60)
+  }, [ouvert, vueHistorique])
+
+  useEffect(() => {
+    if (suivreRef.current) finRef.current?.scrollIntoView({ block: 'end' })
+  }, [messages])
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        if (pleinEcran) setPleinEcran(null)
+        else if (ouvert && !enCours) setOuvert(false)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [ouvert, enCours, pleinEcran])
+
+  const majDernier = (f: (m: Message) => Message) =>
+    setMessages((prev) => {
+      const copie = [...prev]
+      copie[copie.length - 1] = f(copie[copie.length - 1])
+      return copie
+    })
+
+  async function envoyer(texte?: string) {
+    const question = (texte ?? saisie).trim()
+    if (!question || enCours) return
+    setSaisie('')
+    setVueHistorique(false)
+    suivreRef.current = true
+    const historique = messages
+      .filter((m) => !m.erreur && m.contenu.trim())
+      .map((m) => ({
+        role: m.role,
+        contenu:
+          m.role === 'assistant' && m.etapes.some((e) => e.sql)
+            ? `${m.contenu}\n\n[Requêtes lancées : ${m.etapes
+                .filter((e) => e.sql)
+                .map((e) => `${e.titre} → ${e.sql}`)
+                .join(' | ')}]`
+            : m.contenu,
+      }))
+    setMessages((prev) => [...prev, { role: 'user', contenu: question, etapes: [] }, { role: 'assistant', contenu: '', etapes: [], enCours: true }])
+    setEnCours(true)
+    const ctrl = new AbortController()
+    abort.current = ctrl
+    const debut = Date.now()
+    try {
+      const res = await fetch('/api/assistant', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await jeton()}` },
+        body: JSON.stringify({ question, historique, conversation_id: conversationId }),
+        signal: ctrl.signal,
+      })
+      if (!res.ok || !res.body) {
+        const j = await res.json().catch(() => ({}))
+        throw new Error(j.error || `Erreur ${res.status}`)
+      }
+      const lecteur = res.body.getReader()
+      const decodeur = new TextDecoder()
+      let tampon = ''
+      for (;;) {
+        const { value, done } = await lecteur.read()
+        if (done) break
+        tampon += decodeur.decode(value, { stream: true })
+        let idx: number
+        while ((idx = tampon.indexOf('\n')) >= 0) {
+          const ligne = tampon.slice(0, idx).trim()
+          tampon = tampon.slice(idx + 1)
+          if (!ligne) continue
+          let evt: Record<string, unknown>
+          try {
+            evt = JSON.parse(ligne)
+          } catch {
+            continue
+          }
+          switch (evt.t) {
+            case 'conv':
+              if (evt.id) setConversationId(String(evt.id))
+              break
+            case 'texte':
+              majDernier((m) => ({ ...m, contenu: m.contenu + String(evt.d || '') }))
+              break
+            case 'outil_debut':
+              majDernier((m) => ({
+                ...m,
+                etapes: [...m.etapes, { id: String(evt.id), nom: String(evt.nom), titre: String(evt.titre), sql: evt.sql ? String(evt.sql) : undefined, enCours: true }],
+              }))
+              break
+            case 'outil_fin':
+              majDernier((m) => ({
+                ...m,
+                etapes: m.etapes.map((e) =>
+                  e.id === evt.id ? { ...e, enCours: false, resume: String(evt.resume || ''), erreur: Boolean(evt.erreur), tableau: evt.tableau as Tableau | undefined } : e
+                ),
+              }))
+              break
+            case 'fin':
+              majDernier((m) => ({ ...m, enCours: false, duree_ms: Number(evt.duree_ms) || Date.now() - debut }))
+              break
+            case 'erreur':
+              majDernier((m) => ({ ...m, enCours: false, erreur: String(evt.message || 'Erreur') }))
+              break
+          }
+        }
+      }
+      majDernier((m) => ({ ...m, enCours: false, etapes: m.etapes.map((e) => ({ ...e, enCours: false })) }))
+    } catch (e) {
+      const arrete = e instanceof DOMException && e.name === 'AbortError'
+      majDernier((m) => ({
+        ...m,
+        enCours: false,
+        etapes: m.etapes.map((x) => ({ ...x, enCours: false })),
+        erreur: arrete ? undefined : e instanceof Error ? e.message : String(e),
+        contenu: arrete ? m.contenu + (m.contenu ? '\n\n' : '') + '_(arrêté)_' : m.contenu,
+      }))
+    } finally {
+      setEnCours(false)
+      abort.current = null
+    }
+  }
+
+  function nouvelleConversation() {
+    if (enCours) abort.current?.abort()
+    setMessages([])
+    setConversationId(null)
+    setVueHistorique(false)
+    void chargerEtat()
+  }
+
+  async function ouvrirConversation(id: string) {
+    const r = await chargerEtat(id)
+    if (!r) return
+    setConversationId(id)
+    setMessages(
+      (r.messages || []).map((m, i) => ({
+        role: m.role,
+        contenu: m.contenu,
+        etapes: (m.outils || []).map((o, j) => ({ ...o, id: `h${i}-${j}`, enCours: false })),
+      }))
+    )
+    setVueHistorique(false)
+  }
+
+  if (!autorise) return null
+
+  return (
+    <>
+      <style>{CSS}</style>
+
+      {!ouvert && (
+        <button className="ast-lanceur" onClick={() => setOuvert(true)} title="Assistant virtuel du compagnon">
+          <span className="ast-lanceur-etoile">✦</span>
+          <span className="ast-lanceur-texte">
+            <strong>Assistant</strong>
+            <small>Mon compagnon</small>
+          </span>
+        </button>
+      )}
+
+      {ouvert && (
+        <div className={`ast-panneau ${grand ? 'grand' : ''}`} role="dialog" aria-label="Assistant du compagnon">
+          <div className="ast-tete">
+            <div className="ast-tete-gauche">
+              <span className="ast-avatar">✦</span>
+              <div>
+                <div className="ast-titre">Assistant · Mon compagnon</div>
+                <div className="ast-sous-titre">
+                  {etat
+                    ? `${etat.fiches} fiches mémoire · données Supabase en lecture`
+                    : erreurEtat
+                      ? erreurEtat
+                      : 'Connexion…'}
+                </div>
+              </div>
+            </div>
+            <div className="ast-tete-actions">
+              <button onClick={nouvelleConversation} title="Nouvelle conversation">＋</button>
+              <button onClick={() => setVueHistorique((v) => !v)} title="Historique" className={vueHistorique ? 'actif' : ''}>☰</button>
+              <button onClick={() => setGrand((g) => !g)} title={grand ? 'Réduire' : 'Agrandir'}>{grand ? '⤡' : '⤢'}</button>
+              <button onClick={() => setOuvert(false)} title="Fermer (Échap)">✕</button>
+            </div>
+          </div>
+
+          {etat && !etat.configure && (
+            <div className="ast-alerte">
+              La clé de l’API Claude n’est pas encore configurée sur Vercel (variable <code>ANTHROPIC_API_KEY</code>). L’écran et la mémoire sont prêts ; les réponses fonctionneront dès qu’elle sera ajoutée.
+            </div>
+          )}
+
+          {vueHistorique ? (
+            <div className="ast-liste">
+              <div className="ast-histo-titre">Conversations récentes</div>
+              {(etat?.conversations || []).length === 0 && <div className="ast-vide">Aucune conversation pour l’instant.</div>}
+              {(etat?.conversations || []).map((c) => (
+                <button key={c.id} className={`ast-histo ${c.id === conversationId ? 'actif' : ''}`} onClick={() => void ouvrirConversation(c.id)}>
+                  <span>{c.titre || 'Sans titre'}</span>
+                  <small>{new Date(c.updated_at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</small>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div
+              className="ast-liste"
+              ref={listeRef}
+              onScroll={(e) => {
+                const el = e.currentTarget
+                suivreRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+              }}
+            >
+              {messages.length === 0 && (
+                <div className="ast-accueil">
+                  <div className="ast-accueil-titre">Bonjour, que voulez-vous savoir ?</div>
+                  <div className="ast-accueil-texte">
+                    Je lis les données du compagnon (SAGE, BLG, stocks, commandes, CA…) et la mémoire des règles CEGECLIM. Je vous montre les requêtes que je lance et vous pouvez exporter chaque résultat en Excel.
+                  </div>
+                  <div className="ast-suggestions">
+                    {SUGGESTIONS.map((s) => (
+                      <button key={s} onClick={() => void envoyer(s)} disabled={enCours}>
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {messages.map((m, i) =>
+                m.role === 'user' ? (
+                  <div key={i} className="ast-msg-user">{m.contenu}</div>
+                ) : (
+                  <div key={i} className="ast-msg-assistant">
+                    <Etapes etapes={m.etapes} enCours={m.enCours} />
+                    {m.etapes
+                      .filter((e) => e.tableau)
+                      .map((e) => (
+                        <CarteResultat key={`c-${e.id}`} etape={e} onAgrandir={() => setPleinEcran(e)} />
+                      ))}
+                    {m.contenu ? <Markdown texte={m.contenu} /> : m.enCours ? <div className="ast-points"><span /><span /><span /></div> : null}
+                    {m.erreur && <div className="ast-erreur">⚠ {m.erreur}</div>}
+                    {!m.enCours && m.duree_ms ? <div className="ast-pied-msg">{(m.duree_ms / 1000).toFixed(1)} s</div> : null}
+                  </div>
+                )
+              )}
+              <div ref={finRef} />
+            </div>
+          )}
+
+          <div className="ast-saisie">
+            <textarea
+              ref={saisieRef}
+              value={saisie}
+              rows={1}
+              placeholder="Posez votre question… (Entrée pour envoyer, Maj+Entrée pour aller à la ligne)"
+              onChange={(e) => {
+                setSaisie(e.target.value)
+                e.target.style.height = 'auto'
+                e.target.style.height = Math.min(e.target.scrollHeight, 160) + 'px'
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault()
+                  void envoyer()
+                }
+              }}
+            />
+            {enCours ? (
+              <button className="ast-envoyer stop" onClick={() => abort.current?.abort()} title="Arrêter">■</button>
+            ) : (
+              <button className="ast-envoyer" onClick={() => void envoyer()} disabled={!saisie.trim()} title="Envoyer">➤</button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {pleinEcran?.tableau && (
+        <div className="ast-modal-fond" onClick={() => setPleinEcran(null)}>
+          <div className="ast-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="ast-modal-tete">
+              <div>
+                <div className="ast-titre">{pleinEcran.titre}</div>
+                <div className="ast-sous-titre">
+                  {pleinEcran.tableau.nb_lignes.toLocaleString('fr-FR')} lignes{pleinEcran.tableau.tronque ? ' (plafonnées)' : ''} · {pleinEcran.tableau.duree_ms} ms · clic sur une colonne pour trier
+                </div>
+              </div>
+              <div className="ast-tete-actions">
+                <button onClick={() => void exporterExcel(pleinEcran.titre, pleinEcran.tableau!)}>⬇ Excel</button>
+                <button onClick={() => copierTableau(pleinEcran.tableau!)}>⧉ Copier</button>
+                <button onClick={() => setPleinEcran(null)}>✕</button>
+              </div>
+            </div>
+            <TableauResultat t={pleinEcran.tableau} triable />
+            {pleinEcran.sql && (
+              <details className="ast-modal-sql">
+                <summary>Requête SQL</summary>
+                <pre className="ast-sql">{pleinEcran.sql}</pre>
+              </details>
+            )}
+          </div>
+        </div>
+      )}
+    </>
+  )
+}
+
+const CSS = `
+.ast-lanceur{position:fixed;right:24px;bottom:24px;z-index:60;display:flex;align-items:center;gap:10px;padding:10px 18px 10px 12px;border-radius:999px;border:1px solid rgba(166,161,129,.55);background:linear-gradient(135deg,#7A5EA8,#3B2E5C);color:#F5F3EC;cursor:pointer;box-shadow:0 12px 32px rgba(11,18,32,.45);font-family:'Space Grotesk',system-ui,sans-serif;transition:transform .15s ease, box-shadow .15s ease}
+.ast-lanceur:hover{transform:translateY(-2px);box-shadow:0 16px 40px rgba(11,18,32,.55)}
+.ast-lanceur-etoile{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:rgba(245,243,236,.16);font-size:18px;animation:astPulse 2.6s ease-in-out infinite}
+.ast-lanceur-texte{display:flex;flex-direction:column;line-height:1.1;text-align:left}
+.ast-lanceur-texte strong{font-size:15px;font-weight:600}
+.ast-lanceur-texte small{font-size:11.5px;opacity:.8}
+@keyframes astPulse{0%,100%{box-shadow:0 0 0 0 rgba(245,243,236,.35)}50%{box-shadow:0 0 0 7px rgba(245,243,236,0)}}
+.ast-panneau{position:fixed;right:20px;bottom:20px;z-index:70;width:min(520px,calc(100vw - 40px));height:min(780px,calc(100vh - 100px));display:flex;flex-direction:column;background:#0F1626;color:#F5F3EC;border:1px solid rgba(166,161,129,.35);border-radius:18px;box-shadow:0 24px 64px rgba(0,0,0,.5);font-family:'IBM Plex Sans',system-ui,sans-serif;overflow:hidden}
+.ast-panneau.grand{width:min(1100px,calc(100vw - 40px));height:calc(100vh - 100px)}
+.ast-tete{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 14px;background:linear-gradient(135deg,rgba(122,94,168,.35),rgba(11,18,32,.2));border-bottom:1px solid rgba(166,161,129,.2)}
+.ast-tete-gauche{display:flex;gap:10px;align-items:center;min-width:0}
+.ast-avatar{width:34px;height:34px;flex:none;border-radius:10px;display:grid;place-items:center;background:#7A5EA8;font-size:17px}
+.ast-titre{font-family:'Space Grotesk',system-ui,sans-serif;font-weight:600;font-size:15px}
+.ast-sous-titre{font-size:11.5px;color:rgba(245,243,236,.62);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ast-tete-actions{display:flex;gap:4px;flex:none}
+.ast-tete-actions button{min-width:32px;height:32px;padding:0 9px;border-radius:8px;border:1px solid rgba(245,243,236,.14);background:rgba(245,243,236,.06);color:#F5F3EC;cursor:pointer;font-size:13.5px}
+.ast-tete-actions button:hover,.ast-tete-actions button.actif{background:rgba(245,243,236,.16)}
+.ast-alerte{margin:10px 14px 0;padding:9px 12px;border-radius:10px;background:rgba(193,104,60,.18);border:1px solid rgba(193,104,60,.45);font-size:12.5px;line-height:1.45}
+.ast-alerte code{font-family:'IBM Plex Mono',monospace;font-size:11.5px}
+.ast-liste{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:12px}
+.ast-accueil{margin:auto 0;display:flex;flex-direction:column;gap:10px}
+.ast-accueil-titre{font-family:'Space Grotesk',system-ui,sans-serif;font-size:20px;font-weight:600}
+.ast-accueil-texte{font-size:13px;line-height:1.5;color:rgba(245,243,236,.72)}
+.ast-suggestions{display:grid;grid-template-columns:1fr;gap:7px;margin-top:6px}
+.ast-panneau.grand .ast-suggestions{grid-template-columns:1fr 1fr}
+.ast-suggestions button{text-align:left;padding:10px 12px;border-radius:11px;border:1px solid rgba(166,161,129,.3);background:rgba(245,243,236,.04);color:#F5F3EC;font-size:13px;line-height:1.35;cursor:pointer}
+.ast-suggestions button:hover{background:rgba(122,94,168,.22);border-color:rgba(122,94,168,.7)}
+.ast-msg-user{align-self:flex-end;max-width:85%;padding:9px 13px;border-radius:14px 14px 4px 14px;background:#7A5EA8;font-size:13.5px;line-height:1.45;white-space:pre-wrap}
+.ast-msg-assistant{align-self:stretch;display:flex;flex-direction:column;gap:9px;font-size:13.5px;line-height:1.55}
+.ast-etapes{border:1px solid rgba(166,161,129,.22);border-radius:11px;background:rgba(245,243,236,.03);overflow:hidden}
+.ast-etapes-tete{width:100%;text-align:left;padding:7px 11px;background:none;border:none;color:rgba(245,243,236,.7);font-size:12px;cursor:pointer;font-family:'IBM Plex Sans',system-ui,sans-serif}
+.ast-etape{border-top:1px solid rgba(166,161,129,.12)}
+.ast-etape-tete{width:100%;display:flex;align-items:center;gap:8px;padding:6px 11px;background:none;border:none;color:#F5F3EC;font-size:12.5px;text-align:left;cursor:pointer}
+.ast-etape-tete:disabled{cursor:default}
+.ast-etape-icone{width:18px;flex:none;text-align:center;color:#A6A181;font-family:'IBM Plex Mono',monospace}
+.ast-etape-icone.tourne{animation:astTourne 1s linear infinite;display:inline-block}
+@keyframes astTourne{to{transform:rotate(360deg)}}
+.ast-etape-titre{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ast-etape-resume{flex:none;color:rgba(245,243,236,.55);font-size:11.5px;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ast-etape.err .ast-etape-resume{color:#E39A74}
+.ast-etape-chevron{flex:none;font-size:11px;color:#A6A181;font-family:'IBM Plex Mono',monospace}
+.ast-sql{margin:0;padding:9px 12px;background:#0A0F1A;color:#CFE3C1;font-family:'IBM Plex Mono',monospace;font-size:11.5px;line-height:1.5;white-space:pre-wrap;word-break:break-word;max-height:260px;overflow:auto}
+.ast-carte{border:1px solid rgba(166,161,129,.3);border-radius:12px;background:rgba(245,243,236,.04);overflow:hidden}
+.ast-carte-tete{display:flex;justify-content:space-between;gap:8px;padding:8px 11px;border-bottom:1px solid rgba(166,161,129,.18)}
+.ast-carte-titre{font-weight:600;font-size:12.5px}
+.ast-carte-meta{font-size:11.5px;color:rgba(245,243,236,.55);white-space:nowrap}
+.ast-carte-actions{display:flex;gap:6px;padding:7px 10px;border-top:1px solid rgba(166,161,129,.18)}
+.ast-carte-actions button{padding:5px 10px;border-radius:7px;border:1px solid rgba(245,243,236,.16);background:rgba(245,243,236,.06);color:#F5F3EC;font-size:12px;cursor:pointer}
+.ast-carte-actions button:hover{background:rgba(122,94,168,.3)}
+.ast-table-wrap{overflow:auto;max-height:100%}
+.ast-carte .ast-table-wrap{max-height:230px}
+.ast-table{border-collapse:collapse;width:100%;font-size:12px;font-variant-numeric:tabular-nums}
+.ast-table th{position:sticky;top:0;background:#1A2236;color:rgba(245,243,236,.8);font-weight:600;padding:6px 9px;border-bottom:1px solid rgba(166,161,129,.3);white-space:nowrap;user-select:none}
+.ast-table td{padding:5px 9px;border-bottom:1px solid rgba(245,243,236,.06);white-space:nowrap;max-width:320px;overflow:hidden;text-overflow:ellipsis}
+.ast-table tbody tr:hover td{background:rgba(122,94,168,.12)}
+.ast-vide{padding:10px 12px;font-size:12.5px;color:rgba(245,243,236,.55)}
+.ast-erreur{padding:8px 11px;border-radius:9px;background:rgba(193,104,60,.18);border:1px solid rgba(193,104,60,.45);font-size:12.5px}
+.ast-pied-msg{font-size:11px;color:rgba(245,243,236,.4)}
+.ast-points{display:flex;gap:5px;padding:4px 0}
+.ast-points span{width:7px;height:7px;border-radius:50%;background:#A6A181;animation:astPoint 1.2s infinite ease-in-out}
+.ast-points span:nth-child(2){animation-delay:.15s}.ast-points span:nth-child(3){animation-delay:.3s}
+@keyframes astPoint{0%,80%,100%{opacity:.25;transform:scale(.8)}40%{opacity:1;transform:scale(1)}}
+.ast-saisie{display:flex;gap:8px;align-items:flex-end;padding:10px 12px;border-top:1px solid rgba(166,161,129,.2);background:rgba(11,18,32,.5)}
+.ast-saisie textarea{flex:1;resize:none;min-height:42px;max-height:160px;padding:11px 13px;border-radius:12px;border:1px solid rgba(166,161,129,.35);background:#141C2E;color:#F5F3EC;font-family:'IBM Plex Sans',system-ui,sans-serif;font-size:13.5px;line-height:1.4;outline:none}
+.ast-saisie textarea:focus{border-color:#7A5EA8}
+.ast-envoyer{width:42px;height:42px;flex:none;border-radius:12px;border:none;background:#7A5EA8;color:#fff;font-size:16px;cursor:pointer}
+.ast-envoyer:disabled{opacity:.4;cursor:default}
+.ast-envoyer.stop{background:#C1683C}
+.ast-histo-titre{font-family:'Space Grotesk',system-ui,sans-serif;font-weight:600;font-size:14px}
+.ast-histo{display:flex;justify-content:space-between;gap:10px;text-align:left;padding:9px 11px;border-radius:10px;border:1px solid rgba(166,161,129,.22);background:rgba(245,243,236,.03);color:#F5F3EC;font-size:13px;cursor:pointer}
+.ast-histo small{color:rgba(245,243,236,.5);white-space:nowrap}
+.ast-histo:hover,.ast-histo.actif{background:rgba(122,94,168,.22)}
+.ast-modal-fond{position:fixed;inset:0;z-index:80;background:rgba(5,8,15,.7);display:grid;place-items:center;padding:24px}
+.ast-modal{width:min(1400px,100%);height:min(900px,100%);display:flex;flex-direction:column;gap:10px;padding:16px;border-radius:16px;background:#0F1626;color:#F5F3EC;border:1px solid rgba(166,161,129,.35);font-family:'IBM Plex Sans',system-ui,sans-serif}
+.ast-modal-tete{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.ast-modal .ast-table-wrap{flex:1;border:1px solid rgba(166,161,129,.2);border-radius:10px}
+.ast-modal .ast-table{font-size:12.5px}
+.ast-filtre{padding:8px 11px;border-radius:9px;border:1px solid rgba(166,161,129,.35);background:#141C2E;color:#F5F3EC;font-size:13px;outline:none;max-width:360px}
+.ast-modal-sql summary{cursor:pointer;font-size:12px;color:rgba(245,243,236,.6)}
+.amd{display:flex;flex-direction:column;gap:7px}
+.amd-p{margin:0}
+.amd-h{font-family:'Space Grotesk',system-ui,sans-serif;font-weight:600;margin-top:4px}
+.amd-h1{font-size:17px}.amd-h2{font-size:15.5px}.amd-h3,.amd-h4{font-size:14px;color:#D9D4BC}
+.amd-liste{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:3px}
+.amd-code{font-family:'IBM Plex Mono',monospace;font-size:12px;background:rgba(245,243,236,.09);padding:1px 5px;border-radius:5px}
+.amd-pre{margin:0;padding:10px 12px;border-radius:9px;background:#0A0F1A;font-family:'IBM Plex Mono',monospace;font-size:12px;overflow:auto}
+.amd-lien{color:#C9B6EC;text-decoration:underline}
+.amd-hr{border:none;border-top:1px solid rgba(166,161,129,.25);margin:4px 0}
+.amd-table-wrap{overflow:auto;border:1px solid rgba(166,161,129,.25);border-radius:10px}
+.amd-table{border-collapse:collapse;width:100%;font-size:12.5px;font-variant-numeric:tabular-nums}
+.amd-table th{background:#1A2236;padding:6px 9px;border-bottom:1px solid rgba(166,161,129,.3);font-weight:600;white-space:nowrap}
+.amd-table td{padding:5px 9px;border-bottom:1px solid rgba(245,243,236,.06)}
+@media (max-width:640px){.ast-panneau,.ast-panneau.grand{right:0;bottom:0;width:100vw;height:100dvh;border-radius:0}.ast-lanceur{right:14px;bottom:14px}}
+`
