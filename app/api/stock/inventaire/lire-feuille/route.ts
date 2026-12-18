@@ -48,6 +48,7 @@ import {
   tryParseJsonObject,
   type OpenAIContentPart,
 } from '../../../financement/controle-pieces/_shared'
+import { fetchIA } from '@/lib/ai/claudeCompat' // 18/12/2026 : appels texte basculés vers l'API Claude (OpenAI = audio seulement)
 
 export const runtime = 'nodejs'
 export const maxDuration = 300
@@ -102,7 +103,7 @@ Réponds uniquement avec ce JSON :
 async function lireImage(image: string): Promise<any> {
   const content: OpenAIContentPart[] = [{ type: 'input_text', text: PROMPT }, { type: 'input_image', image_url: image, detail: 'high' }]
   if (!MODELE_SPECIFIQUE) return callOpenAIResponses(content, { maxOutputTokens: 8000 })
-  const res = await fetch('https://api.openai.com/v1/responses', {
+  const res = await fetchIA('https://api.openai.com/v1/responses', {
     method: 'POST',
     headers: { Authorization: `Bearer ${OPENAI_API_KEY}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ model: MODELE_SPECIFIQUE, input: [{ role: 'user', content }], max_output_tokens: 8000 }),

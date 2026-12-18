@@ -5,6 +5,7 @@ import {
   normalizeAssistantBiStructuredFilters,
   type AssistantBiStructuredFilters,
 } from '@/lib/ai/assistantBiStructuredFilters'
+import { fetchIA } from '@/lib/ai/claudeCompat' // 18/12/2026 : appels texte basculés vers l'API Claude (OpenAI = audio seulement)
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -113,7 +114,7 @@ function parseJson(text: string): JsonObject {
 }
 
 async function openAi(messages: Array<{ role: 'system' | 'user'; content: string }>) {
-  const response = await fetch('https://api.openai.com/v1/chat/completions', {
+  const response = await fetchIA('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
     headers: { Authorization: `Bearer ${env('OPENAI_API_KEY')}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ model: MODEL, response_format: { type: 'json_object' }, messages }),
