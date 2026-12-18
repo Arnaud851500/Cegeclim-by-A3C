@@ -104,7 +104,7 @@ export async function POST(req: NextRequest) {
     )
   }
 
-  const corps = (await req.json().catch(() => null)) as { question?: string; historique?: MessageClient[]; conversation_id?: string | null; mode?: string } | null
+  const corps = (await req.json().catch(() => null)) as { question?: string; historique?: MessageClient[]; conversation_id?: string | null; mode?: string; oral?: boolean } | null
   const modele = corps?.mode === 'rapide' ? MODELE_RAPIDE : MODELE
   const question = String(corps?.question || '').trim().slice(0, 20000)
   if (!question) return NextResponse.json({ error: 'Question vide.' }, { status: 400 })
@@ -209,7 +209,18 @@ export async function POST(req: NextRequest) {
           const stream = client.messages.stream({
             model: modele,
             max_tokens: 16000,
-            system: [{ type: 'text', text: systeme, cache_control: { type: 'ephemeral' } }],
+            system: [
+              { type: 'text', text: systeme, cache_control: { type: 'ephemeral' } },
+              ...(corps?.oral
+                ? [
+                    {
+                      type: 'text' as const,
+                      text:
+                        "# Réponse lue à voix haute\nL'utilisateur écoute ta réponse (synthèse vocale) et pose ses questions à l'oral (transcription : des mots peuvent être mal reconnus, interprète au plus probable). Commence par la réponse en une ou deux phrases parlées, naturelles, sans symboles : arrondis les montants (« environ 408 000 euros »), dis les pourcentages en toutes lettres si besoin. Les tableaux et le détail viennent ensuite pour l'écran (ils ne sont pas lus). Reste concis : pas de longue introduction ni de récapitulatif final.",
+                    },
+                  ]
+                : []),
+            ],
             tools: OUTILS,
             thinking: { type: 'adaptive' },
             messages: avecCache(messages),

@@ -10,7 +10,10 @@
 //     tables consultées, requêtes SQL (dépliables) ;
 //   - aperçu des résultats en tableau, plein écran avec tri / filtre,
 //     export Excel et copie ;
-//   - historique des conversations, nouvelle conversation, arrêt.
+//   - historique des conversations, nouvelle conversation, arrêt ;
+//   - VOIX (18/12/2026) : micro avec arrêt au silence, réponse lue au fil de
+//     l'eau, conversation orale continue (le micro se rouvre après la réponse,
+//     se coupe si personne ne parle), bouton 🔊 de lecture automatique.
 // Affiché uniquement pour les comptes de lib/assistant/acces.ts.
 // ============================================================================
 
@@ -18,6 +21,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '@/lib/supabaseClient'
 import { peutUtiliserAssistant } from '@/lib/assistant/acces'
 import Markdown from '@/components/assistant/Markdown'
+import { useVoixAssistant } from '@/components/assistant/useVoixAssistant'
 
 type Tableau = { colonnes: string[]; lignes: Record<string, unknown>[]; nb_lignes: number; tronque: boolean; duree_ms: number }
 
@@ -258,6 +262,29 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
       return 'approfondi'
     }
   })
+  const voix = useVoixAssistant(email)
+  const [erreurVoix, setErreurVoix] = useState<string | null>(null)
+  const conversationOraleRef = useRef(false)
+  const [lectureAuto, setLectureAutoEtat] = useState<boolean>(() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage.getItem('assistantLecture') === '1'
+    } catch {
+      return false
+    }
+  })
+  const basculerLecture = () => {
+    const v = !lectureAuto
+    setLectureAutoEtat(v)
+    if (!v) {
+      voix.arreterLecture()
+      conversationOraleRef.current = false
+    } else voix.debloquer()
+    try {
+      window.localStorage.setItem('assistantLecture', v ? '1' : '0')
+    } catch {
+      /* stockage indisponible */
+    }
+  }
   const setMode = (m: 'rapide' | 'approfondi') => {
     setModeEtat(m)
     try {
@@ -317,9 +344,37 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
       return copie
     })
 
-  async function envoyer(texte?: string) {
+  async function lancerMicro() {
+    voix.debloquer()
+    voix.arreterLecture()
+    setErreurVoix(null)
+    try {
+      const texte = await voix.ecouter()
+      if (texte) {
+        conversationOraleRef.current = true
+        await envoyer(texte, true)
+      } else conversationOraleRef.current = false
+    } catch (e) {
+      conversationOraleRef.current = false
+      setErreurVoix(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  function couperVoix() {
+    conversationOraleRef.current = false
+    voix.annulerEcoute()
+    voix.arreterLecture()
+  }
+
+  async function envoyer(texte?: string, oral = false) {
     const question = (texte ?? saisie).trim()
     if (!question || enCours) return
+    const lire = oral || lectureAuto
+    if (lire) {
+      voix.debloquer()
+      voix.commencerLecture()
+    } else conversationOraleRef.current = false
+    let interrompu = false
     setSaisie('')
     setVueHistorique(false)
     suivreRef.current = true
@@ -344,7 +399,7 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
       const res = await fetch('/api/assistant', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await jeton()}` },
-        body: JSON.stringify({ question, historique, conversation_id: conversationId, mode }),
+        body: JSON.stringify({ question, historique, conversation_id: conversationId, mode, oral: lire }),
         signal: ctrl.signal,
       })
       if (!res.ok || !res.body) {
@@ -375,6 +430,7 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
               break
             case 'texte':
               majDernier((m) => ({ ...m, contenu: m.contenu + String(evt.d || '') }))
+              if (lire) voix.ajouterTexte(String(evt.d || ''))
               break
             case 'outil_debut':
               majDernier((m) => ({
@@ -395,6 +451,7 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
               break
             case 'erreur':
               majDernier((m) => ({ ...m, enCours: false, erreur: String(evt.message || 'Erreur') }))
+              interrompu = true
               break
           }
         }
@@ -402,6 +459,7 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
       majDernier((m) => ({ ...m, enCours: false, etapes: m.etapes.map((e) => ({ ...e, enCours: false })) }))
     } catch (e) {
       const arrete = e instanceof DOMException && e.name === 'AbortError'
+      interrompu = true
       majDernier((m) => ({
         ...m,
         enCours: false,
@@ -412,6 +470,16 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
     } finally {
       setEnCours(false)
       abort.current = null
+    }
+    if (lire) {
+      if (interrompu) {
+        voix.arreterLecture()
+        conversationOraleRef.current = false
+        return
+      }
+      await voix.terminerLecture()
+      // conversation orale : le micro se rouvre après la réponse (il se coupe seul si personne ne parle)
+      if (oral && conversationOraleRef.current) void lancerMicro()
     }
   }
 
@@ -470,10 +538,13 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
               </div>
             </div>
             <div className="ast-tete-actions">
+              <button onClick={basculerLecture} title={lectureAuto ? 'Lecture vocale des réponses : activée' : 'Lecture vocale des réponses : désactivée'} className={lectureAuto ? 'actif' : ''}>
+                {lectureAuto ? '🔊' : '🔇'}
+              </button>
               <button onClick={nouvelleConversation} title="Nouvelle conversation">＋</button>
               <button onClick={() => setVueHistorique((v) => !v)} title="Historique" className={vueHistorique ? 'actif' : ''}>☰</button>
               <button onClick={() => setGrand((g) => !g)} title={grand ? 'Réduire' : 'Agrandir'}>{grand ? '⤡' : '⤢'}</button>
-              <button onClick={() => setOuvert(false)} title="Fermer (Échap)">✕</button>
+              <button onClick={() => { couperVoix(); setOuvert(false) }} title="Fermer (Échap)">✕</button>
             </div>
           </div>
 
@@ -549,7 +620,36 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
               ◆ Approfondi
             </button>
           </div>
+          {(voix.enEcoute || voix.enTranscription || voix.enLecture || erreurVoix) && (
+            <div className={`ast-voix-etat ${erreurVoix ? 'err' : ''}`}>
+              {erreurVoix ? (
+                <span>⚠ {erreurVoix}</span>
+              ) : voix.enEcoute ? (
+                <>
+                  <span className="ast-onde" style={{ transform: `scaleX(${0.15 + voix.niveau * 0.85})` }} />
+                  <span>Je vous écoute… (je m’arrête quand vous vous taisez)</span>
+                  <button onClick={() => voix.finirEcoute()}>Envoyer</button>
+                  <button onClick={couperVoix}>Annuler</button>
+                </>
+              ) : voix.enTranscription ? (
+                <span>Transcription…</span>
+              ) : (
+                <>
+                  <span>🔊 Lecture de la réponse</span>
+                  <button onClick={couperVoix}>Couper la voix</button>
+                </>
+              )}
+            </div>
+          )}
           <div className="ast-saisie">
+            <button
+              className={`ast-micro ${voix.enEcoute ? 'actif' : ''}`}
+              onClick={() => (voix.enEcoute ? voix.finirEcoute() : void lancerMicro())}
+              disabled={enCours || voix.enTranscription}
+              title={voix.enEcoute ? 'Terminer et envoyer' : 'Poser la question à voix haute'}
+            >
+              🎙
+            </button>
             <textarea
               ref={saisieRef}
               value={saisie}
@@ -676,6 +776,15 @@ const CSS = `
 .ast-saisie{display:flex;gap:8px;align-items:flex-end;padding:8px 12px 10px;background:rgba(11,18,32,.5)}
 .ast-saisie textarea{flex:1;resize:none;min-height:42px;max-height:160px;padding:11px 13px;border-radius:12px;border:1px solid rgba(166,161,129,.35);background:#141C2E;color:#F5F3EC;font-family:'IBM Plex Sans',system-ui,sans-serif;font-size:13.5px;line-height:1.4;outline:none}
 .ast-saisie textarea:focus{border-color:#7A5EA8}
+.ast-micro{width:42px;height:42px;flex:none;border-radius:12px;border:1px solid rgba(166,161,129,.4);background:#141C2E;color:#F5F3EC;font-size:17px;cursor:pointer}
+.ast-micro:hover{background:rgba(122,94,168,.25)}
+.ast-micro.actif{background:#C1683C;border-color:#C1683C;animation:astPulse 1.4s ease-in-out infinite}
+.ast-micro:disabled{opacity:.45;cursor:default}
+.ast-voix-etat{display:flex;align-items:center;gap:8px;padding:7px 12px;font-size:12px;color:rgba(245,243,236,.8);background:rgba(122,94,168,.16);border-top:1px solid rgba(166,161,129,.2)}
+.ast-voix-etat.err{background:rgba(193,104,60,.18)}
+.ast-voix-etat button{margin-left:auto;padding:4px 10px;border-radius:7px;border:1px solid rgba(245,243,236,.2);background:rgba(245,243,236,.08);color:#F5F3EC;font-size:11.5px;cursor:pointer}
+.ast-voix-etat button + button{margin-left:0}
+.ast-onde{width:46px;height:8px;border-radius:4px;background:#C1683C;transform-origin:left center;transition:transform .08s linear}
 .ast-envoyer{width:42px;height:42px;flex:none;border-radius:12px;border:none;background:#7A5EA8;color:#fff;font-size:16px;cursor:pointer}
 .ast-envoyer:disabled{opacity:.4;cursor:default}
 .ast-envoyer.stop{background:#C1683C}
