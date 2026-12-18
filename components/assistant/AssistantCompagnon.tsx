@@ -254,12 +254,12 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
   const [enCours, setEnCours] = useState(false)
   const [vueHistorique, setVueHistorique] = useState(false)
   const [pleinEcran, setPleinEcran] = useState<Etape | null>(null)
-  // Rapide = Claude Sonnet (réponses plus vives) ; Approfondi = Claude Opus (analyses complexes)
+  // Rapide = Claude Sonnet (réponses plus vives, défaut depuis le 18/12/2026) ; Approfondi = Claude Opus (analyses complexes)
   const [mode, setModeEtat] = useState<'rapide' | 'approfondi'>(() => {
     try {
-      return typeof window !== 'undefined' && window.localStorage.getItem('assistantMode') === 'rapide' ? 'rapide' : 'approfondi'
+      return typeof window !== 'undefined' && window.localStorage.getItem('assistantModeV2') === 'approfondi' ? 'approfondi' : 'rapide'
     } catch {
-      return 'approfondi'
+      return 'rapide'
     }
   })
   const voix = useVoixAssistant(email)
@@ -288,7 +288,7 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
   const setMode = (m: 'rapide' | 'approfondi') => {
     setModeEtat(m)
     try {
-      window.localStorage.setItem('assistantMode', m)
+      window.localStorage.setItem('assistantModeV2', m)
     } catch {
       /* stockage indisponible */
     }
