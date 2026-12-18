@@ -22,12 +22,13 @@ import { NextRequest, NextResponse } from 'next/server'
 import Anthropic from '@anthropic-ai/sdk'
 import { supabaseAdmin } from '@/lib/supabaseAdmin'
 import { peutUtiliserAssistant } from '@/lib/assistant/acces'
-import { OUTILS, executerOutil, promptSysteme, sommaireMemoire, synchroniserMemoire } from '@/lib/assistant/serveur'
+import { OUTILS, executerOutil, promptSysteme, sommaireMemoire, synchroniserMemoire, schemaTablesCles, type ResultatOutil } from '@/lib/assistant/serveur'
 
 export const runtime = 'nodejs'
 export const maxDuration = 300
 
-const MODELE = process.env.ASSISTANT_MODEL || 'claude-opus-5-5'
+const MODELE = process.env.ASSISTANT_MODEL || 'claude-opus-5-5' // mode « Approfondi »
+const MODELE_RAPIDE = process.env.ASSISTANT_MODEL_RAPIDE || 'claude-sonnet-5-5' // mode « Rapide »
 const TOURS_OUTILS_MAX = 14
 const HISTORIQUE_MAX = 24 // messages précédents renvoyés au modèle
 
@@ -103,7 +104,8 @@ export async function POST(req: NextRequest) {
     )
   }
 
-  const corps = (await req.json().catch(() => null)) as { question?: string; historique?: MessageClient[]; conversation_id?: string | null } | null
+  const corps = (await req.json().catch(() => null)) as { question?: string; historique?: MessageClient[]; conversation_id?: string | null; mode?: string } | null
+  const modele = corps?.mode === 'rapide' ? MODELE_RAPIDE : MODELE
   const question = String(corps?.question || '').trim().slice(0, 20000)
   if (!question) return NextResponse.json({ error: 'Question vide.' }, { status: 400 })
   const historique = (Array.isArray(corps?.historique) ? corps!.historique : [])
@@ -144,6 +146,32 @@ export async function POST(req: NextRequest) {
             .single()
           conversationId = data?.id || null
         }
+        // Historique : relu en base (source de vérité, inclut les requêtes lancées),
+        // le navigateur ne sert que pour une conversation pas encore enregistrée.
+        let historiqueEffectif: MessageClient[] = historique
+        if (conversationId) {
+          const { data: anciens } = await supabaseAdmin
+            .from('assistant_messages')
+            .select('role, contenu, outils, created_at')
+            .eq('conversation_id', conversationId)
+            .order('id', { ascending: false })
+            .limit(HISTORIQUE_MAX)
+          const liste = (anciens || []).reverse()
+          const dernier = liste[liste.length - 1]
+          if (dernier?.role === 'user' && Date.now() - new Date(dernier.created_at).getTime() < 6 * 60 * 1000) {
+            envoyer({ t: 'erreur', message: 'Une réponse est encore en cours dans cette conversation : attendez la fin ou ouvrez une nouvelle conversation (＋).' })
+            return
+          }
+          historiqueEffectif = liste
+            .filter((m) => String(m.contenu || '').trim())
+            .map((m) => {
+              const sqls = (Array.isArray(m.outils) ? m.outils : []).filter((o: { sql?: string }) => o?.sql) as { titre?: string; sql?: string }[]
+              return {
+                role: m.role as 'user' | 'assistant',
+                contenu: sqls.length ? `${m.contenu}\n\n[Requêtes lancées : ${sqls.map((o) => `${o.titre} → ${o.sql}`).join(' | ')}]` : String(m.contenu),
+              }
+            })
+        }
         envoyer({ t: 'conv', id: conversationId })
         if (conversationId) {
           await supabaseAdmin.from('assistant_messages').insert({ conversation_id: conversationId, role: 'user', contenu: question })
@@ -151,23 +179,40 @@ export async function POST(req: NextRequest) {
 
         await synchroniserMemoire(supabaseAdmin, email).catch(() => null)
         const sommaire = await sommaireMemoire(supabaseAdmin)
-        const systeme = promptSysteme(sommaire, email)
+        const schema = await schemaTablesCles(supabaseAdmin)
+        const systeme = promptSysteme(sommaire, email, schema)
 
-        const messages: Anthropic.MessageParam[] = [
-          ...historique.map((m) => ({ role: m.role, content: m.contenu }) as Anthropic.MessageParam),
-          { role: 'user', content: question },
-        ]
+        // messages alternés user / assistant (deux messages de même rôle sont fusionnés)
+        const messages: Anthropic.MessageParam[] = []
+        for (const m of [...historiqueEffectif, { role: 'user' as const, contenu: question }]) {
+          const precedent = messages[messages.length - 1]
+          if (precedent && precedent.role === m.role) precedent.content = `${precedent.content}\n\n${m.contenu}`
+          else messages.push({ role: m.role, content: m.contenu })
+        }
         // l'historique doit commencer par un message utilisateur
         while (messages.length && messages[0].role !== 'user') messages.shift()
 
+        // Cache de prompt glissant : un point de cache sur le dernier bloc du dernier message,
+        // pour que chaque tour d'outils ne repaie pas tout le début de l'échange.
+        const avecCache = (liste: Anthropic.MessageParam[]): Anthropic.MessageParam[] =>
+          liste.map((m, i) => {
+            if (i !== liste.length - 1) return m
+            const blocs: Anthropic.ContentBlockParam[] = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : [...m.content]
+            const d = blocs.length - 1
+            if (d >= 0 && (blocs[d].type === 'text' || blocs[d].type === 'tool_result')) {
+              blocs[d] = { ...blocs[d], cache_control: { type: 'ephemeral' } } as Anthropic.ContentBlockParam
+            }
+            return { ...m, content: blocs } as Anthropic.MessageParam
+          })
+
         for (let tour = 0; tour < TOURS_OUTILS_MAX; tour++) {
           const stream = client.messages.stream({
-            model: MODELE,
+            model: modele,
             max_tokens: 16000,
             system: [{ type: 'text', text: systeme, cache_control: { type: 'ephemeral' } }],
             tools: OUTILS,
             thinking: { type: 'adaptive' },
-            messages,
+            messages: avecCache(messages),
           })
           stream.on('text', (delta: string) => {
             texteFinal += delta
@@ -187,36 +232,44 @@ export async function POST(req: NextRequest) {
             envoyer({ t: 'texte', d: '\n\n' })
           }
 
-          const resultats: Anthropic.ToolResultBlockParam[] = []
-          for (const appel of appels) {
+          const titreOutil = (nom: string, entree: Record<string, unknown>) =>
+            nom === 'requete_sql'
+              ? String(entree.titre || 'Requête')
+              : nom === 'lire_fiches'
+                ? `Lecture mémoire : ${(Array.isArray(entree.slugs) ? entree.slugs : []).join(', ')}`
+                : nom === 'rechercher_memoire'
+                  ? `Recherche mémoire : ${entree.texte}`
+                  : nom === 'catalogue_tables'
+                    ? `Tables${entree.filtre ? ` « ${entree.filtre} »` : ''}${entree.schema ? ` (${entree.schema})` : ''}`
+                    : nom === 'colonnes_table'
+                      ? `Colonnes de ${entree.objet}`
+                      : nom === 'noter_memoire'
+                        ? `Note mémoire : ${entree.sujet}`
+                        : nom
+
+          // Outils d'un même tour lancés en parallèle (plus rapide quand Claude en demande plusieurs)
+          const executions: ResultatOutil[] = await Promise.all(
+            appels.map(async (appel) => {
+              const entree = (appel.input || {}) as Record<string, unknown>
+              envoyer({ t: 'outil_debut', id: appel.id, nom: appel.name, titre: titreOutil(appel.name, entree), sql: appel.name === 'requete_sql' ? String(entree.sql || '') : undefined })
+              const r = await executerOutil(supabaseAdmin, appel.name, entree, email)
+              envoyer({ t: 'outil_fin', id: appel.id, resume: r.resume, erreur: Boolean(r.estErreur), tableau: r.tableau })
+              return r
+            })
+          )
+          const resultats: Anthropic.ToolResultBlockParam[] = appels.map((appel, i) => {
             const entree = (appel.input || {}) as Record<string, unknown>
-            const titre =
-              appel.name === 'requete_sql'
-                ? String(entree.titre || 'Requête')
-                : appel.name === 'lire_fiches'
-                  ? `Lecture mémoire : ${(Array.isArray(entree.slugs) ? entree.slugs : []).join(', ')}`
-                  : appel.name === 'rechercher_memoire'
-                    ? `Recherche mémoire : ${entree.texte}`
-                    : appel.name === 'catalogue_tables'
-                      ? `Tables${entree.filtre ? ` « ${entree.filtre} »` : ''}${entree.schema ? ` (${entree.schema})` : ''}`
-                      : appel.name === 'colonnes_table'
-                        ? `Colonnes de ${entree.objet}`
-                        : appel.name === 'noter_memoire'
-                          ? `Note mémoire : ${entree.sujet}`
-                          : appel.name
-            envoyer({ t: 'outil_debut', id: appel.id, nom: appel.name, titre, sql: appel.name === 'requete_sql' ? String(entree.sql || '') : undefined })
-            const r = await executerOutil(supabaseAdmin, appel.name, entree, email)
-            envoyer({ t: 'outil_fin', id: appel.id, resume: r.resume, erreur: Boolean(r.estErreur), tableau: r.tableau })
+            const r = executions[i]
             journalOutils.push({
               nom: appel.name,
-              titre,
+              titre: titreOutil(appel.name, entree),
               sql: appel.name === 'requete_sql' ? entree.sql : undefined,
               resume: r.resume,
               erreur: Boolean(r.estErreur),
               nb_lignes: r.tableau?.nb_lignes,
             })
-            resultats.push({ type: 'tool_result', tool_use_id: appel.id, content: r.pourModele, is_error: r.estErreur || undefined })
-          }
+            return { type: 'tool_result', tool_use_id: appel.id, content: r.pourModele, is_error: r.estErreur || undefined }
+          })
           messages.push({ role: 'user', content: resultats })
 
           if (tour === TOURS_OUTILS_MAX - 1) {
@@ -233,7 +286,7 @@ export async function POST(req: NextRequest) {
             role: 'assistant',
             contenu: texteFinal,
             outils: journalOutils,
-            modele: MODELE,
+            modele,
             tokens_entree: tokensEntree,
             tokens_sortie: tokensSortie,
             duree_ms: duree,
@@ -252,7 +305,7 @@ export async function POST(req: NextRequest) {
         if (conversationId) {
           await supabaseAdmin
             .from('assistant_messages')
-            .insert({ conversation_id: conversationId, role: 'assistant', contenu: texteFinal + `\n\n[Erreur : ${message}]`, outils: journalOutils, modele: MODELE })
+            .insert({ conversation_id: conversationId, role: 'assistant', contenu: texteFinal + `\n\n[Erreur : ${message}]`, outils: journalOutils, modele })
             .then(() => null, () => null)
         }
       } finally {

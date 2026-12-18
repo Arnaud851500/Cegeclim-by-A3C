@@ -250,6 +250,22 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
   const [enCours, setEnCours] = useState(false)
   const [vueHistorique, setVueHistorique] = useState(false)
   const [pleinEcran, setPleinEcran] = useState<Etape | null>(null)
+  // Rapide = Claude Sonnet (réponses plus vives) ; Approfondi = Claude Opus (analyses complexes)
+  const [mode, setModeEtat] = useState<'rapide' | 'approfondi'>(() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage.getItem('assistantMode') === 'rapide' ? 'rapide' : 'approfondi'
+    } catch {
+      return 'approfondi'
+    }
+  })
+  const setMode = (m: 'rapide' | 'approfondi') => {
+    setModeEtat(m)
+    try {
+      window.localStorage.setItem('assistantMode', m)
+    } catch {
+      /* stockage indisponible */
+    }
+  }
   const abort = useRef<AbortController | null>(null)
   const finRef = useRef<HTMLDivElement | null>(null)
   const saisieRef = useRef<HTMLTextAreaElement | null>(null)
@@ -328,7 +344,7 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
       const res = await fetch('/api/assistant', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await jeton()}` },
-        body: JSON.stringify({ question, historique, conversation_id: conversationId }),
+        body: JSON.stringify({ question, historique, conversation_id: conversationId, mode }),
         signal: ctrl.signal,
       })
       if (!res.ok || !res.body) {
@@ -524,6 +540,15 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
             </div>
           )}
 
+          <div className="ast-mode">
+            <span>Mode</span>
+            <button className={mode === 'rapide' ? 'actif' : ''} onClick={() => setMode('rapide')} disabled={enCours} title="Claude Sonnet : réponses plus rapides, idéal pour les questions courantes">
+              ⚡ Rapide
+            </button>
+            <button className={mode === 'approfondi' ? 'actif' : ''} onClick={() => setMode('approfondi')} disabled={enCours} title="Claude Opus : analyses plus poussées, un peu plus lent">
+              ◆ Approfondi
+            </button>
+          </div>
           <div className="ast-saisie">
             <textarea
               ref={saisieRef}
@@ -644,7 +669,11 @@ const CSS = `
 .ast-points span{width:7px;height:7px;border-radius:50%;background:#A6A181;animation:astPoint 1.2s infinite ease-in-out}
 .ast-points span:nth-child(2){animation-delay:.15s}.ast-points span:nth-child(3){animation-delay:.3s}
 @keyframes astPoint{0%,80%,100%{opacity:.25;transform:scale(.8)}40%{opacity:1;transform:scale(1)}}
-.ast-saisie{display:flex;gap:8px;align-items:flex-end;padding:10px 12px;border-top:1px solid rgba(166,161,129,.2);background:rgba(11,18,32,.5)}
+.ast-mode{border-top:1px solid rgba(166,161,129,.2);background:rgba(11,18,32,.5);display:flex;align-items:center;gap:6px;padding:8px 12px 0;font-size:11.5px;color:rgba(245,243,236,.55)}
+.ast-mode button{padding:4px 10px;border-radius:999px;border:1px solid rgba(245,243,236,.16);background:transparent;color:rgba(245,243,236,.75);font-size:11.5px;cursor:pointer}
+.ast-mode button.actif{background:#7A5EA8;border-color:#7A5EA8;color:#fff}
+.ast-mode button:disabled{opacity:.6;cursor:default}
+.ast-saisie{display:flex;gap:8px;align-items:flex-end;padding:8px 12px 10px;background:rgba(11,18,32,.5)}
 .ast-saisie textarea{flex:1;resize:none;min-height:42px;max-height:160px;padding:11px 13px;border-radius:12px;border:1px solid rgba(166,161,129,.35);background:#141C2E;color:#F5F3EC;font-family:'IBM Plex Sans',system-ui,sans-serif;font-size:13.5px;line-height:1.4;outline:none}
 .ast-saisie textarea:focus{border-color:#7A5EA8}
 .ast-envoyer{width:42px;height:42px;flex:none;border-radius:12px;border:none;background:#7A5EA8;color:#fff;font-size:16px;cursor:pointer}

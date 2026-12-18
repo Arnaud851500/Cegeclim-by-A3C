@@ -97,10 +97,54 @@ export async function sommaireMemoire(sb: SupabaseClient) {
   return (data || []) as { slug: string; titre: string; description: string; source: string }[]
 }
 
+// ── Schéma des tables clés (mis dans le prompt système, en cache 1 h) ──────
+// Évite à Claude plusieurs allers-retours « colonnes_table » sur les questions
+// courantes (CA, commandes, stock, appro, promesses).
+
+const TABLES_CLES = [
+  'facture_lignes',
+  'activite_lignes',
+  'activite_entete',
+  'devis_lignes',
+  'ref_tiers',
+  'ref_collaborateurs',
+  'ref_articles',
+  'sage.bdcf',
+  'sage.stock_depot',
+  'v_portefeuille_couverture_stock',
+  'v_cdc_promesses_interdites',
+  'v_appro_cdf_lignes',
+  'v_retards_paiement_actuel',
+]
+let schemaCache: { texte: string; a: number } | null = null
+
+export async function schemaTablesCles(sb: SupabaseClient) {
+  if (schemaCache && Date.now() - schemaCache.a < 3600_000) return schemaCache.texte
+  const lignes = await Promise.all(
+    TABLES_CLES.map(async (t) => {
+      const { data } = await sb.rpc('assistant_colonnes', { p_objet: t })
+      const cols = ((data || []) as { schema_nom: string; objet: string; colonne: string; type_donnee: string }[]).filter(
+        (c) => t.includes('.') || c.schema_nom === 'public'
+      )
+      if (!cols.length) return ''
+      return `- ${cols[0].schema_nom}.${cols[0].objet} : ${cols.map((c) => c.colonne).join(', ')}`
+    })
+  )
+  const texte = lignes.filter(Boolean).join('\n')
+  schemaCache = { texte, a: Date.now() }
+  return texte
+}
+
 // ── Prompt système ──────────────────────────────────────────────────────────
 
-export function promptSysteme(sommaire: { slug: string; titre: string; description: string }[], email: string) {
+const FICHES_INTEGREES = ['regles-gestion', 'architecture-pipeline', 'pieges-techniques']
+
+export function promptSysteme(sommaire: { slug: string; titre: string; description: string }[], email: string, schema = '') {
   const contexte = MEMOIRE_FICHES.find((f) => f.slug === 'contexte-cegeclim')?.contenu || ''
+  const integrees = FICHES_INTEGREES.map((slug) => MEMOIRE_FICHES.find((f) => f.slug === slug))
+    .filter(Boolean)
+    .map((f) => `## ${f!.titre}\n${f!.contenu}`)
+    .join('\n\n')
   const aujourdhui = new Intl.DateTimeFormat('fr-FR', {
     timeZone: 'Europe/Paris',
     weekday: 'long',
@@ -122,7 +166,13 @@ ${contexte}
 Les règles métier, choix d'écrans et décisions d'Arnaud sont rangés en fiches. Sommaire (slug — titre : description) :
 ${sommaire.map((f) => `- ${f.slug} — ${f.titre} : ${f.description}`).join('\n')}
 
-Ouvre les fiches utiles avec lire_fiches (ou cherche avec rechercher_memoire) AVANT de répondre à une question qui touche une règle, un écran ou un calcul. Les fiches regles-gestion, architecture-pipeline et pieges-techniques sont souvent utiles pour écrire une requête juste.
+Ouvre les fiches utiles avec lire_fiches (ou cherche avec rechercher_memoire) AVANT de répondre à une question qui touche une règle, un écran ou un calcul. Les trois fiches ci-dessous sont déjà intégrées : ne les relis pas.
+
+${integrees}
+
+# Tables clés (colonnes)
+${schema}
+Pour ces tables, n'appelle pas colonnes_table : les colonnes sont ci-dessus. Pour les autres, utilise catalogue_tables / colonnes_table.
 
 # Données
 - Tu as un accès en LECTURE SEULE à la base Supabase (schémas public, sage, blg) via requete_sql. Tu ne peux rien modifier.
@@ -131,6 +181,8 @@ Ouvre les fiches utiles avec lire_fiches (ou cherche avec rechercher_memoire) AV
 - Requêtes efficaces : filtre sur les dates, agrège côté SQL, limite les colonnes. Délai maximum 25 s par requête.
 - Chaque requête est affichée à l'utilisateur avec son résultat en tableau (aperçu, tri, export Excel). Donne à chaque requête un titre court et parlant (« CDC à livrer en janvier par agence »). Tu n'as donc pas besoin de recopier tout le tableau : commente les chiffres clés. Un petit tableau markdown de synthèse (≤ 15 lignes) reste bienvenu.
 - Si une requête échoue, lis l'erreur, corrige et relance (au besoin en vérifiant les colonnes).
+- Rapidité : quand plusieurs lectures ou requêtes sont indépendantes, demande-les toutes dans le même tour (elles s'exécutent en parallèle). Vise peu d'allers-retours : une requête de contrôle au plus, puis la requête de réponse.
+- sage.bdcf (CDF SAGE non réceptionnées, al_doctype '12') : les quantités et montants de la ligne sont le reste à recevoir ; al_dodatelivr est un texte « JJ/MM/AAAA hh:mm:ss ».
 - Ne donne jamais un chiffre que tu n'as pas lu dans les données ou dans la mémoire. Dis-le quand une donnée manque.
 
 # Réponse
