@@ -12,6 +12,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type Anthropic from '@anthropic-ai/sdk'
 import { MEMOIRE_EMPREINTE, MEMOIRE_FICHES } from '@/lib/assistant/memoireData'
+import { fichesInterdites, objetReserve, peutNoterMemoire } from '@/lib/assistant/acces'
 
 export const LIGNES_MAX_CLIENT = 2000 // lignes renvoyées au navigateur (aperçu + export Excel)
 const LIGNES_MAX_MODELE = 80 // lignes montrées à Claude (le reste est résumé)
@@ -140,6 +141,8 @@ export async function schemaTablesCles(sb: SupabaseClient) {
 const FICHES_INTEGREES = ['regles-gestion', 'architecture-pipeline', 'pieges-techniques']
 
 export function promptSysteme(sommaire: { slug: string; titre: string; description: string }[], email: string, schema = '', leger = false) {
+  const reservees = fichesInterdites(email)
+  sommaire = sommaire.filter((f) => !reservees.includes(f.slug))
   const contexte = MEMOIRE_FICHES.find((f) => f.slug === 'contexte-cegeclim')?.contenu || ''
   // mode Léger : prompt allégé (les fiches restent accessibles par lire_fiches)
   const integrees = (leger ? ['regles-gestion'] : FICHES_INTEGREES).map((slug) => MEMOIRE_FICHES.find((f) => f.slug === slug))
@@ -303,14 +306,17 @@ export async function executerOutil(
         const texte = String(entree.texte || '').trim()
         const { data, error } = await sb.rpc('assistant_memoire_rechercher', { p_texte: texte, p_limite: 8 })
         if (error) throw new Error(error.message)
-        const lignes = (data || []) as { slug: string; titre: string; description: string }[]
+        const lignes = ((data || []) as { slug: string; titre: string; description: string }[]).filter((l) => !fichesInterdites(email).includes(l.slug))
         return {
           pourModele: lignes.length ? lignes.map((l) => `- ${l.slug} — ${l.titre} : ${l.description}`).join('\n') : 'Aucune fiche trouvée.',
           resume: `${lignes.length} fiche(s) trouvée(s)`,
         }
       }
       case 'lire_fiches': {
-        const slugs = (Array.isArray(entree.slugs) ? entree.slugs : []).map(String).slice(0, 8)
+        const slugs = (Array.isArray(entree.slugs) ? entree.slugs : [])
+          .map(String)
+          .filter((sl) => !fichesInterdites(email).includes(sl))
+          .slice(0, 8)
         const { data, error } = await sb.from('assistant_memoire').select('slug, titre, contenu, updated_at').in('slug', slugs)
         if (error) throw new Error(error.message)
         const fiches = (data || []) as { slug: string; titre: string; contenu: string; updated_at: string }[]
@@ -329,7 +335,9 @@ export async function executerOutil(
           p_schema: entree.schema ? String(entree.schema) : null,
         })
         if (error) throw new Error(error.message)
-        const lignes = (data || []) as { schema_nom: string; objet: string; type_objet: string; lignes_estimees: number; commentaire: string | null }[]
+        const lignes = ((data || []) as { schema_nom: string; objet: string; type_objet: string; lignes_estimees: number; commentaire: string | null }[]).filter(
+          (l) => !objetReserve(l.objet, email)
+        )
         return {
           pourModele: tronquerPourModele(
             lignes.map((l) => `${l.schema_nom}.${l.objet} (${l.type_objet}, ~${l.lignes_estimees} l.)${l.commentaire ? ' — ' + l.commentaire.slice(0, 160) : ''}`).join('\n') ||
@@ -340,6 +348,7 @@ export async function executerOutil(
       }
       case 'colonnes_table': {
         const objet = String(entree.objet || '').trim()
+        if (objetReserve(objet, email)) return { pourModele: `Accès refusé : « ${objet} » est réservé.`, estErreur: true, resume: 'données réservées' }
         const { data, error } = await sb.rpc('assistant_colonnes', { p_objet: objet })
         if (error) throw new Error(error.message)
         const lignes = (data || []) as { schema_nom: string; objet: string; colonne: string; type_donnee: string }[]
@@ -355,6 +364,14 @@ export async function executerOutil(
       }
       case 'requete_sql': {
         const sql = String(entree.sql || '')
+        const reserve = objetReserve(sql, email)
+        if (reserve) {
+          return {
+            pourModele: `Accès refusé : les données « ${reserve}* » sont réservées et ne sont pas accessibles pour ${email}. Dis-le simplement à l'utilisateur, sans chercher à les obtenir autrement.`,
+            estErreur: true,
+            resume: 'données réservées',
+          }
+        }
         const max = Math.min(Math.max(Number(entree.max_lignes) || 500, 1), LIGNES_MAX_CLIENT)
         const { data, error } = await sb.rpc('assistant_sql_lecture', { p_sql: sql, p_max_lignes: max })
         if (error) {
@@ -373,6 +390,9 @@ export async function executerOutil(
         }
       }
       case 'noter_memoire': {
+        if (!peutNoterMemoire(email)) {
+          return { pourModele: "Seul Arnaud peut enrichir la mémoire collective : propose à l'utilisateur de lui transmettre la règle.", estErreur: true, resume: 'réservé à Arnaud' }
+        }
         const sujet = String(entree.sujet || '').trim()
         const fait = String(entree.fait || '').trim()
         if (!sujet || !fait) throw new Error('Sujet et fait obligatoires')

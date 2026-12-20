@@ -209,3 +209,14 @@ grant execute on function public.assistant_colonnes(text) to service_role;
 -- 20261218b : assistant_sql_lecture en une seule passe (json pour garder l'ordre des colonnes) — appliquée en prod
 -- 20261218c : empreinte de la mémoire embarquée
 alter table public.assistant_memoire_sync add column if not exists empreinte text;
+
+-- 20261219 : coût réel par réponse
+alter table public.assistant_messages
+  add column if not exists tokens_cache_lecture int,
+  add column if not exists tokens_cache_ecriture int,
+  add column if not exists cout_usd numeric(10,4);
+
+-- 20261220 : l'assistant (service_role) lit le schéma BLG
+grant usage on schema blg to service_role;
+grant select on all tables in schema blg to service_role;
+alter default privileges in schema blg grant select on tables to service_role;
