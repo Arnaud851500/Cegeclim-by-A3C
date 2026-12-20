@@ -34,6 +34,7 @@ type Etape = {
   erreur?: boolean
   enCours: boolean
   tableau?: Tableau
+  final?: boolean
 }
 
 type Message = {
@@ -65,14 +66,6 @@ const SUGGESTIONS = [
   'Explique-moi la règle de calcul de l’encours client',
 ]
 
-const ICONES: Record<string, string> = {
-  requete_sql: '⌗',
-  lire_fiches: '❖',
-  rechercher_memoire: '⌕',
-  catalogue_tables: '☰',
-  colonnes_table: '▤',
-  noter_memoire: '✎',
-}
 
 async function jeton() {
   const { data } = await supabase.auth.getSession()
@@ -205,39 +198,6 @@ function CarteResultat({ etape, onAgrandir }: { etape: Etape; onAgrandir: () => 
           </>
         )}
       </div>
-    </div>
-  )
-}
-
-function EtapeLigne({ etape }: { etape: Etape }) {
-  const [ouvert, setOuvert] = useState(false)
-  return (
-    <div className={`ast-etape ${etape.erreur ? 'err' : ''}`}>
-      <button className="ast-etape-tete" onClick={() => setOuvert((o) => !o)} disabled={!etape.sql}>
-        <span className={`ast-etape-icone ${etape.enCours ? 'tourne' : ''}`}>{etape.enCours ? '◌' : ICONES[etape.nom] || '•'}</span>
-        <span className="ast-etape-titre">{etape.titre}</span>
-        {etape.resume && <span className="ast-etape-resume">{etape.erreur ? '⚠ ' : ''}{etape.resume}</span>}
-        {etape.sql && <span className="ast-etape-chevron">{ouvert ? '▾' : '▸'} SQL</span>}
-      </button>
-      {ouvert && etape.sql && <pre className="ast-sql">{etape.sql}</pre>}
-    </div>
-  )
-}
-
-function Etapes({ etapes, enCours }: { etapes: Etape[]; enCours?: boolean }) {
-  // ouvert pendant la recherche, replié ensuite s'il y a beaucoup d'étapes, sauf choix de l'utilisateur
-  const [choix, setChoix] = useState<boolean | null>(null)
-  const ouvert = choix ?? (Boolean(enCours) || etapes.length <= 3)
-  const setOuvert = (f: (o: boolean) => boolean) => setChoix(f(ouvert))
-  if (!etapes.length) return null
-  const nbSql = etapes.filter((e) => e.nom === 'requete_sql').length
-  return (
-    <div className="ast-etapes">
-      <button className="ast-etapes-tete" onClick={() => setOuvert((o) => !o)}>
-        {ouvert ? '▾' : '▸'} {enCours ? 'Recherche en cours' : 'Étapes'} · {etapes.length} action{etapes.length > 1 ? 's' : ''}
-        {nbSql ? ` dont ${nbSql} requête${nbSql > 1 ? 's' : ''} Supabase` : ''}
-      </button>
-      {ouvert && etapes.map((e) => <EtapeLigne key={e.id} etape={e} />)}
     </div>
   )
 }
@@ -431,6 +391,11 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
             case 'conv':
               if (evt.id) setConversationId(String(evt.id))
               break
+            case 'tour':
+              // nouveau tour : un texte provisoire écrit avant des recherches est effacé
+              majDernier((m) => (m.contenu ? { ...m, contenu: '' } : m))
+              if (lire) voix.commencerLecture()
+              break
             case 'texte':
               majDernier((m) => ({ ...m, contenu: m.contenu + String(evt.d || '') }))
               if (lire) voix.ajouterTexte(String(evt.d || ''))
@@ -445,7 +410,7 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
               majDernier((m) => ({
                 ...m,
                 etapes: m.etapes.map((e) =>
-                  e.id === evt.id ? { ...e, enCours: false, resume: String(evt.resume || ''), erreur: Boolean(evt.erreur), tableau: evt.tableau as Tableau | undefined } : e
+                  e.id === evt.id ? { ...e, enCours: false, resume: String(evt.resume || ''), erreur: Boolean(evt.erreur), final: Boolean(evt.final), tableau: evt.tableau as Tableau | undefined } : e
                 ),
               }))
               break
@@ -604,13 +569,20 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
                   <div key={i} className="ast-msg-user">{m.contenu}</div>
                 ) : (
                   <div key={i} className="ast-msg-assistant">
-                    <Etapes etapes={m.etapes} enCours={m.enCours} />
+                    {/* 20/12/2026 (Arnaud) : ni réflexions ni requêtes d'exploration à l'écran ; seulement la réponse et les tableaux des requêtes finales */}
                     {m.etapes
-                      .filter((e) => e.tableau)
+                      .filter((e) => e.tableau && e.final)
                       .map((e) => (
                         <CarteResultat key={`c-${e.id}`} etape={e} onAgrandir={() => setPleinEcran(e)} />
                       ))}
-                    {m.contenu ? <Markdown texte={m.contenu} /> : m.enCours ? <div className="ast-points"><span /><span /><span /></div> : null}
+                    {m.contenu ? (
+                      <Markdown texte={m.contenu} />
+                    ) : m.enCours ? (
+                      <div className="ast-attente">
+                        <div className="ast-points"><span /><span /><span /></div>
+                        <span>{m.etapes.length ? 'Je consulte les données…' : 'Je réfléchis…'}</span>
+                      </div>
+                    ) : null}
                     {m.erreur && <div className="ast-erreur">⚠ {m.erreur}</div>}
                     {!m.enCours && m.duree_ms ? (
                       <div className="ast-pied-msg">
@@ -782,6 +754,7 @@ const CSS = `
 .ast-vide{padding:10px 12px;font-size:12.5px;color:rgba(245,243,236,.55)}
 .ast-erreur{padding:8px 11px;border-radius:9px;background:rgba(193,104,60,.18);border:1px solid rgba(193,104,60,.45);font-size:12.5px}
 .ast-pied-msg{font-size:11px;color:rgba(245,243,236,.4)}
+.ast-attente{display:flex;align-items:center;gap:10px;font-size:12.5px;color:rgba(245,243,236,.6)}
 .ast-points{display:flex;gap:5px;padding:4px 0}
 .ast-points span{width:7px;height:7px;border-radius:50%;background:#A6A181;animation:astPoint 1.2s infinite ease-in-out}
 .ast-points span:nth-child(2){animation-delay:.15s}.ast-points span:nth-child(3){animation-delay:.3s}

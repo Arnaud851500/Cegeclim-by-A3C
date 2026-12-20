@@ -183,8 +183,9 @@ Pour ces tables, n'appelle pas colonnes_table : les colonnes sont ci-dessus. Pou
 - Quand tu ne connais pas une table, utilise catalogue_tables puis colonnes_table avant d'écrire la requête. Ne devine pas les noms de colonnes.
 - Préfère les vues et tables métier existantes (activite_lignes, facture_lignes, devis_lignes, ref_tiers, ref_collaborateurs, v_portefeuille_couverture_stock, sage.stock_depot, sage.bdcf…) aux tables brutes.
 - Requêtes efficaces : filtre sur les dates, agrège côté SQL, limite les colonnes. Délai maximum 25 s par requête.
-- Chaque requête est affichée à l'utilisateur avec son résultat en tableau (aperçu, tri, export Excel). Donne à chaque requête un titre court et parlant (« CDC à livrer en janvier par agence »). Tu n'as donc pas besoin de recopier tout le tableau : commente les chiffres clés. Un petit tableau markdown de synthèse (≤ 15 lignes) reste bienvenu.
+- Les requêtes marquées resultat_final sont affichées à l'utilisateur en tableau (aperçu, tri, export Excel). Donne à chaque requête un titre court et parlant (« CDC à livrer en janvier par agence »). Tu n'as donc pas besoin de recopier tout le tableau : commente les chiffres clés. Un petit tableau markdown de synthèse (≤ 15 lignes) reste bienvenu.
 - Si une requête échoue, lis l'erreur, corrige et relance (au besoin en vérifiant les colonnes).
+- N'écris AUCUN texte avant d'avoir fini tes recherches : appelle directement les outils, puis rédige la réponse en une fois. L'utilisateur ne voit ni tes étapes ni tes requêtes d'exploration, seulement ta réponse finale et les tableaux des requêtes marquées resultat_final (mets false sur les requêtes de contrôle ou d'exploration).
 - Rapidité : quand plusieurs lectures ou requêtes sont indépendantes, demande-les toutes dans le même tour (elles s'exécutent en parallèle). Vise peu d'allers-retours : une requête de contrôle au plus, puis la requête de réponse.
 - sage.bdcf (CDF SAGE non réceptionnées, al_doctype '12') : les quantités et montants de la ligne sont le reste à recevoir ; al_dodatelivr est un texte « JJ/MM/AAAA hh:mm:ss ».
 - Ne donne jamais un chiffre que tu n'as pas lu dans les données ou dans la mémoire. Dis-le quand une donnée manque.
@@ -250,6 +251,11 @@ export const OUTILS: Anthropic.Tool[] = [
         titre: { type: 'string', description: 'Titre court et métier du résultat, affiché à l’utilisateur' },
         sql: { type: 'string' },
         max_lignes: { type: 'integer', description: 'Lignes maximum (défaut 500, max 2000)' },
+        resultat_final: {
+          type: 'boolean',
+          description:
+            'true (défaut) si ce résultat porte la réponse et doit être montré à l’utilisateur ; false pour une requête d’exploration ou de contrôle (fraîcheur, test de colonnes, vérification), qui ne sera pas affichée.',
+        },
       },
       required: ['titre', 'sql'],
     },

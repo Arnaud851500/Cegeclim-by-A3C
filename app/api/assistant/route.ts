@@ -238,6 +238,10 @@ export async function POST(req: NextRequest) {
             ...(leger ? {} : { thinking: { type: 'adaptive' as const } }),
             messages: avecCache(messages),
           })
+          // 20/12/2026 (Arnaud) : seul le texte de la réponse finale est conservé ;
+          // un texte écrit avant un tour d'outils est provisoire et effacé à l'écran.
+          envoyer({ t: 'tour' })
+          texteFinal = ''
           stream.on('text', (delta: string) => {
             texteFinal += delta
             envoyer({ t: 'texte', d: delta })
@@ -259,11 +263,6 @@ export async function POST(req: NextRequest) {
           messages.push({ role: 'assistant', content: reponse.content })
           if (reponse.stop_reason !== 'tool_use' || appels.length === 0) break
 
-          // séparation visuelle entre deux passages de texte
-          if (texteFinal && !texteFinal.endsWith('\n')) {
-            texteFinal += '\n\n'
-            envoyer({ t: 'texte', d: '\n\n' })
-          }
 
           const titreOutil = (nom: string, entree: Record<string, unknown>) =>
             nom === 'requete_sql'
@@ -286,7 +285,15 @@ export async function POST(req: NextRequest) {
               const entree = (appel.input || {}) as Record<string, unknown>
               envoyer({ t: 'outil_debut', id: appel.id, nom: appel.name, titre: titreOutil(appel.name, entree), sql: appel.name === 'requete_sql' ? String(entree.sql || '') : undefined })
               const r = await executerOutil(supabaseAdmin, appel.name, entree, email)
-              envoyer({ t: 'outil_fin', id: appel.id, resume: r.resume, erreur: Boolean(r.estErreur), tableau: r.tableau })
+              // le tableau n'est montré que pour les requêtes qui portent la réponse (resultat_final ≠ false)
+              envoyer({
+                t: 'outil_fin',
+                id: appel.id,
+                resume: r.resume,
+                erreur: Boolean(r.estErreur),
+                final: appel.name === 'requete_sql' && entree.resultat_final !== false && !r.estErreur,
+                tableau: r.tableau,
+              })
               return r
             })
           )
@@ -300,6 +307,7 @@ export async function POST(req: NextRequest) {
               resume: r.resume,
               erreur: Boolean(r.estErreur),
               nb_lignes: r.tableau?.nb_lignes,
+              final: appel.name === 'requete_sql' && entree.resultat_final !== false && !r.estErreur,
             })
             return { type: 'tool_result', tool_use_id: appel.id, content: r.pourModele, is_error: r.estErreur || undefined }
           })
