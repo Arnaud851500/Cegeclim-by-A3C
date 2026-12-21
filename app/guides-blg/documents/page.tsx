@@ -14,14 +14,18 @@
 //  - recherche sur les noms de documents et de dossiers, tous niveaux confondus.
 // Droits : lecture can_guides_blg (peut_lire_guides_blg) ; administration
 //   (peut_gerer_guides_blg) : masquer / afficher le bloc, état de la synchronisation.
+// 21/12/2026 (b) : espace Quiz — chaque quiz terminé est enregistré (score, réponses,
+//   durée) et le bouton « 📊 Résultats » ouvre le panneau des résultats
+//   (components/guides/QuizResultats.tsx, migration 20261221b_guides_blg_quiz_resultats.sql).
 // Migration : 20261221a_guides_blg_espaces_documents.sql
 // ============================================================================
 
-import React, { Suspense, useEffect, useMemo, useState } from 'react'
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { supabase } from '@/lib/supabaseClient'
 import { themed, tc } from '@/lib/theme'
 import { GUIDES_BUCKET, GUIDES_URL_TTL, formatTaille } from '@/lib/guidesBlg'
+import { ResultatsQuiz, enregistrerResultatQuiz, injecterPontQuiz, lireMessageQuiz } from '@/components/guides/QuizResultats'
 
 type EspaceRow = {
   espace: string
@@ -151,6 +155,8 @@ function DocumentsContenu() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [recherche, setRecherche] = useState('')
+  const [voirResultats, setVoirResultats] = useState(false)
+  const [versionRes, setVersionRes] = useState(0)
 
   useEffect(() => {
     let active = true
@@ -236,8 +242,15 @@ function DocumentsContenu() {
             {espace?.sous_titre ?? 'Documents BLG'} — synchronisés depuis le dossier OneDrive « {titre} », arborescence comprise.
           </p>
         </div>
+        {espaceId === 'quiz' && (
+          <button type="button" style={voirResultats ? s.btnPrimary : s.btn} onClick={() => setVoirResultats((v) => !v)}>
+            📊 {voirResultats ? 'Masquer les résultats' : 'Résultats'}
+          </button>
+        )}
         <button type="button" style={s.btn} onClick={() => router.push('/guides-blg')}>← Guide utilisateur BLG</button>
       </div>
+
+      {espaceId === 'quiz' && voirResultats && <ResultatsQuiz quizChemin={null} version={versionRes} />}
 
       {error && <div style={s.error}>{error}</div>}
 
@@ -255,7 +268,12 @@ function DocumentsContenu() {
       )}
 
       {docOuvert ? (
-        <Lecteur doc={docOuvert} onRetour={() => (docs.length === 1 ? router.push('/guides-blg') : aller({ doc: null }))} />
+        <Lecteur
+          doc={docOuvert}
+          quiz={espaceId === 'quiz'}
+          onResultat={() => setVersionRes((v) => v + 1)}
+          onRetour={() => (docs.length === 1 ? router.push('/guides-blg') : aller({ doc: null }))}
+        />
       ) : (
         <>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginBottom: 12 }}>
@@ -368,7 +386,9 @@ function CarteDoc({ doc, onOpen, avecDossier }: { doc: DocRow; onOpen: () => voi
 }
 
 // ── Lecteur ────────────────────────────────────────────────────────────────
-function Lecteur({ doc, onRetour }: { doc: DocRow; onRetour: () => void }) {
+function Lecteur({ doc, onRetour, quiz = false, onResultat }: { doc: DocRow; onRetour: () => void; quiz?: boolean; onResultat?: () => void }) {
+  const cadreQuiz = useRef<HTMLIFrameElement | null>(null)
+  const [enregistrement, setEnregistrement] = useState<{ ok: boolean; texte: string } | null>(null)
   const [urls, setUrls] = useState<{ key: string; voir: string | null; telecharger: string | null; html: string | null; texte: string | null; error: string | null } | null>(null)
   const [pleinEcran, setPleinEcran] = useState(false)
   const key = doc.storage_path
@@ -398,6 +418,27 @@ function Lecteur({ doc, onRetour }: { doc: DocRow; onRetour: () => void }) {
       active = false
     }
   }, [doc.storage_path, doc.nom, key, mode])
+
+  // Quiz : résultat transmis par le pont injecté dans la page (écran « Votre score »).
+  useEffect(() => {
+    if (!quiz || mode !== 'html') return
+    const surMessage = (e: MessageEvent) => {
+      if (!cadreQuiz.current || e.source !== cadreQuiz.current.contentWindow) return
+      const r = lireMessageQuiz(e.data)
+      if (!r) return
+      const version = doc.storage_path.split('/').pop()?.replace(/\.[^.]+$/, '') ?? null
+      void enregistrerResultatQuiz(doc.chemin, version, r).then((err) => {
+        setEnregistrement(
+          err
+            ? { ok: false, texte: `Résultat non enregistré : ${err}` }
+            : { ok: true, texte: `Résultat enregistré : ${r.score} / ${r.total}.` },
+        )
+        if (!err) onResultat?.()
+      })
+    }
+    window.addEventListener('message', surMessage)
+    return () => window.removeEventListener('message', surMessage)
+  }, [quiz, mode, doc.chemin, doc.storage_path, onResultat])
 
   useEffect(() => {
     if (!pleinEcran) return
@@ -430,8 +471,9 @@ function Lecteur({ doc, onRetour }: { doc: DocRow; onRetour: () => void }) {
     else if (mode === 'html' && pret.html !== null)
       contenu = (
         <iframe
+          ref={cadreQuiz}
           title={doc.nom}
-          srcDoc={pret.html}
+          srcDoc={quiz ? injecterPontQuiz(pret.html) : pret.html}
           sandbox="allow-scripts allow-forms allow-popups allow-modals"
           style={{ width: '100%', height: hauteur, minHeight: 480, border: 0, display: 'block', background: '#ffffff' }}
         />
@@ -474,6 +516,11 @@ function Lecteur({ doc, onRetour }: { doc: DocRow; onRetour: () => void }) {
         </button>
       </div>
       {pret?.error && <div style={s.error}>{pret.error}</div>}
+      {quiz && mode === 'html' && (
+        <div style={enregistrement && !enregistrement.ok ? s.error : s.info}>
+          {enregistrement ? enregistrement.texte : 'Votre résultat sera enregistré à la fin du quiz (écran « Votre score »).'}
+        </div>
+      )}
       {mode === 'office' && pret?.voir && (
         <div style={{ ...s.muted, marginBottom: 6 }}>Aperçu par la visionneuse Office en ligne — en cas d’affichage vide, utilisez « Télécharger ».</div>
       )}
