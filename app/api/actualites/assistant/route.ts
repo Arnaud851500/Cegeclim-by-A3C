@@ -323,7 +323,7 @@ export async function POST(req: NextRequest) {
       method: 'POST',
       headers: { Authorization: `Bearer ${OPENAI_API_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ model: OPENAI_MODEL, input: [{ role: 'user', content }], max_output_tokens: 16000 }),
-    })
+    }, 'actualites/assistant')
     const data = await res.json().catch(() => null)
     if (!res.ok) {
       const msg = String(data?.error?.message || `Erreur OpenAI (${res.status}).`)

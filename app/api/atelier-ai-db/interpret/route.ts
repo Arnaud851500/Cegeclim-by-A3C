@@ -383,7 +383,7 @@ Retourne strictement ce JSON :
         },
       ],
     }),
-  })
+  }, 'atelier-ai-db/interpret')
 
   const payload: unknown = await response.json().catch(() => ({}))
   if (!response.ok) {

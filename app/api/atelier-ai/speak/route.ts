@@ -64,7 +64,7 @@ export async function POST(req: NextRequest) {
         response_format: 'mp3',
         speed: vitesseFinale,
       }),
-    })
+    }, 'atelier-ai/speak')
 
     if (!res.ok || !res.body) {
       const detail = await res.text().catch(() => '')

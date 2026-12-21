@@ -394,7 +394,7 @@ ${question}
         instructions: systemContext,
         input: userContext,
       }),
-    })
+    }, 'atelier-ai')
 
     const data = await response.json().catch(() => null)
 

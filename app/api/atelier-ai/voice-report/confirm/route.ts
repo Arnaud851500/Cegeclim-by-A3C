@@ -40,7 +40,7 @@ async function transcrireAudio(file: File): Promise<string> {
     method: 'POST',
     headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
     body: form,
-  })
+  }, 'atelier-ai/voice-report/confirm')
 
   if (!res.ok) throw new Error(`Transcription de la confirmation échouée (${res.status})`)
   const data = await res.json()

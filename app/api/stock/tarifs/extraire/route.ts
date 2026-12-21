@@ -127,7 +127,7 @@ ${texte}`
       method: 'POST',
       headers: { Authorization: `Bearer ${OPENAI_API_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ model: OPENAI_MODEL, input: [{ role: 'user', content: [{ type: 'input_text', text: prompt }] }], max_output_tokens: 16000 }),
-    })
+    }, 'stock/tarifs/extraire')
     const data = await res.json().catch(() => null)
     if (!res.ok) {
       const msg = data?.error?.message || `Erreur OpenAI (${res.status}).`

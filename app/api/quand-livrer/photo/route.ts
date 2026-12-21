@@ -53,7 +53,7 @@ Réponds uniquement avec ce JSON : {"lignes": [{"ref": "…", "qte": 1, "designa
     const content: OpenAIContentPart[] = [{ type: 'input_text', text: prompt }]
     for (const url of images) content.push({ type: 'input_image', image_url: url, detail: 'high' })
 
-    const data = await callOpenAIResponses(content, { maxOutputTokens: 6000 })
+    const data = await callOpenAIResponses(content, { maxOutputTokens: 6000, source: 'quand-livrer/photo' })
     const parsed = tryParseJsonObject(extractOutputText(data))
     if (!parsed) return NextResponse.json({ error: 'La lecture de l’image a échoué. Réessayez avec une photo plus nette.' }, { status: 502 })
 

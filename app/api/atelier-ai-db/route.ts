@@ -118,7 +118,7 @@ async function openAi(messages: Array<{ role: 'system' | 'user'; content: string
     method: 'POST',
     headers: { Authorization: `Bearer ${env('OPENAI_API_KEY')}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ model: MODEL, response_format: { type: 'json_object' }, messages }),
-  })
+  }, 'atelier-ai-db')
   const payload = await response.json().catch(() => ({})) as JsonObject
   if (!response.ok) throw new Error(payload?.error?.message || `Erreur OpenAI ${response.status}`)
   return parseJson(payload?.choices?.[0]?.message?.content || '{}')

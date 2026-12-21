@@ -138,7 +138,7 @@ async function transcrireAudio(file: File): Promise<string> {
     method: 'POST',
     headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
     body: form,
-  })
+  }, 'atelier-ai/voice-report')
 
   if (!res.ok) {
     const detail = await res.text().catch(() => '')
@@ -207,7 +207,7 @@ Si une échéance est évoquée en relatif ("la semaine prochaine", "vendredi"..
       ],
       response_format: { type: 'json_object' },
     }),
-  })
+  }, 'atelier-ai/voice-report')
 
   if (!res.ok) {
     const detail = await res.text().catch(() => '')

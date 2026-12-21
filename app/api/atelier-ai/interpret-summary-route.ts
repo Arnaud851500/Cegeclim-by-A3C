@@ -99,7 +99,7 @@ export async function POST(req: NextRequest) {
           { role: 'user', content: userContent },
         ],
       }),
-    })
+    }, 'atelier-ai')
 
     if (!res.ok) {
       const detail = await res.text().catch(() => '')

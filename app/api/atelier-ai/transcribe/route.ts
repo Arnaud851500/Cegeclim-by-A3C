@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
       method: 'POST',
       headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
       body: openaiForm,
-    })
+    }, 'atelier-ai/transcribe')
 
     if (!res.ok) {
       const detail = await res.text().catch(() => '')

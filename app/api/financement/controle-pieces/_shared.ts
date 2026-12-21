@@ -204,7 +204,7 @@ export class AiRouteError extends Error {
   }
 }
 
-export async function callOpenAIResponses(content: OpenAIContentPart[], opts?: { maxOutputTokens?: number }) {
+export async function callOpenAIResponses(content: OpenAIContentPart[], opts?: { maxOutputTokens?: number; source?: string }) {
   if (!OPENAI_API_KEY) {
     throw new AiRouteError("La relecture automatique n'est pas configurée sur ce serveur (clé OpenAI manquante).", 500, 'not_configured')
   }
@@ -219,7 +219,7 @@ export async function callOpenAIResponses(content: OpenAIContentPart[], opts?: {
       input: [{ role: 'user', content }],
       ...(opts?.maxOutputTokens ? { max_output_tokens: opts.maxOutputTokens } : {}),
     }),
-  })
+  }, opts?.source || 'financement/controle-pieces')
   const data = await res.json().catch(() => null)
   if (!res.ok) {
     const rawMessage = data?.error?.message || `Erreur OpenAI (${res.status}).`

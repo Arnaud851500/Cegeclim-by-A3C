@@ -184,9 +184,10 @@ function reponseJson(status: number, corps: unknown) {
 /**
  * Remplace fetch() pour les appels OpenAI « texte ». Voir l'en-tête du fichier.
  */
-export async function fetchIA(url: string, init?: RequestInit): Promise<Response> {
-  // 21/12/2026 : chaque appel est noté dans ia_usage (écran Admin « Consommation IA »)
-  const source = sourceDepuisPile()
+export async function fetchIA(url: string, init?: RequestInit, sourceAppel?: string): Promise<Response> {
+  // 21/12/2026 : chaque appel est noté dans ia_usage (écran Admin « Consommation IA ») ;
+  // la fonctionnalité est passée par la route (la pile d'appels ne la donne pas en production)
+  const source = sourceAppel || sourceDepuisPile()
   const debut = Date.now()
   if (url.includes('/v1/audio/transcriptions') || url.includes('/v1/audio/speech')) return fetchAudioJournalise(url, init, source, debut)
 
