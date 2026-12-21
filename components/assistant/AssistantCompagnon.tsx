@@ -21,6 +21,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '@/lib/supabaseClient'
 import { peutUtiliserAssistant } from '@/lib/assistant/acces'
 import Markdown from '@/components/assistant/Markdown'
+import GraphiqueAssistant from '@/components/assistant/GraphiqueAssistant'
+import type { Graphique } from '@/lib/assistant/serveur'
 import { useVoixAssistant } from '@/components/assistant/useVoixAssistant'
 
 type Tableau = { colonnes: string[]; lignes: Record<string, unknown>[]; nb_lignes: number; tronque: boolean; duree_ms: number }
@@ -35,6 +37,7 @@ type Etape = {
   enCours: boolean
   tableau?: Tableau
   final?: boolean
+  graphique?: Graphique
 }
 
 type Message = {
@@ -244,6 +247,7 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
   const [enCours, setEnCours] = useState(false)
   const [vueHistorique, setVueHistorique] = useState(false)
   const [pleinEcran, setPleinEcran] = useState<Etape | null>(null)
+  const [grapheEcran, setGrapheEcran] = useState<Graphique | null>(null)
   // grande fenêtre : tableau affiché dans la colonne de droite (par défaut le dernier de la conversation)
   const [selectionId, setSelectionId] = useState<string | null>(null)
   // Léger = Claude Haiku (défaut depuis le 19/12/2026, très économique) ; Rapide = Sonnet ; Approfondi = Opus
@@ -355,13 +359,14 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.key === 'Escape') {
-        if (pleinEcran) setPleinEcran(null)
+        if (grapheEcran) setGrapheEcran(null)
+        else if (pleinEcran) setPleinEcran(null)
         else if (ouvert && !enCours) setOuvert(false)
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [ouvert, enCours, pleinEcran])
+  }, [ouvert, enCours, pleinEcran, grapheEcran])
 
   const majDernier = (f: (m: Message) => Message) =>
     setMessages((prev) => {
@@ -477,7 +482,7 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
               majDernier((m) => ({
                 ...m,
                 etapes: m.etapes.map((e) =>
-                  e.id === evt.id ? { ...e, enCours: false, resume: String(evt.resume || ''), erreur: Boolean(evt.erreur), final: Boolean(evt.final), tableau: evt.tableau as Tableau | undefined } : e
+                  e.id === evt.id ? { ...e, enCours: false, resume: String(evt.resume || ''), erreur: Boolean(evt.erreur), final: Boolean(evt.final), tableau: evt.tableau as Tableau | undefined, graphique: evt.graphique as Graphique | undefined } : e
                 ),
               }))
               break
@@ -715,6 +720,11 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
                             <CarteResultat key={`c-${e.id}`} etape={e} onAgrandir={() => setPleinEcran(e)} />
                           )
                         )}
+                      {m.etapes
+                        .filter((e) => e.graphique)
+                        .map((e) => (
+                          <GraphiqueAssistant key={`g-${e.id}`} g={e.graphique!} hauteur={grand ? 360 : 260} onAgrandir={() => setGrapheEcran(e.graphique!)} />
+                        ))}
                       {m.contenu ? (
                         <Markdown texte={m.contenu} />
                       ) : m.enCours ? (
@@ -847,6 +857,20 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
         </div>
       )}
 
+      {grapheEcran && (
+        <div className="ast-modal-fond" onClick={() => setGrapheEcran(null)}>
+          <div className="ast-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="ast-modal-tete">
+              <div className="ast-titre">{grapheEcran.titre}</div>
+              <div className="ast-tete-actions">
+                <button onClick={() => setGrapheEcran(null)}>✕</button>
+              </div>
+            </div>
+            <GraphiqueAssistant g={grapheEcran} hauteur={Math.max(360, Math.round((typeof window !== 'undefined' ? window.innerHeight : 800) * 0.68))} />
+          </div>
+        </div>
+      )}
+
       {pleinEcran?.tableau && (
         <div className="ast-modal-fond" onClick={() => setPleinEcran(null)}>
           <div className="ast-modal" onClick={(e) => e.stopPropagation()}>
@@ -958,6 +982,14 @@ const CSS = `
 .ast-etape.err .ast-etape-resume{color:#E39A74}
 .ast-etape-chevron{flex:none;font-size:11px;color:#A6A181;font-family:'IBM Plex Mono',monospace}
 .ast-sql{margin:0;padding:9px 12px;background:#0A0F1A;color:#CFE3C1;font-family:'IBM Plex Mono',monospace;font-size:11.5px;line-height:1.5;white-space:pre-wrap;word-break:break-word;max-height:260px;overflow:auto}
+.ast-graphique{border:1px solid rgba(166,161,129,.3);border-radius:12px;background:rgba(245,243,236,.03);padding:10px 10px 8px;margin:4px 0 10px;min-width:0}
+.ast-graphique-tete{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px}
+.ast-graphique-titre{font-size:13.5px;font-weight:600;color:#F5F3EC}
+.ast-graphique .ast-carte-actions{padding:0;border:none}
+.ast-graphique-axes{font-size:11px;color:#A6A181;margin:0 0 4px 4px}
+.ast-graphique-legende{display:flex;gap:14px;justify-content:center;font-size:11.5px;color:#A6A181;margin-top:4px}
+.ast-graphique-legende i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.ast-graphique .recharts-wrapper:focus,.ast-graphique svg:focus{outline:none}
 .ast-carte{border:1px solid rgba(166,161,129,.3);border-radius:12px;background:rgba(245,243,236,.04);overflow:hidden}
 .ast-carte-tete{display:flex;justify-content:space-between;gap:8px;padding:8px 11px;border-bottom:1px solid rgba(166,161,129,.18)}
 .ast-carte-titre{font-weight:600;font-size:12.5px}

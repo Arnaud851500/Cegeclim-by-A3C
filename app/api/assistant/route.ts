@@ -273,8 +273,8 @@ export async function POST(req: NextRequest) {
 
 
           const titreOutil = (nom: string, entree: Record<string, unknown>) =>
-            nom === 'requete_sql'
-              ? String(entree.titre || 'Requête')
+            nom === 'requete_sql' || nom === 'graphique'
+              ? String(entree.titre || (nom === 'graphique' ? 'Graphique' : 'Requête'))
               : nom === 'lire_fiches'
                 ? `Lecture mémoire : ${(Array.isArray(entree.slugs) ? entree.slugs : []).join(', ')}`
                 : nom === 'rechercher_memoire'
@@ -301,6 +301,7 @@ export async function POST(req: NextRequest) {
                 erreur: Boolean(r.estErreur),
                 final: appel.name === 'requete_sql' && entree.resultat_final !== false && !r.estErreur,
                 tableau: r.tableau,
+                graphique: r.graphique,
               })
               return r
             })
@@ -321,6 +322,7 @@ export async function POST(req: NextRequest) {
                 appel.name === 'requete_sql' && entree.resultat_final !== false && !r.estErreur && r.tableau
                   ? { ...r.tableau, lignes: r.tableau.lignes.slice(0, LIGNES_HISTORIQUE_MAX), tronque: r.tableau.tronque || r.tableau.lignes.length > LIGNES_HISTORIQUE_MAX }
                   : undefined,
+              graphique: r.graphique,
             })
             return { type: 'tool_result', tool_use_id: appel.id, content: r.pourModele, is_error: r.estErreur || undefined }
           })

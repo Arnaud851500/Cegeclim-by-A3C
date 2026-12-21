@@ -5,7 +5,7 @@
 //   - synchroniserMemoire() : aligne la table assistant_memoire sur les fiches
 //     embarquées (lib/assistant/memoireData.ts), une fois par empreinte ;
 //   - OUTILS / executerOutil() : outils donnés à Claude (mémoire, catalogue,
-//     colonnes, requête SQL en lecture seule, note dans la mémoire) ;
+//     colonnes, requête SQL en lecture seule, graphique, note dans la mémoire) ;
 //   - promptSysteme() : contexte métier + sommaire de la mémoire.
 // ============================================================================
 
@@ -184,6 +184,7 @@ Pour ces tables, n'appelle pas colonnes_table : les colonnes sont ci-dessus. Pou
 - Préfère les vues et tables métier existantes (activite_lignes, facture_lignes, devis_lignes, ref_tiers, ref_collaborateurs, v_portefeuille_couverture_stock, sage.stock_depot, sage.bdcf…) aux tables brutes.
 - Requêtes efficaces : filtre sur les dates, agrège côté SQL, limite les colonnes. Délai maximum 25 s par requête.
 - Les requêtes marquées resultat_final sont affichées à l'utilisateur en tableau (aperçu, tri, export Excel). Donne à chaque requête un titre court et parlant (« CDC à livrer en janvier par agence »). Tu n'as donc pas besoin de recopier tout le tableau : commente les chiffres clés. Un petit tableau markdown de synthèse (≤ 15 lignes) reste bienvenu.
+- GRAPHIQUES : tu peux dessiner avec l'outil graphique (cascade/bridge, barres, courbes, aires, camembert). Dès que l'utilisateur demande un graphique, un bridge, une cascade, une évolution ou une répartition, lance d'abord la requête, puis appelle graphique avec les chiffres lus. Ne dessine JAMAIS de graphique en texte ou en caractères. Pour un bridge : type cascade, une seule série, la valeur de départ et la valeur d'arrivée en absolu (premier et dernier libellés), les écarts signés entre les deux.
 - Si une requête échoue, lis l'erreur, corrige et relance (au besoin en vérifiant les colonnes).
 - N'écris AUCUN texte avant d'avoir fini tes recherches : appelle directement les outils, puis rédige la réponse en une fois. L'utilisateur ne voit ni tes étapes ni tes requêtes d'exploration, seulement ta réponse finale et les tableaux des requêtes marquées resultat_final (mets false sur les requêtes de contrôle ou d'exploration).
 - Rapidité : quand plusieurs lectures ou requêtes sont indépendantes, demande-les toutes dans le même tour (elles s'exécutent en parallèle). Vise peu d'allers-retours : une requête de contrôle au plus, puis la requête de réponse.
@@ -198,6 +199,19 @@ Pour ces tables, n'appelle pas colonnes_table : les colonnes sont ci-dessus. Pou
 - Markdown simple : titres courts, listes, gras, tableaux.
 - Si la question est ambiguë et qu'un mauvais choix changerait la réponse, pose une question courte ; sinon prends l'hypothèse la plus raisonnable et dis laquelle.
 - Utilise noter_memoire seulement quand l'utilisateur te demande explicitement de retenir une règle ou une décision.`
+}
+
+export const TYPES_GRAPHIQUE = ['cascade', 'barres', 'barres_horizontales', 'barres_empilees', 'courbes', 'aires', 'camembert'] as const
+export type TypeGraphique = (typeof TYPES_GRAPHIQUE)[number]
+export type Graphique = {
+  type: TypeGraphique
+  titre: string
+  libelles: string[]
+  series: { nom: string; valeurs: number[] }[]
+  totaux?: number[] // cascade : index des barres de total (départ, sous-totaux, arrivée)
+  unite?: string
+  axe_x?: string
+  axe_y?: string
 }
 
 // ── Outils ──────────────────────────────────────────────────────────────────
@@ -261,6 +275,45 @@ export const OUTILS: Anthropic.Tool[] = [
     },
   },
   {
+    name: 'graphique',
+    description:
+      "Affiche un graphique dans la réponse (cascade / bridge, barres, barres horizontales, barres empilées, courbes, aires, camembert), à partir de chiffres déjà lus avec requete_sql. À utiliser dès que l'utilisateur demande un graphique, un bridge, une cascade, une évolution ou une répartition, et chaque fois qu'un visuel rend la réponse plus claire. Les valeurs doivent être des nombres (pas de texte formaté).",
+    input_schema: {
+      type: 'object',
+      properties: {
+        titre: { type: 'string', description: 'Titre court et métier du graphique' },
+        type: {
+          type: 'string',
+          enum: [...TYPES_GRAPHIQUE],
+          description:
+            "cascade = bridge de départ à arrivée (une seule série : valeurs de départ et d'arrivée en absolu, écarts intermédiaires signés) ; barres / barres_horizontales / barres_empilees / courbes / aires = une ou plusieurs séries par libellé ; camembert = une seule série de parts positives",
+        },
+        libelles: { type: 'array', items: { type: 'string' }, description: 'Libellés de l’axe des catégories (ou des étapes de la cascade), dans l’ordre d’affichage', maxItems: 120 },
+        series: {
+          type: 'array',
+          maxItems: 8,
+          items: {
+            type: 'object',
+            properties: {
+              nom: { type: 'string' },
+              valeurs: { type: 'array', items: { type: 'number' }, description: 'Une valeur par libellé, même ordre' },
+            },
+            required: ['nom', 'valeurs'],
+          },
+        },
+        totaux: {
+          type: 'array',
+          items: { type: 'integer' },
+          description: 'Cascade uniquement : index (à partir de 0) des barres qui sont des totaux absolus (départ, sous-totaux, arrivée). Par défaut : la première et la dernière.',
+        },
+        unite: { type: 'string', description: 'Unité des valeurs : "€", "k€", "%", "unités"…' },
+        axe_x: { type: 'string', description: 'Titre de l’axe des catégories (facultatif)' },
+        axe_y: { type: 'string', description: 'Titre de l’axe des valeurs (facultatif)' },
+      },
+      required: ['titre', 'type', 'libelles', 'series'],
+    },
+  },
+  {
     name: 'noter_memoire',
     description:
       'Ajoute une règle ou une décision dans la mémoire collective (fiche notée par l’assistant). À utiliser uniquement sur demande explicite de l’utilisateur (« retiens que… », « note que… »).',
@@ -280,6 +333,7 @@ export type ResultatOutil = {
   estErreur?: boolean
   // données pour l'interface
   tableau?: { colonnes: string[]; lignes: Record<string, unknown>[]; nb_lignes: number; tronque: boolean; duree_ms: number }
+  graphique?: Graphique
   resume: string
 }
 
@@ -298,6 +352,35 @@ function slugifier(texte: string) {
       .replace(/^-+|-+$/g, '')
       .slice(0, 60)
   )
+}
+
+// Contrôle du graphique demandé par Claude : types, longueurs, nombres finis
+function validerGraphique(entree: Record<string, unknown>): Graphique {
+  const type = String(entree.type || '') as TypeGraphique
+  if (!TYPES_GRAPHIQUE.includes(type)) throw new Error(`Type de graphique inconnu : ${type}. Types possibles : ${TYPES_GRAPHIQUE.join(', ')}`)
+  const libelles = (Array.isArray(entree.libelles) ? entree.libelles : []).map((l) => String(l ?? ''))
+  if (libelles.length === 0) throw new Error('libelles est vide')
+  if (libelles.length > 120) throw new Error('120 libellés au maximum : regroupe les plus petits (« Autres »)')
+  const seriesBrutes = Array.isArray(entree.series) ? entree.series : []
+  if (seriesBrutes.length === 0) throw new Error('series est vide')
+  if (seriesBrutes.length > 8) throw new Error('8 séries au maximum')
+  const series = seriesBrutes.map((s, i) => {
+    const o = (s || {}) as Record<string, unknown>
+    const valeurs = (Array.isArray(o.valeurs) ? o.valeurs : []).map((v) => (typeof v === 'number' ? v : Number(String(v).replace(/\s/g, '').replace(',', '.'))))
+    if (valeurs.length !== libelles.length) throw new Error(`La série ${i + 1} a ${valeurs.length} valeur(s) pour ${libelles.length} libellé(s)`)
+    if (valeurs.some((v) => !Number.isFinite(v))) throw new Error(`La série ${i + 1} contient une valeur non numérique`)
+    return { nom: String(o.nom || `Série ${i + 1}`), valeurs }
+  })
+  if ((type === 'cascade' || type === 'camembert') && series.length !== 1) throw new Error(`Un graphique ${type} prend une seule série`)
+  if (type === 'camembert' && series[0].valeurs.some((v) => v < 0)) throw new Error('Un camembert ne prend que des valeurs positives')
+  let totaux: number[] | undefined
+  if (type === 'cascade') {
+    const t = (Array.isArray(entree.totaux) ? entree.totaux : [0, libelles.length - 1]).map(Number)
+    totaux = [...new Set(t.filter((i) => Number.isInteger(i) && i >= 0 && i < libelles.length))].sort((a, b) => a - b)
+    if (totaux.length === 0) totaux = [0, libelles.length - 1]
+  }
+  const texte = (v: unknown) => (v === undefined || v === null || v === '' ? undefined : String(v))
+  return { type, titre: String(entree.titre || 'Graphique'), libelles, series, totaux, unite: texte(entree.unite), axe_x: texte(entree.axe_x), axe_y: texte(entree.axe_y) }
 }
 
 export async function executerOutil(
@@ -393,6 +476,14 @@ export async function executerOutil(
           ),
           tableau: r,
           resume: `${r.nb_lignes} ligne(s)${r.tronque ? '+' : ''} · ${r.duree_ms} ms`,
+        }
+      }
+      case 'graphique': {
+        const g = validerGraphique(entree)
+        return {
+          pourModele: `Graphique « ${g.titre} » affiché à l'utilisateur (${g.type}, ${g.libelles.length} point(s)). Ne le redessine pas en texte : commente seulement les chiffres clés.`,
+          resume: `Graphique · ${g.libelles.length} point(s)`,
+          graphique: g,
         }
       }
       case 'noter_memoire': {
