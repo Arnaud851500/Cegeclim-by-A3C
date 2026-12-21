@@ -220,3 +220,6 @@ alter table public.assistant_messages
 grant usage on schema blg to service_role;
 grant select on all tables in schema blg to service_role;
 alter default privileges in schema blg grant select on tables to service_role;
+
+-- 20261221_consommation_ia (appliquée en prod) : table ia_usage, peut_voir_consommation_ia(), get_consommation_ia(p_jours),
+-- reprise de l'historique de l'assistant. Voir app/admin/consommation-ia et lib/ai/usage.ts.

@@ -134,7 +134,7 @@ async function transcrireAudio(file: File): Promise<string> {
   form.append('model', 'gpt-4o-mini-transcribe')
   form.append('language', 'fr')
 
-  const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+  const res = await fetchIA('https://api.openai.com/v1/audio/transcriptions', {
     method: 'POST',
     headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
     body: form,

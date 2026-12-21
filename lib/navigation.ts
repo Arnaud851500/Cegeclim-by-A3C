@@ -58,6 +58,8 @@
 // bloc Projet BLG (can_projetblg). Migration 20261029d_portefeuille_blg_sage.sql.
 // ÉVOLUTION (2026-12-14) : « Encours clients BLG » (/controle-sage-blg/encours-clients), bloc Projet BLG
 // (can_projetblg). Migrations 20261214_encours_client_blg.sql et 20261214b_encours_client_blg_rpc.sql.
+// ÉVOLUTION (2026-12-21) : « Consommation IA » (/admin/consommation-ia, can_autorisation) ajouté au bloc Admin —
+// journal ia_usage des appels Claude et OpenAI (voix), migration 20261221_consommation_ia.
 // ÉVOLUTION (2026-11-16) : « Requêteur » (/admin/requeteur, can_autorisation) ajouté au bloc Admin —
 // requêtes métier à la volée avec alerte de requête lourde et export Excel (migration 20261116c_requeteur_metier.sql).
 // ÉVOLUTION (2026-12-04) : « Démarrage BLG – tickets » (/demarrage-blg) ajouté au bloc Projet BLG,
@@ -398,6 +400,7 @@ export const NAV_BLOCS: NavBloc[] = [
       { label: 'Planification des jobs', path: '/admin/planification', activeLabel: 'Job scheduling', accessKey: 'can_autorisation', description: 'Planification des synchronisations et recalculs.' },
       { label: 'Performance des extractions', path: '/admin/performance-extraction', activeLabel: 'Performance des extractions', accessKey: 'can_superuser', description: 'Durée des exports SAGE (TSE) par lancement, historique et journal d’exécution.' },
       { label: 'Requêteur', path: '/admin/requeteur', activeLabel: 'Requêteur', accessKey: 'can_autorisation', description: 'Construire une liste à la volée (documents, factures, devis, clients, stock), la trier, la filtrer et l’exporter sur Excel.' },
+      { label: 'Consommation IA', path: '/admin/consommation-ia', activeLabel: 'Consommation IA', accessKey: 'can_autorisation', description: 'Utilisation et coût des API Claude et OpenAI (voix) : par jour, par modèle, par fonctionnalité et par utilisateur.' },
       { label: 'Flux de données', path: '/admin/flux-donnees', activeLabel: 'Flux de données', accessKey: 'can_autorisation', description: 'Schéma des sources, de Supabase et des blocs du compagnon, avec l’état de chaque synchronisation.' },
       { label: 'Cycle de synchronisation', path: '/cycle-synchronisation', activeLabel: 'Cycle Synchronisation data', accessKey: 'can_superuser', description: 'État et historique des cycles de synchronisation SAGE → Supabase.' },
       { label: 'MAJ retards paiement', path: '/retards-paiement', activeLabel: 'Retards de paiements', accessKey: 'can_paiement', description: 'Intégration du fichier des retards de paiemnets.' },

@@ -22,6 +22,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import Anthropic from '@anthropic-ai/sdk'
 import { supabaseAdmin } from '@/lib/supabaseAdmin'
 import { peutUtiliserAssistant } from '@/lib/assistant/acces'
+import { journaliserIA } from '@/lib/ai/usage'
 import { OUTILS, executerOutil, promptSysteme, sommaireMemoire, synchroniserMemoire, schemaTablesCles, type ResultatOutil } from '@/lib/assistant/serveur'
 
 export const runtime = 'nodejs'
@@ -321,6 +322,18 @@ export async function POST(req: NextRequest) {
         }
 
         const duree = Date.now() - debut
+        void journaliserIA({
+          fournisseur: 'anthropic',
+          source: 'assistant',
+          modele,
+          email,
+          tokens_entree: tokensEntree - tokensCacheLecture - tokensCacheEcriture,
+          tokens_sortie: tokensSortie,
+          tokens_cache_lecture: tokensCacheLecture,
+          tokens_cache_ecriture: tokensCacheEcriture,
+          cout_usd: coutUsd,
+          duree_ms: duree,
+        })
         if (conversationId) {
           await supabaseAdmin.from('assistant_messages').insert({
             conversation_id: conversationId,
