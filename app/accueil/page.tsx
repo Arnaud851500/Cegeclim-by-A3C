@@ -16,7 +16,7 @@
 // default_landing_page = /accueil sur les profils (écran Autorisations).
 // ============================================================================
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type React from 'react'
 import { useRouter } from 'next/navigation'
 import { useAccess } from '@/components/AccessContext'
@@ -294,8 +294,11 @@ export default function AccueilPage() {
 
             <div style={styles.panelBody}>
               {openBloc.pages.map((page, index) => (
+                <Fragment key={page.path}>
+                {page.section && page.section !== openBloc.pages[index - 1]?.section ? (
+                  <div style={styles.panelSection}>{page.section}</div>
+                ) : null}
                 <button
-                  key={page.path}
                   type="button"
                   className="cgcBlocPage"
                   onClick={() => goTo(page)}
@@ -310,6 +313,7 @@ export default function AccueilPage() {
                   </span>
                   <span style={styles.panelPageChevron} aria-hidden="true">›</span>
                 </button>
+                </Fragment>
               ))}
             </div>
           </div>
@@ -544,6 +548,17 @@ const styles: Record<string, React.CSSProperties> = themed({
     transition: 'background 0.14s ease, border-color 0.14s ease',
   },
 
+  panelSection: {
+    fontFamily: 'var(--font-mono)',
+    fontSize: 11,
+    fontWeight: 700,
+    letterSpacing: '0.12em',
+    textTransform: 'uppercase',
+    color: '#C9B98B',
+    padding: '14px 6px 6px',
+    borderBottom: '1px solid rgba(201,185,139,0.25)',
+    marginBottom: 4,
+  },
   panelPageIndex: {
     width: 34,
     height: 34,

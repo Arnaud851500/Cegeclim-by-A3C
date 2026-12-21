@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import type React from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabaseClient'
@@ -349,9 +349,11 @@ function NavigationTree({
                   <div style={styles.treePages}>
                     {bloc.pages.map((page, index) => {
                       const active = activeEntry?.page.path === page.path && activeEntry.bloc.id === bloc.id
+                      const intertitre = page.section && page.section !== bloc.pages[index - 1]?.section
                       return (
+                        <Fragment key={`${bloc.id}-${page.path}`}>
+                        {intertitre ? <div style={styles.treeSection}>{page.section}</div> : null}
                         <button
-                          key={`${bloc.id}-${page.path}`}
                           type="button"
                           className="cgcTreePage"
                           aria-current={active ? 'page' : undefined}
@@ -364,6 +366,7 @@ function NavigationTree({
                           <span style={styles.treePageIndex}>{index + 1}</span>
                           <span style={styles.treePageLabel}>{page.label}</span>
                         </button>
+                        </Fragment>
                       )
                     })}
                   </div>
@@ -3037,6 +3040,15 @@ const styles: Record<string, React.CSSProperties> = themed({
     fontWeight: 700,
   },
 
+  treeSection: {
+    fontFamily: 'var(--font-mono)',
+    fontSize: 9.5,
+    fontWeight: 700,
+    letterSpacing: '0.12em',
+    textTransform: 'uppercase',
+    color: '#C9B98B',
+    padding: '8px 10px 3px',
+  },
   treePageIndex: {
     fontFamily: 'var(--font-mono)',
     fontSize: 10.5,
