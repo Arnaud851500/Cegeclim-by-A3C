@@ -33,6 +33,17 @@
 // Dossier : GUIDES_FORMATION_DOSSIER (ou --formation), sinon « z - Formation » cherché
 // dans le dossier des chapitres puis dans ses parents (jusqu'à 3 niveaux). Migration : 20261110a_guides_blg_formation.sql
 //
+//
+// 21/12/2026 — blocs « Anti-sèches » et « Quiz » : même principe que Formation, mais
+// TOUS les documents sont publiés (PDF, images, Word, Excel, PowerPoint, HTML, vidéos
+// courtes…), arborescence comprise (tables guides_blg_espaces / guides_blg_espaces_fichiers,
+// bucket « guides-blg » sous espaces/<espace>/<sha256>.<ext>). Dossier : option
+// --antiseches / --quiz ou GUIDES_ANTISECHES_DOSSIER / GUIDES_QUIZ_DOSSIER, sinon cherché
+// par son nom (« Anti-sèches », « Anti-sêches », « Quiz », « Quizz »… accents et casse
+// ignorés) jusqu'à 3 niveaux sous la racine de l'équipe Teams et ses parents, puis sous
+// les dossiers OneDrive du Mac (~/Library/CloudStorage/OneDrive-*). Migration :
+// 20261221a_guides_blg_espaces_documents.sql
+//
 // Lancement manuel :  npx tsx scripts/guides-blg-sync.ts [--force]   (dossier repris de la tâche macOS si non précisé)
 //                    npx tsx scripts/guides-blg-sync.ts [--force] [--dossier "<chemin>"] [--formation "<chemin>"]
 // Configuration : GUIDES_BLG_DOSSIER (ou --dossier), et dans .env.local :
@@ -41,7 +52,7 @@
 
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync, type Dirent } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { DOMParser as LinkedomDOMParser } from 'linkedom'
@@ -439,6 +450,251 @@ async function synchroChapitres(sb: SupabaseClient, dossier: string, etat: Etat,
   if (publies) log(`${publies} chapitre(s) publié(s).`)
 }
 
+// ---------------------------------------------------------------------------
+// Blocs « Anti-sèches » et « Quiz » (21/12/2026) — tous types de documents
+// ---------------------------------------------------------------------------
+type EspaceFichierRow = {
+  espace: string
+  chemin: string
+  dossier: string
+  nom: string
+  extension: string
+  mime: string
+  taille: number | null
+  hash: string
+  storage_path: string
+  modifie_le: string | null
+}
+
+const ESPACES: { espace: string; option: string; env: string; reconnait: (nomNormalise: string) => boolean }[] = [
+  { espace: 'antiseches', option: '--antiseches', env: 'GUIDES_ANTISECHES_DOSSIER', reconnait: (n) => n.startsWith('antiseche') },
+  { espace: 'quiz', option: '--quiz', env: 'GUIDES_QUIZ_DOSSIER', reconnait: (n) => n === 'quiz' || n === 'quizz' || n.startsWith('quiz') },
+]
+
+const MIME_PAR_EXT: Record<string, string> = {
+  pdf: 'application/pdf',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  svg: 'image/svg+xml',
+  html: 'text/html',
+  htm: 'text/html',
+  txt: 'text/plain',
+  csv: 'text/csv',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  xlsm: 'application/vnd.ms-excel.sheet.macroEnabled.12',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  mov: 'video/quicktime',
+  webm: 'video/webm',
+  mp3: 'audio/mpeg',
+  zip: 'application/zip',
+}
+/** Fichiers ignorés : raccourcis, fichiers système et temporaires Office. */
+const IGNORES = /^(\.|~\$|desktop\.ini$|thumbs\.db$|icon\r?$)|\.(url|lnk|tmp|ds_store|webloc)$/i
+/** Taille maximale envoyée (Mo) : au-delà, le fichier est signalé et ignoré. */
+const ESPACE_TAILLE_MAX = 300 * 1024 * 1024
+
+function normaliserNom(v: string): string {
+  return v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '')
+}
+
+/** Cherche un dossier dont le nom est reconnu, en largeur, jusqu'à `profondeur` niveaux sous `racine`. */
+function chercherDossier(racine: string, reconnait: (n: string) => boolean, profondeur: number): string | null {
+  let niveau: string[] = [racine]
+  for (let d = 0; d <= profondeur && niveau.length; d++) {
+    const suivant: string[] = []
+    for (const dir of niveau) {
+      let entrees: Dirent[]
+      try {
+        entrees = readdirSync(dir, { withFileTypes: true })
+      } catch {
+        continue
+      }
+      for (const e of entrees) {
+        if (!e.isDirectory() || e.name.startsWith('.')) continue
+        const abs = join(dir, e.name)
+        if (reconnait(normaliserNom(e.name))) return abs
+        suivant.push(abs)
+      }
+    }
+    niveau = suivant
+  }
+  return null
+}
+
+function trouverDossierEspace(reconnait: (n: string) => boolean, racineEquipe: string): string | null {
+  // 1. sous la racine de l'équipe Teams puis ses parents (bibliothèque partagée, OneDrive)
+  let courant = resolve(racineEquipe)
+  for (let n = 0; n <= 3; n++) {
+    const t = chercherDossier(courant, reconnait, n === 0 ? 3 : 1)
+    if (t) return t
+    const parent = dirname(courant)
+    if (parent === courant) break
+    courant = parent
+  }
+  // 2. dans les dossiers OneDrive du Mac
+  const cloud = join(homedir(), 'Library', 'CloudStorage')
+  try {
+    for (const e of readdirSync(cloud, { withFileTypes: true })) {
+      if (!e.isDirectory() || !/^onedrive/i.test(e.name)) continue
+      const t = chercherDossier(join(cloud, e.name), reconnait, 3)
+      if (t) return t
+    }
+  } catch {
+    // pas de CloudStorage lisible
+  }
+  return null
+}
+
+function listerDocuments(racine: string): { chemin: string; abs: string }[] {
+  const out: { chemin: string; abs: string }[] = []
+  const parcourir = (dir: string) => {
+    for (const ent of readdirSync(dir, { withFileTypes: true })) {
+      if (IGNORES.test(ent.name)) continue
+      const abs = join(dir, ent.name)
+      if (ent.isDirectory()) parcourir(abs)
+      else if (ent.isFile() && /\.[a-z0-9]{1,5}$/i.test(ent.name)) out.push({ chemin: relative(racine, abs).split(sep).join('/'), abs })
+    }
+  }
+  parcourir(racine)
+  return out.sort((a, b) => a.chemin.localeCompare(b.chemin, 'fr', { numeric: true }))
+}
+
+async function synchroEspace(sb: SupabaseClient, espace: string, racine: string | null, etat: Etat, force: boolean) {
+  const prefixe = `espaces/${espace}`
+  const majEtat = (champs: Record<string, unknown>) =>
+    sb.from('guides_blg_espaces').update({ verifie_at: new Date().toISOString(), ...champs }).eq('espace', espace)
+
+  if (!racine || !existsSync(racine)) {
+    log(`${espace} : dossier introuvable${racine ? ` (${racine})` : ''}, rien n'est modifié`)
+    await majEtat({ message: racine ? `Dossier introuvable sur le Mac : ${racine}` : 'Dossier OneDrive non trouvé sur le Mac (vérifier son nom ou le préciser dans la tâche de synchro).' })
+    return
+  }
+  let fichiers: { chemin: string; abs: string }[]
+  try {
+    fichiers = listerDocuments(racine)
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code
+    throw new Error(code === 'EPERM' || code === 'EACCES' ? `macOS refuse l'accès au dossier (${code}).` : `Lecture du dossier : ${e instanceof Error ? e.message : String(e)}`)
+  }
+
+  const { data, error } = await sb.from('guides_blg_espaces_fichiers').select('espace, chemin, dossier, nom, extension, mime, taille, hash, storage_path, modifie_le').eq('espace', espace)
+  if (error) throw new Error(`lecture du catalogue : ${error.message}`)
+  const lus = (data ?? []) as EspaceFichierRow[]
+  if (!fichiers.length) {
+    // Dossier vide ou OneDrive en cours de resynchronisation : on ne vide pas le compagnon.
+    log(`${espace} : aucun document trouvé dans ${racine}${lus.length ? ', contenu du compagnon conservé' : ''}`)
+    await majEtat({ message: lus.length ? 'Aucun document trouvé dans le dossier : contenu du compagnon conservé.' : `Dossier trouvé (${racine}) mais vide.` })
+    return
+  }
+  const existants = new Map(lus.map((r) => [r.chemin, r]))
+  const pathsConnus = new Set(lus.map((r) => r.storage_path))
+  const bucket = sb.storage.from(GUIDES_BUCKET)
+
+  const vus = new Set<string>()
+  const lignes: EspaceFichierRow[] = []
+  let envoyes = 0
+  let enAttente = 0
+  const tropGros: string[] = []
+  for (const f of fichiers) {
+    const st = statSync(f.abs)
+    if (st.size > ESPACE_TAILLE_MAX) {
+      tropGros.push(f.chemin)
+      continue
+    }
+    vus.add(f.chemin)
+    const existant = existants.get(f.chemin)
+    if (Date.now() - st.mtimeMs < 20_000) {
+      enAttente++
+      continue
+    }
+    const avant = etat[f.abs]
+    let hash: string
+    if (!force && avant && avant.taille === st.size && avant.mtime === st.mtimeMs) hash = avant.hash
+    else {
+      hash = createHash('sha256').update(readFileSync(f.abs)).digest('hex')
+      etat[f.abs] = { taille: st.size, mtime: st.mtimeMs, hash }
+    }
+    const nom = f.chemin.split('/').pop() ?? f.chemin
+    const ext = (/\.([a-z0-9]{1,5})$/i.exec(nom)?.[1] ?? '').toLowerCase()
+    const mime = MIME_PAR_EXT[ext] ?? 'application/octet-stream'
+    const storagePath = `${prefixe}/${hash}${ext ? `.${ext}` : ''}`
+    if (force || !pathsConnus.has(storagePath)) {
+      const { error: upErr } = await bucket.upload(storagePath, readFileSync(f.abs), { contentType: mime, upsert: true, cacheControl: '31536000' })
+      if (upErr) {
+        delete etat[f.abs]
+        log(`${espace} : ${f.chemin} : ERREUR envoi — ${upErr.message}`)
+        continue
+      }
+      pathsConnus.add(storagePath)
+      envoyes++
+      log(`${espace} : ${f.chemin} envoyé`)
+    }
+    const morceaux = f.chemin.split('/')
+    const ligne: EspaceFichierRow = {
+      espace,
+      chemin: f.chemin,
+      dossier: morceaux.slice(0, -1).join('/'),
+      nom,
+      extension: ext,
+      mime,
+      taille: st.size,
+      hash,
+      storage_path: storagePath,
+      modifie_le: new Date(st.mtimeMs).toISOString(),
+    }
+    if (!existant || existant.hash !== hash || existant.taille !== ligne.taille || existant.storage_path !== storagePath) lignes.push(ligne)
+  }
+
+  const maintenant = new Date().toISOString()
+  for (let i = 0; i < lignes.length; i += 200) {
+    const { error: upErr } = await sb.from('guides_blg_espaces_fichiers').upsert(lignes.slice(i, i + 200).map((l) => ({ ...l, updated_at: maintenant })), { onConflict: 'espace,chemin' })
+    if (upErr) throw new Error(`catalogue : ${upErr.message}`)
+  }
+
+  const retires = Array.from(existants.keys()).filter((c) => !vus.has(c))
+  for (let i = 0; i < retires.length; i += 200) {
+    const { error: delErr } = await sb.from('guides_blg_espaces_fichiers').delete().eq('espace', espace).in('chemin', retires.slice(i, i + 200))
+    if (delErr) throw new Error(`suppression : ${delErr.message}`)
+  }
+  if (retires.length) log(`${espace} : ${retires.length} document(s) retiré(s) — ${retires.join(' · ')}`)
+
+  // Fichiers du stockage qui ne sont plus référencés.
+  const { data: restants } = await sb.from('guides_blg_espaces_fichiers').select('storage_path').eq('espace', espace)
+  const utiles = new Set(((restants ?? []) as { storage_path: string }[]).map((r) => r.storage_path))
+  const objets: { name: string }[] = []
+  for (let offset = 0; ; offset += 1000) {
+    const { data: page, error: listErr } = await bucket.list(prefixe, { limit: 1000, offset })
+    if (listErr) throw new Error(`lecture du stockage : ${listErr.message}`)
+    objets.push(...(page ?? []))
+    if (!page || page.length < 1000) break
+  }
+  const orphelins = objets.filter((o) => o.name && !utiles.has(`${prefixe}/${o.name}`)).map((o) => `${prefixe}/${o.name}`)
+  for (let i = 0; i < orphelins.length; i += 200) await bucket.remove(orphelins.slice(i, i + 200))
+
+  const dossiers = new Set<string>()
+  for (const c of vus) {
+    const m = c.split('/').slice(0, -1)
+    for (let k = 1; k <= m.length; k++) dossiers.add(m.slice(0, k).join('/'))
+  }
+  const parts = [`${vus.size} document(s) dans ${dossiers.size} dossier(s)`]
+  if (envoyes) parts.push(`${envoyes} envoyé(s)`)
+  if (lignes.length) parts.push(`${lignes.length} mis à jour`)
+  if (retires.length) parts.push(`${retires.length} retiré(s)`)
+  if (enAttente) parts.push(`${enAttente} en cours de synchronisation OneDrive`)
+  if (tropGros.length) parts.push(`${tropGros.length} ignoré(s) car > ${ESPACE_TAILLE_MAX / 1024 / 1024} Mo`)
+  await majEtat({ message: `Synchronisé depuis ${racine} : ${parts.join(', ')}.`, nb_fichiers: vus.size, nb_dossiers: dossiers.size })
+  if (envoyes || lignes.length || retires.length) log(`${espace} : ${parts.join(', ')}`)
+}
+
 async function main() {
   chargerEnv()
   const force = process.argv.includes('--force')
@@ -475,6 +731,20 @@ async function main() {
     const msg = e instanceof Error ? e.message : String(e)
     log(`Formation : ERREUR — ${msg}`)
     await sb.from('guides_blg_formation_etat').upsert({ id: 1, verifie_at: new Date().toISOString(), message: `Synchronisation en échec : ${msg}` }, { onConflict: 'id' })
+  }
+  // 21/12/2026 — blocs Anti-sèches et Quiz
+  const racineEquipe = existsSync(dossierFormation) ? dirname(resolve(dossierFormation)) : racineChapitres
+  for (const e of ESPACES) {
+    try {
+      const choisi = argument(e.option) ?? process.env[e.env] ?? null
+      const dossierEspace = choisi ?? trouverDossierEspace(e.reconnait, racineEquipe)
+      await synchroEspace(sb, e.espace, dossierEspace, etat, force)
+    } catch (err) {
+      echec = echec ?? err
+      const msg = err instanceof Error ? err.message : String(err)
+      log(`${e.espace} : ERREUR — ${msg}`)
+      await sb.from('guides_blg_espaces').update({ verifie_at: new Date().toISOString(), message: `Synchronisation en échec : ${msg}` }).eq('espace', e.espace)
+    }
   }
   writeFileSync(ETAT, JSON.stringify(etat, null, 2))
   if (echec) throw echec

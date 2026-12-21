@@ -24,8 +24,13 @@
 // 10/11/2026 : pavé à part « Formation » sous les chapitres → /guides-blg/formation
 //   (supports PDF du dossier Teams « z - Formation », arborescence reprise, publiés par
 //   la synchronisation OneDrive du Mac — scripts/guides-blg-sync.ts).
+// 21/12/2026 : la page est organisée en 4 blocs distincts — 1 Anti-sèches (dossier
+//   OneDrive « Anti-sèches », tous documents) · 2 Modop (question libre + chapitres, icônes
+//   réduites) · 3 Formation · 4 Quiz (dossier OneDrive « Quiz ») — avec un sommaire en tête.
+//   Anti-sèches et Quiz s'ouvrent sur /guides-blg/documents?espace=… (même synchro Mac).
 // Migrations : 20261103g_guides_blg.sql, 20261103h_guides_blg_icone.sql,
-//   20261109c_guides_blg_source_teams.sql, 20261110a_guides_blg_formation.sql
+//   20261109c_guides_blg_source_teams.sql, 20261110a_guides_blg_formation.sql,
+//   20261221a_guides_blg_espaces_documents.sql
 // ============================================================================
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -76,6 +81,15 @@ type GuideRow = {
 type IndexGuide = { prefixe: string; modops: GuideModopIndex[] }
 
 type FormationEtat = { titre: string; icone: string; actif: boolean; nb_fichiers: number; nb_dossiers: number; verifie_at: string | null }
+type EspaceEtat = { espace: string; titre: string; sous_titre: string | null; icone: string; actif: boolean; nb_fichiers: number; nb_dossiers: number; verifie_at: string | null }
+
+/** Couleurs des 4 blocs de la partie BLG (21/12/2026). */
+const BLOCS_COULEURS: Record<string, [string, string]> = {
+  antiseches: ['#C1683C', '#7A3D1E'],
+  modop: ['#245A9E', '#173B6C'],
+  formation: ['#B08A3E', '#6E5420'],
+  quiz: ['#7A5EA8', '#4B3870'],
+}
 
 type OptionsPublication = { slug?: string; sourceHash?: string; ordreMax: number; auteur: string | null }
 type ReponseSource = { statut: 'INCHANGE' | 'A_PUBLIER' | 'SANS_LIEN' | 'ERREUR'; message?: string; path?: string; hash?: string; taille?: number }
@@ -101,13 +115,27 @@ const s = themed({
   resultMeta: { fontSize: 12, color: 'rgba(245,243,236,0.6)', marginTop: 2 },
   resultStep: { fontSize: 12, color: '#8FC7DA', marginTop: 3 },
   // Pavés
-  tiles: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 16 },
-  tile: { position: 'relative', borderRadius: 18, padding: '22px 18px 18px', minHeight: 200, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 8, cursor: 'pointer', color: '#ffffff', border: '1px solid rgba(255,255,255,0.10)', boxShadow: '0 6px 18px rgba(0,0,0,0.25)', textAlign: 'left' },
-  tileIcon: { fontSize: 54, lineHeight: 1, width: 84, height: 84, borderRadius: 20, background: 'rgba(255,255,255,0.18)', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: 6 },
-  tileTitle: { fontFamily: '"Space Grotesk", system-ui, sans-serif', fontSize: 21, fontWeight: 700, color: '#ffffff', margin: 0 },
+  tiles: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: 14 },
+  tile: { position: 'relative', borderRadius: 16, padding: '16px 16px 14px', minHeight: 140, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 8, cursor: 'pointer', color: '#ffffff', border: '1px solid rgba(255,255,255,0.10)', boxShadow: '0 6px 18px rgba(0,0,0,0.25)', textAlign: 'left' },
+  tileIcon: { fontSize: 30, lineHeight: 1, width: 50, height: 50, borderRadius: 14, background: 'rgba(255,255,255,0.18)', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: 4 },
+  tileTitle: { fontFamily: '"Space Grotesk", system-ui, sans-serif', fontSize: 18, fontWeight: 700, color: '#ffffff', margin: 0 },
   tileSub: { fontSize: 12, color: 'rgba(255,255,255,0.78)' },
   sectionTitle: { fontSize: 12, textTransform: 'uppercase', letterSpacing: 0.6, color: 'rgba(245,243,236,0.6)', fontWeight: 600, margin: '26px 0 12px' },
   tileBadge: { position: 'absolute', top: 12, right: 12, fontSize: 11, padding: '3px 9px', borderRadius: 999, background: 'rgba(224,122,78,0.85)', color: '#ffffff', fontWeight: 600 },
+  // Blocs de la partie BLG (21/12/2026) : 1 Anti-sèches · 2 Modop · 3 Formation · 4 Quiz
+  blocNav: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12, marginBottom: 8 },
+  blocNavItem: { display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px', borderRadius: 14, color: '#ffffff', border: '1px solid rgba(255,255,255,0.12)', cursor: 'pointer', textAlign: 'left', boxShadow: '0 4px 14px rgba(0,0,0,0.22)' },
+  blocNavNum: { width: 30, height: 30, borderRadius: 999, background: 'rgba(255,255,255,0.22)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 14, flexShrink: 0 },
+  blocNavTitre: { fontFamily: '"Space Grotesk", system-ui, sans-serif', fontSize: 16, fontWeight: 700, color: '#ffffff', lineHeight: 1.2 },
+  blocNavSub: { fontSize: 11.5, color: 'rgba(255,255,255,0.78)', marginTop: 2 },
+  bloc: { borderRadius: 18, border: '1px solid rgba(255,255,255,0.10)', background: 'rgba(255,255,255,0.025)', padding: '0 0 18px', marginTop: 22, overflow: 'hidden', scrollMarginTop: 120 },
+  blocHead: { display: 'flex', alignItems: 'center', gap: 14, padding: '14px 18px', color: '#ffffff', marginBottom: 16 },
+  blocNum: { width: 34, height: 34, borderRadius: 999, background: 'rgba(255,255,255,0.22)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 16, flexShrink: 0 },
+  blocTitre: { margin: 0, fontFamily: '"Space Grotesk", system-ui, sans-serif', fontSize: 20, fontWeight: 700, color: '#ffffff' },
+  blocSub: { fontSize: 12.5, color: 'rgba(255,255,255,0.8)', marginTop: 2 },
+  blocBody: { padding: '0 18px' },
+  carteBloc: { display: 'flex', alignItems: 'center', gap: 16, width: '100%', padding: '14px 16px', borderRadius: 14, background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.10)', cursor: 'pointer', textAlign: 'left', color: '#F5F3EC' },
+  carteBlocIcon: { fontSize: 30, width: 54, height: 54, borderRadius: 14, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
   // Fenêtre flottante
   overlay: { position: 'fixed', inset: 0, zIndex: 900, background: 'rgba(5,9,18,0.72)', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '5vh 2vw', overflowY: 'auto' },
   modal: { width: 'min(1180px, 96vw)', borderRadius: 18, background: '#101A2E', border: '1px solid rgba(255,255,255,0.14)', boxShadow: '0 20px 60px rgba(0,0,0,0.5)', overflow: 'hidden' },
@@ -136,6 +164,59 @@ const s = themed({
   frameWrap: { borderRadius: 12, overflow: 'hidden', border: '1px solid rgba(255,255,255,0.12)', background: '#EFEFEA' },
   loading: { padding: 40, textAlign: 'center', color: '#78817D', fontSize: 14 },
 })
+
+const BLOCS: { id: 'antiseches' | 'modop' | 'formation' | 'quiz'; titre: string; icone: string; resume: string }[] = [
+  { id: 'antiseches', titre: 'Anti-sèches', icone: '📌', resume: 'Fiches mémo' },
+  { id: 'modop', titre: 'Modop', icone: '📘', resume: 'Modes opératoires pas à pas' },
+  { id: 'formation', titre: 'Formation', icone: '🎓', resume: 'Supports et vidéos des sessions' },
+  { id: 'quiz', titre: 'Quiz', icone: '❓', resume: 'Testez vos connaissances' },
+]
+
+function BlocEntete({ id, numero, titre, sousTitre, children }: { id: string; numero: number; titre: string; sousTitre?: string | null; children: React.ReactNode }) {
+  const [c1, c2] = BLOCS_COULEURS[id] ?? ['#245A9E', '#173B6C']
+  return (
+    <section id={`bloc-${id}`} style={s.bloc}>
+      <div style={{ ...s.blocHead, background: `linear-gradient(110deg, ${c1}, ${c2})` }}>
+        <span style={s.blocNum}>{numero}</span>
+        <div style={{ minWidth: 0 }}>
+          <h2 style={s.blocTitre}>{titre}</h2>
+          {sousTitre && <div style={s.blocSub}>{sousTitre}</div>}
+        </div>
+      </div>
+      <div style={s.blocBody}>{children}</div>
+    </section>
+  )
+}
+
+function CarteEspace({ etat, id, iconeDefaut, gestion, loading, onOpen }: { etat: EspaceEtat | null; id: string; iconeDefaut: string; gestion: boolean; loading: boolean; onOpen: () => void }) {
+  const [c1, c2] = BLOCS_COULEURS[id] ?? ['#245A9E', '#173B6C']
+  if (loading) return <div style={s.muted}>Chargement…</div>
+  if (etat && !etat.actif && !gestion) return <div style={s.muted}>Bientôt disponible.</div>
+  const nb = etat?.nb_fichiers ?? 0
+  const vide = nb === 0
+  return (
+    <button
+      type="button"
+      style={{ ...s.carteBloc, opacity: etat && !etat.actif ? 0.55 : 1, cursor: vide && !gestion ? 'default' : 'pointer' }}
+      onClick={() => {
+        if (!vide || gestion) onOpen()
+      }}
+      onMouseEnter={(e) => (e.currentTarget.style.borderColor = tc('#A6A181'))}
+      onMouseLeave={(e) => (e.currentTarget.style.borderColor = tc('rgba(255,255,255,0.10)'))}
+    >
+      <span style={{ ...s.carteBlocIcon, background: `linear-gradient(160deg, ${c1}, ${c2})` }}>{etat?.icone || iconeDefaut}</span>
+      <span style={{ minWidth: 0, flex: 1 }}>
+        <span style={{ ...s.resultTitle, display: 'block' }}>{etat?.titre ?? id}{etat && !etat.actif ? ' — masqué' : ''}</span>
+        <span style={{ ...s.resultMeta, display: 'block' }}>
+          {vide
+            ? 'Bientôt disponible — les documents du dossier OneDrive apparaîtront ici dès la prochaine synchronisation.'
+            : `${nb} document${nb > 1 ? 's' : ''} · ${etat?.nb_dossiers ?? 0} dossier${(etat?.nb_dossiers ?? 0) > 1 ? 's' : ''}${etat?.verifie_at ? ` · synchro ${new Date(etat.verifie_at).toLocaleDateString('fr-FR')}` : ''}`}
+        </span>
+      </span>
+      {(!vide || gestion) && <span style={{ ...s.muted, whiteSpace: 'nowrap' }}>Ouvrir ›</span>}
+    </button>
+  )
+}
 
 export default function GuidesBlgPage() {
   return (
@@ -170,6 +251,7 @@ function GuidesBlgContent() {
   const [indexes, setIndexes] = useState<Map<string, IndexGuide>>(new Map())
   const [indexation, setIndexation] = useState(false)
   const [formation, setFormation] = useState<FormationEtat | null>(null)
+  const [espaces, setEspaces] = useState<Map<string, EspaceEtat>>(new Map())
   const fileInput = useRef<HTMLInputElement | null>(null)
   const enCours = useRef<Set<string>>(new Set())
 
@@ -188,13 +270,15 @@ function GuidesBlgContent() {
   useEffect(() => {
     let active = true
     void (async () => {
-      const [{ data, error: err }, droit, form] = await Promise.all([
+      const [{ data, error: err }, droit, form, esp] = await Promise.all([
         supabase.from('guides_blg').select('*').order('ordre', { ascending: true }).order('titre', { ascending: true }),
         supabase.rpc('peut_gerer_guides_blg'),
         supabase.from('guides_blg_formation_etat').select('titre, icone, actif, nb_fichiers, nb_dossiers, verifie_at').eq('id', 1).maybeSingle(),
+        supabase.from('guides_blg_espaces').select('espace, titre, sous_titre, icone, actif, nb_fichiers, nb_dossiers, verifie_at'),
       ])
       if (!active) return
       setFormation((form.data as FormationEtat | null) ?? null)
+      setEspaces(new Map(((esp.data ?? []) as EspaceEtat[]).map((e) => [e.espace, e])))
       if (err) setError(`Lecture des guides : ${err.message}`)
       setGuides(((data ?? []) as GuideRow[]).map((g) => ({ ...g, sommaire: Array.isArray(g.sommaire) ? g.sommaire : [] })))
       setGestion(Boolean(droit.data))
@@ -533,8 +617,8 @@ function GuidesBlgContent() {
     <div style={s.page}>
       <div style={s.header}>
         <div>
-          <h1 style={s.title}>Guides BLG</h1>
-          <p style={s.subtitle}>Modes opératoires BLG Cloud : posez votre question, ou ouvrez un chapitre pour parcourir ses modes opératoires.</p>
+          <h1 style={s.title}>Guide utilisateur BLG</h1>
+          <p style={s.subtitle}>Anti-sèches, modes opératoires, formation et quiz : tout pour bien utiliser BLG Cloud.</p>
         </div>
         {gestion && guides.some((g) => g.source_url) && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -555,145 +639,183 @@ function GuidesBlgContent() {
       {error && <div style={s.error}>{error}</div>}
       {message && <div style={s.info}>{message}</div>}
 
-      {/* Question libre */}
-      <div style={s.askBox}>
-        <div style={s.askLabel}>Que voulez-vous faire dans BLG ?</div>
-        <div style={s.askRow}>
-          <input
-            style={s.askInput}
-            value={question}
-            placeholder="Ex. : comment bloquer un client qui ne paie pas ? livrer une commande en partie ?"
-            onChange={(e) => setQuestion(e.target.value)}
-            onFocus={() => void indexer(lisibles)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && resultats[0]) naviguer(resultats[0].slug, resultats[0].ancre)
-              if (e.key === 'Escape') setQuestion('')
-            }}
-            aria-label="Question sur BLG"
-          />
-          {q && (
-            <button type="button" style={s.btn} onClick={() => setQuestion('')}>Effacer</button>
-          )}
-        </div>
-        {!q && (
-          <div style={s.examples}>
-            <span style={s.muted}>Exemples :</span>
-            {EXEMPLES.map((ex) => (
-              <button key={ex} type="button" style={s.example} onClick={() => setQuestion(ex)}>{ex}</button>
-            ))}
-          </div>
-        )}
-        {q.length >= 2 && (
-          <div style={s.results}>
-            {resultats.length === 0 ? (
-              <div style={s.muted}>{indexation ? 'Lecture des guides…' : 'Aucun mode opératoire ne correspond. Essayez avec d’autres mots (ex. « livraison », « tag », « devis »).'}</div>
-            ) : (
-              resultats.map((r) => (
-                <div
-                  key={`${r.slug}|${r.modop.id}`}
-                  style={s.result}
-                  onClick={() => naviguer(r.slug, r.ancre)}
-                  onMouseEnter={(e) => (e.currentTarget.style.borderColor = tc('#A6A181'))}
-                  onMouseLeave={(e) => (e.currentTarget.style.borderColor = tc('rgba(255,255,255,0.08)'))}
-                >
-                  <div style={s.resultIcon}>{r.icone}</div>
-                  <div style={{ minWidth: 0 }}>
-                    <div style={s.resultTitle}>{r.modop.titre}</div>
-                    <div style={s.resultMeta}>{r.guideTitre} · {r.modop.numero} · {r.modop.etapes.length} étapes{r.modop.resume ? ` — ${r.modop.resume}` : ''}</div>
-                    {r.etape && <div style={s.resultStep}>→ ouvre à l’étape {r.etape.numero} : {r.etape.titre}</div>}
-                  </div>
-                  <span style={{ ...s.muted, marginLeft: 'auto', whiteSpace: 'nowrap' }}>Ouvrir ›</span>
-                </div>
-              ))
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Pavés */}
-      {loading ? (
-        <div style={s.muted}>Chargement…</div>
-      ) : visibles.length === 0 ? (
-        <div style={s.info}>Aucun guide publié pour le moment.</div>
-      ) : (
-        <div style={s.tiles}>
-          {visibles.map((g, i) => {
-            const [c1, c2] = degradeGuide(i)
-            return (
-              <button
-                key={g.slug}
-                type="button"
-                style={{ ...s.tile, background: `linear-gradient(160deg, ${c1}, ${c2})`, opacity: g.actif ? 1 : 0.55 }}
-                onClick={() => setOuvert(g.slug)}
-                onMouseEnter={(e) => (e.currentTarget.style.transform = 'translateY(-3px)')}
-                onMouseLeave={(e) => (e.currentTarget.style.transform = 'none')}
-              >
-                {!g.actif && <span style={s.tileBadge}>Masqué</span>}
-                {gestion && (
-                  <span style={{ position: 'absolute', bottom: 10, right: 10, display: 'flex', gap: 4 }}>
-                    {(['◀', '▶'] as const).map((fl, k) => {
-                      const sens = k === 0 ? -1 : 1
-                      const bloque = (sens === -1 && i === 0) || (sens === 1 && i === visibles.length - 1)
-                      return (
-                        <span
-                          key={fl}
-                          role="button"
-                          tabIndex={0}
-                          title={sens === -1 ? 'Placer avant' : 'Placer après'}
-                          aria-disabled={bloque}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            if (!bloque) void deplacer(g.slug, sens)
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' && !bloque) {
-                              e.stopPropagation()
-                              void deplacer(g.slug, sens)
-                            }
-                          }}
-                          style={{ width: 28, height: 28, borderRadius: 8, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, background: 'rgba(0,0,0,0.28)', color: '#ffffff', opacity: bloque ? 0.25 : 0.9, cursor: bloque ? 'default' : 'pointer' }}
-                        >
-                          {fl}
-                        </span>
-                      )
-                    })}
-                  </span>
-                )}
-                <div style={s.tileIcon}>{iconeGuide(g.slug, g.titre, g.icone)}</div>
-                <h2 style={s.tileTitle}>{g.titre}</h2>
-                <div style={s.tileSub}>
-                  {g.nb_modop} mode{g.nb_modop > 1 ? 's' : ''} opératoire{g.nb_modop > 1 ? 's' : ''} · {g.nb_etapes} étapes
-                  {g.nb_pdf > 0 ? ` · ${g.nb_pdf} PDF` : ''}
-                </div>
-              </button>
-            )
-          })}
-        </div>
-      )}
-
-      {/* Pavé à part : supports de formation (PDF du dossier Teams « z - Formation ») */}
-      {!loading && formation && (formation.actif || gestion) && (formation.nb_fichiers > 0 || gestion) && (
-        <>
-          <div style={s.sectionTitle}>Formation</div>
-          <div style={s.tiles}>
+      {/* Les 4 blocs de la partie BLG (21/12/2026) */}
+      <div style={s.blocNav}>
+        {BLOCS.map((b, i) => {
+          const [c1, c2] = BLOCS_COULEURS[b.id]
+          return (
             <button
+              key={b.id}
               type="button"
-              style={{ ...s.tile, background: 'linear-gradient(160deg, #B08A3E, #6E5420)', opacity: formation.actif ? 1 : 0.55 }}
-              onClick={() => router.push('/guides-blg/formation')}
-              onMouseEnter={(e) => (e.currentTarget.style.transform = 'translateY(-3px)')}
+              style={{ ...s.blocNavItem, background: `linear-gradient(150deg, ${c1}, ${c2})` }}
+              onClick={() => document.getElementById(`bloc-${b.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+              onMouseEnter={(e) => (e.currentTarget.style.transform = 'translateY(-2px)')}
               onMouseLeave={(e) => (e.currentTarget.style.transform = 'none')}
             >
-              {!formation.actif && <span style={s.tileBadge}>Masqué</span>}
-              <div style={s.tileIcon}>{formation.icone || '🎓'}</div>
-              <h2 style={s.tileTitle}>{formation.titre || 'Formation'}</h2>
-              <div style={s.tileSub}>
+              <span style={s.blocNavNum}>{i + 1}</span>
+              <span style={{ minWidth: 0 }}>
+                <span style={{ ...s.blocNavTitre, display: 'block' }}>{b.icone} {b.titre}</span>
+                <span style={{ ...s.blocNavSub, display: 'block' }}>{b.resume}</span>
+              </span>
+            </button>
+          )
+        })}
+      </div>
+
+      {/* 1 — Anti-sèches (dossier OneDrive « Anti-sèches », tous documents) */}
+      <BlocEntete id="antiseches" numero={1} titre={espaces.get('antiseches')?.titre ?? 'Anti-sèches'} sousTitre={espaces.get('antiseches')?.sous_titre ?? 'Les fiches mémo BLG à garder sous la main'}>
+        <CarteEspace etat={espaces.get('antiseches') ?? null} id="antiseches" iconeDefaut="📌" gestion={gestion} loading={loading} onOpen={() => router.push('/guides-blg/documents?espace=antiseches')} />
+      </BlocEntete>
+
+      {/* 2 — Modop : question libre + chapitres des modes opératoires */}
+      <BlocEntete id="modop" numero={2} titre="Modop" sousTitre="Modes opératoires BLG Cloud : posez votre question, ou ouvrez un chapitre pour parcourir ses modes opératoires.">
+          <div style={s.askBox}>
+            <div style={s.askLabel}>Que voulez-vous faire dans BLG ?</div>
+            <div style={s.askRow}>
+              <input
+                style={s.askInput}
+                value={question}
+                placeholder="Ex. : comment bloquer un client qui ne paie pas ? livrer une commande en partie ?"
+                onChange={(e) => setQuestion(e.target.value)}
+                onFocus={() => void indexer(lisibles)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && resultats[0]) naviguer(resultats[0].slug, resultats[0].ancre)
+                  if (e.key === 'Escape') setQuestion('')
+                }}
+                aria-label="Question sur BLG"
+              />
+              {q && (
+                <button type="button" style={s.btn} onClick={() => setQuestion('')}>Effacer</button>
+              )}
+            </div>
+            {!q && (
+              <div style={s.examples}>
+                <span style={s.muted}>Exemples :</span>
+                {EXEMPLES.map((ex) => (
+                  <button key={ex} type="button" style={s.example} onClick={() => setQuestion(ex)}>{ex}</button>
+                ))}
+              </div>
+            )}
+            {q.length >= 2 && (
+              <div style={s.results}>
+                {resultats.length === 0 ? (
+                  <div style={s.muted}>{indexation ? 'Lecture des guides…' : 'Aucun mode opératoire ne correspond. Essayez avec d’autres mots (ex. « livraison », « tag », « devis »).'}</div>
+                ) : (
+                  resultats.map((r) => (
+                    <div
+                      key={`${r.slug}|${r.modop.id}`}
+                      style={s.result}
+                      onClick={() => naviguer(r.slug, r.ancre)}
+                      onMouseEnter={(e) => (e.currentTarget.style.borderColor = tc('#A6A181'))}
+                      onMouseLeave={(e) => (e.currentTarget.style.borderColor = tc('rgba(255,255,255,0.08)'))}
+                    >
+                      <div style={s.resultIcon}>{r.icone}</div>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={s.resultTitle}>{r.modop.titre}</div>
+                        <div style={s.resultMeta}>{r.guideTitre} · {r.modop.numero} · {r.modop.etapes.length} étapes{r.modop.resume ? ` — ${r.modop.resume}` : ''}</div>
+                        {r.etape && <div style={s.resultStep}>→ ouvre à l’étape {r.etape.numero} : {r.etape.titre}</div>}
+                      </div>
+                      <span style={{ ...s.muted, marginLeft: 'auto', whiteSpace: 'nowrap' }}>Ouvrir ›</span>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+
+          {loading ? (
+            <div style={s.muted}>Chargement…</div>
+          ) : visibles.length === 0 ? (
+            <div style={s.info}>Aucun guide publié pour le moment.</div>
+          ) : (
+            <div style={s.tiles}>
+              {visibles.map((g, i) => {
+                const [c1, c2] = degradeGuide(i)
+                return (
+                  <button
+                    key={g.slug}
+                    type="button"
+                    style={{ ...s.tile, background: `linear-gradient(160deg, ${c1}, ${c2})`, opacity: g.actif ? 1 : 0.55 }}
+                    onClick={() => setOuvert(g.slug)}
+                    onMouseEnter={(e) => (e.currentTarget.style.transform = 'translateY(-3px)')}
+                    onMouseLeave={(e) => (e.currentTarget.style.transform = 'none')}
+                  >
+                    {!g.actif && <span style={s.tileBadge}>Masqué</span>}
+                    {gestion && (
+                      <span style={{ position: 'absolute', bottom: 10, right: 10, display: 'flex', gap: 4 }}>
+                        {(['◀', '▶'] as const).map((fl, k) => {
+                          const sens = k === 0 ? -1 : 1
+                          const bloque = (sens === -1 && i === 0) || (sens === 1 && i === visibles.length - 1)
+                          return (
+                            <span
+                              key={fl}
+                              role="button"
+                              tabIndex={0}
+                              title={sens === -1 ? 'Placer avant' : 'Placer après'}
+                              aria-disabled={bloque}
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                if (!bloque) void deplacer(g.slug, sens)
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' && !bloque) {
+                                  e.stopPropagation()
+                                  void deplacer(g.slug, sens)
+                                }
+                              }}
+                              style={{ width: 28, height: 28, borderRadius: 8, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, background: 'rgba(0,0,0,0.28)', color: '#ffffff', opacity: bloque ? 0.25 : 0.9, cursor: bloque ? 'default' : 'pointer' }}
+                            >
+                              {fl}
+                            </span>
+                          )
+                        })}
+                      </span>
+                    )}
+                    <div style={s.tileIcon}>{iconeGuide(g.slug, g.titre, g.icone)}</div>
+                    <h2 style={s.tileTitle}>{g.titre}</h2>
+                    <div style={s.tileSub}>
+                      {g.nb_modop} mode{g.nb_modop > 1 ? 's' : ''} opératoire{g.nb_modop > 1 ? 's' : ''} · {g.nb_etapes} étapes
+                      {g.nb_pdf > 0 ? ` · ${g.nb_pdf} PDF` : ''}
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+
+      </BlocEntete>
+
+      {/* 3 — Formation (supports PDF du dossier Teams « z - Formation » + vidéos) */}
+      <BlocEntete id="formation" numero={3} titre={formation?.titre || 'Formation'} sousTitre="Supports des sessions de formation BLG et enregistrements des séances.">
+        {loading ? (
+          <div style={s.muted}>Chargement…</div>
+        ) : formation && (formation.actif || gestion) ? (
+          <button
+            type="button"
+            style={{ ...s.carteBloc, opacity: formation.actif ? 1 : 0.55 }}
+            onClick={() => router.push('/guides-blg/formation')}
+            onMouseEnter={(e) => (e.currentTarget.style.borderColor = tc('#A6A181'))}
+            onMouseLeave={(e) => (e.currentTarget.style.borderColor = tc('rgba(255,255,255,0.10)'))}
+          >
+            <span style={{ ...s.carteBlocIcon, background: 'linear-gradient(160deg, #B08A3E, #6E5420)' }}>{formation.icone || '🎓'}</span>
+            <span style={{ minWidth: 0, flex: 1 }}>
+              <span style={{ ...s.resultTitle, display: 'block' }}>{formation.titre || 'Formation'}{!formation.actif ? ' — masqué' : ''}</span>
+              <span style={{ ...s.resultMeta, display: 'block' }}>
                 {formation.nb_fichiers} support{formation.nb_fichiers > 1 ? 's' : ''} PDF · {formation.nb_dossiers} dossier{formation.nb_dossiers > 1 ? 's' : ''}
                 {formation.verifie_at ? ` · synchro ${new Date(formation.verifie_at).toLocaleDateString('fr-FR')}` : ''}
-              </div>
-            </button>
-          </div>
-        </>
-      )}
+              </span>
+            </span>
+            <span style={{ ...s.muted, whiteSpace: 'nowrap' }}>Ouvrir ›</span>
+          </button>
+        ) : (
+          <div style={s.muted}>Aucun support de formation publié pour le moment.</div>
+        )}
+      </BlocEntete>
+
+      {/* 4 — Quiz (dossier OneDrive « Quiz », tous documents) */}
+      <BlocEntete id="quiz" numero={4} titre={espaces.get('quiz')?.titre ?? 'Quiz'} sousTitre={espaces.get('quiz')?.sous_titre ?? 'Testez vos connaissances BLG'}>
+        <CarteEspace etat={espaces.get('quiz') ?? null} id="quiz" iconeDefaut="❓" gestion={gestion} loading={loading} onOpen={() => router.push('/guides-blg/documents?espace=quiz')} />
+      </BlocEntete>
 
       {/* Dépôt (administrateurs) */}
       {gestion && (
