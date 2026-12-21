@@ -59,7 +59,7 @@ export async function POST(req: NextRequest) {
       { type: 'input_text', text: PROMPT },
       { type: 'input_image', image_url: image, detail: 'high' },
     ]
-    const data = await callOpenAIResponses(content, { maxOutputTokens: 6000 })
+    const data = await callOpenAIResponses(content, { maxOutputTokens: 6000, source: 'stock/transferts/lire' })
     const json = tryParseJsonObject(extractOutputText(data))
     if (!json) return NextResponse.json({ error: 'Lecture de l’image impossible. Réessayer avec une capture plus nette.' }, { status: 502 })
 

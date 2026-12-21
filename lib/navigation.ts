@@ -56,6 +56,10 @@
 // ajouté au bloc Projet BLG (droit can_projetblg). Migration 20261029_activite_sage_blg_statuts.sql.
 // ÉVOLUTION (2026-10-30) : « Portefeuille BLG – SAGE » (/controle-sage-blg/portefeuille-blg-sage),
 // bloc Projet BLG (can_projetblg). Migration 20261029d_portefeuille_blg_sage.sql.
+// ÉVOLUTION (2026-12-14) : « Encours clients BLG » (/controle-sage-blg/encours-clients), bloc Projet BLG
+// (can_projetblg). Migrations 20261214_encours_client_blg.sql et 20261214b_encours_client_blg_rpc.sql.
+// ÉVOLUTION (2026-12-21) : « Consommation IA » (/admin/consommation-ia, can_autorisation) ajouté au bloc Admin —
+// journal ia_usage des appels Claude et OpenAI (voix), migration 20261221_consommation_ia.
 // ÉVOLUTION (2026-11-16) : « Requêteur » (/admin/requeteur, can_autorisation) ajouté au bloc Admin —
 // requêtes métier à la volée avec alerte de requête lourde et export Excel (migration 20261116c_requeteur_metier.sql).
 // ÉVOLUTION (2026-12-04) : « Démarrage BLG – tickets » (/demarrage-blg) ajouté au bloc Projet BLG,
@@ -112,6 +116,9 @@
 // ÉVOLUTION (2026-12-07) : « Contrôle des transferts agence » (/stock/controle-transferts,
 // can_appro) — demande de transfert FMS → agence (PDF SAGE, capture ou liste) confrontée à la
 // dispo FMS et aux commandes clients agence / FMS. Migration 20261207d_controle_transferts_agence.sql.
+// ÉVOLUTION (2026-12-15) : « Bridge CA hors stat » (/bridge-ca) ajouté au bloc Mon activité — droit
+// calculé can_bridge_ca (liste nominative ecrans_reserves 'bridge_ca' : Laetitia C. et Arnaud).
+// Migration 20261215b_bridge_ca_hors_stat.sql.
 // Le bloc « Mes alertes » de l'accueil n'est pas ici : il n'a pas de page, il
 // ouvre le Centre d'alertes (components/AlertsContext.tsx + ClientRootShell).
 
@@ -204,6 +211,7 @@ export const NAV_BLOCS: NavBloc[] = [
       { label: 'Activité quotidienne', path: '/focus_mensuel2', accessKey: 'can_dashboard', description: 'Focus mensuel jour par jour, faits marquants et projection de CA.' },
       { label: 'Tableaux de bord', path: '/atelier-analyse', accessKey: 'can_autorisation', description: 'Atelier d’analyse et tableaux de bord personnalisables.' },
       { label: 'Analyse devis', path: '/cycle-documents', accessKey: 'can_dashboard', description: 'Cycle des documents et transformation des devis.' },
+      { label: 'Bridge CA hors stat', path: '/bridge-ca', activeLabel: 'Bridge CA hors stat', accessKey: 'can_bridge_ca', description: 'Passage du CA facturé hors stat exclu au CA hors stat inclus sur une période : BFA, refacturations interco et éléments exceptionnels, avec le détail des factures.' },
       { label: 'Analyse des ventes & devis', path: '/analyse-ventes', accessKey: 'can_analyse_ventes', description: 'CA et quantités par client, famille macro, famille ou article sur une période (factures, BL, CDC ou devis), top N, sous-totaux et export Excel.' },
       { label: 'Courbes de flux', path: '/approvisionnements', accessKey: 'can_dashboard', description: 'Courbes Devis – CDC – BL – Factures dans le temps.' },
       { label: 'Activités – CA', path: '/activites', accessKey: 'can_activites', description: 'Suivre les activités et les indicateurs de chiffre d’affaires.' },
@@ -344,6 +352,7 @@ export const NAV_BLOCS: NavBloc[] = [
       { label: 'Stock & PUMP SAGE – BLG', path: '/controle-sage-blg/stock-pump-sage-blg', activeLabel: 'Stock & PUMP SAGE ↔ BLG', accessKey: 'can_projetblg', description: 'Photo du stock SAGE du soir (23h20) comparée au stock BLG, par dépôt : écarts de quantité et de PUMP, synthèse par dépôt et export Excel.' },
       { label: 'Portefeuille BLG – SAGE', path: '/controle-sage-blg/portefeuille-blg-sage', activeLabel: 'Portefeuille BLG ↔ SAGE', accessKey: 'can_projetblg', description: 'Ventes (CDC) et achats (CDF) : commandes BLG ouvertes, terminées encore ouvertes dans SAGE et archivées × situation dans SAGE, plus les commandes SAGE absentes de BLG et les PL / BL / BR sans CDC — cases à corriger chaque jour, listes et export.' },
       { label: 'Flux des CDC SAGE', path: '/controle-sage-blg/flux-cdc-sage', activeLabel: 'Flux des CDC SAGE (suppressions / modifications)', accessKey: 'can_projetblg', description: 'Suppressions et modifications des commandes clients SAGE, datées à chaque import, et leur répercussion dans BLG.' },
+      { label: 'Encours clients BLG', path: '/controle-sage-blg/encours-clients', activeLabel: 'Encours clients BLG', accessKey: 'can_projetblg', description: 'Encours contrôlé TTC (factures non acquittées + livré non facturé) face à l’encours autorisé, reste à livrer des CDC en indicatif, comparaison SAGE, commandes fantômes et factures de plus de 3 mois non acquittées.' },
       
     ],
   },
@@ -391,6 +400,7 @@ export const NAV_BLOCS: NavBloc[] = [
       { label: 'Planification des jobs', path: '/admin/planification', activeLabel: 'Job scheduling', accessKey: 'can_autorisation', description: 'Planification des synchronisations et recalculs.' },
       { label: 'Performance des extractions', path: '/admin/performance-extraction', activeLabel: 'Performance des extractions', accessKey: 'can_superuser', description: 'Durée des exports SAGE (TSE) par lancement, historique et journal d’exécution.' },
       { label: 'Requêteur', path: '/admin/requeteur', activeLabel: 'Requêteur', accessKey: 'can_autorisation', description: 'Construire une liste à la volée (documents, factures, devis, clients, stock), la trier, la filtrer et l’exporter sur Excel.' },
+      { label: 'Consommation IA', path: '/admin/consommation-ia', activeLabel: 'Consommation IA', accessKey: 'can_autorisation', description: 'Utilisation et coût des API Claude et OpenAI (voix) : par jour, par modèle, par fonctionnalité et par utilisateur.' },
       { label: 'Flux de données', path: '/admin/flux-donnees', activeLabel: 'Flux de données', accessKey: 'can_autorisation', description: 'Schéma des sources, de Supabase et des blocs du compagnon, avec l’état de chaque synchronisation.' },
       { label: 'Cycle de synchronisation', path: '/cycle-synchronisation', activeLabel: 'Cycle Synchronisation data', accessKey: 'can_superuser', description: 'État et historique des cycles de synchronisation SAGE → Supabase.' },
       { label: 'MAJ retards paiement', path: '/retards-paiement', activeLabel: 'Retards de paiements', accessKey: 'can_paiement', description: 'Intégration du fichier des retards de paiemnets.' },

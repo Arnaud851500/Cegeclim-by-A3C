@@ -9,6 +9,7 @@
 // rapide pour ce cas d'usage.
 
 import { NextRequest, NextResponse } from 'next/server'
+import { fetchIA } from '@/lib/ai/claudeCompat' // 21/12/2026 : consommation voix journalisée (écran Admin « Consommation IA »)
 
 export const runtime = 'nodejs'
 
@@ -23,11 +24,11 @@ export async function POST(req: NextRequest) {
     openaiForm.append('model', 'gpt-4o-mini-transcribe')
     openaiForm.append('language', 'fr')
 
-    const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+    const res = await fetchIA('https://api.openai.com/v1/audio/transcriptions', {
       method: 'POST',
       headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
       body: openaiForm,
-    })
+    }, 'atelier-ai/transcribe')
 
     if (!res.ok) {
       const detail = await res.text().catch(() => '')

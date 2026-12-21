@@ -51,7 +51,13 @@
  *  Affiché dans « Livrable à la date demandée » (onglet CDC), dans une colonne « À son tour ? » (onglets BL et
  *  CDC des 7 derniers jours) et dans la fenêtre de détail. Migration : supabase/sql/20261102c_allocation_airh2o_file_pl_bl.sql.
  *
- * Sources : RPC get_allocation_ro / set_allocation_ro (supabase/sql/20261024_allocation_airh2o.sql).
+ * 20/12/2026 (Arnaud) : vue « Allocation T1 2027 » (bascule en haut du tableau) — arrivages de janvier, février et
+ *  mars, CDC à livrer en janvier, février et mars par agence, et allocation par agence de la part des nouvelles CDF
+ *  (table stock_alloc_ro_periode, période « 2027-T1 »). A attribuer T1 = reste 2026 non attribué (A attribuer − Attribué
+ *  2026) + arrivages janv.–mars ; contrôle par agence : CDC janv. + févr. + mars ≤ Allocation T1 (sinon rouge).
+ *  Migration : supabase/sql/20261220_allocation_airh2o_t1_2027.sql.
+ *
+ * Sources : RPC get_allocation_ro / set_allocation_ro / set_allocation_ro_periode (supabase/sql/20261024_allocation_airh2o.sql).
  */
 
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
@@ -70,7 +76,11 @@ type RefRow = {
   arrivages: { mois: string; q: number; cdf: string }[]
   dispo_fin_dec_ecran: number | null
 }
-type Valeur = { ref: string; bloc: string; bl_m1: number; bl_m: number; pl: number; post: number; cdc: number; cdc_suiv: number }
+type Valeur = {
+  ref: string; bloc: string; bl_m1: number; bl_m: number; pl: number; post: number; cdc: number; cdc_suiv: number
+  /** 20/12/2026 : CDC à livrer en janvier, février, mars de l'année suivante. */
+  cdc_t1_m1?: number; cdc_t1_m2?: number; cdc_t1_m3?: number
+}
 type Alloc = { ref: string; bloc: string; quantite: number; updated_at: string; updated_by: string | null }
 /** POST_BL / POST_PL : BL datés et PL créées depuis le début de la période d'allocation (26/10). */
 type Nature = 'CDC' | 'CDC_ANNEE_SUIVANTE' | 'PL' | 'BL_M' | 'BL_M1' | 'POST_BL' | 'POST_PL' | 'RESTE'
@@ -105,11 +115,15 @@ type Donnees = {
   mode?: 'complet' | 'agence'; blocs_user?: string[]
   restes?: Reste[]
   refs: RefRow[]; blocs: string[]; valeurs: Valeur[]; allocations: Alloc[]; lignes: LigneDoc[]
+  /** 20/12/2026 : période d'allocation T1 (janvier → mars de l'année suivante) et ses allocations. */
+  t1?: { periode: string; debut: string; fin: string }
+  allocations_t1?: Alloc[]
 }
-type Metrique = 'bl_m1' | 'bl_m' | 'pl' | 'post' | 'cdc'
+type Metrique = 'bl_m1' | 'bl_m' | 'pl' | 'post' | 'cdc' | 'cdc_t1_m1' | 'cdc_t1_m2' | 'cdc_t1_m3'
+const METRIQUES_T1: Metrique[] = ['cdc_t1_m1', 'cdc_t1_m2', 'cdc_t1_m3']
 const estBl = (n: Nature) => n === 'BL_M' || n === 'BL_M1' || n === 'POST_BL'
 const estPl = (n: Nature) => n === 'PL' || n === 'POST_PL'
-type Detail = { titre: string; ref: string | null; bloc: string | null; natures: Nature[] }
+type Detail = { titre: string; ref: string | null; bloc: string | null; natures: Nature[]; /** 'AAAA-MM' : CDC livrables ce mois-là */ mois?: string }
 
 // ─────────────────────────────────────────────────────────────────────────
 // Helpers & palette
@@ -142,6 +156,8 @@ function messageErreur(e: unknown): string {
   return String(e)
 }
 const n0 = (v: unknown) => Number(v ?? 0) || 0
+/** Arrivages (CDF) attendus sur un mois 'AAAA-MM'. */
+const arrMois = (r: RefRow, ym: string) => r.arrivages.filter((a) => a.mois === ym).reduce((s, a) => s + n0(a.q), 0)
 
 function libBloc(b: string): string {
   if (b === 'ANGLET') return 'ANGLET'
@@ -213,7 +229,8 @@ const LIB_NATURE: Record<Nature, string> = {
 
 function DetailModal({ detail, lignes, onClose }: { detail: Detail; lignes: LigneDoc[]; onClose: () => void }) {
   const liste = useMemo(() => lignes.filter((l) =>
-    (!detail.ref || l.ref === detail.ref) && (!detail.bloc || detail.bloc === TOTAL || l.bloc === detail.bloc) && detail.natures.includes(l.nature),
+    (!detail.ref || l.ref === detail.ref) && (!detail.bloc || detail.bloc === TOTAL || l.bloc === detail.bloc) && detail.natures.includes(l.nature)
+    && (!detail.mois || (l.date_livraison || '').startsWith(detail.mois)),
   ), [lignes, detail])
   const total = liste.reduce((s, l) => s + n0(l.q), 0)
   // 26/10/2026 : même information que l'onglet « CDC à livrer »
@@ -498,6 +515,9 @@ function AllocationAirH2O() {
   const [agenceF, setAgenceF] = useState('')
   const [search, setSearch] = useState('')
   const [exportEnCours, setExportEnCours] = useState(false)
+  /** 20/12/2026 : période affichée dans le tableau d'allocation. */
+  const [periode, setPeriode] = useState<'annee' | 't1'>('annee')
+  const [allocsT1, setAllocsT1] = useState<Map<string, Alloc>>(new Map())
 
   const charger = useCallback(async () => {
     setLoading(true); setErreur(null)
@@ -507,6 +527,7 @@ function AllocationAirH2O() {
       const res = data as Donnees
       setD(res)
       setAllocs(new Map(res.allocations.map((a) => [`${a.ref}|${a.bloc}`, a])))
+      setAllocsT1(new Map((res.allocations_t1 || []).map((a) => [`${a.ref}|${a.bloc}`, a])))
     }
     setLoading(false)
   }, [])
@@ -523,6 +544,7 @@ function AllocationAirH2O() {
     return n0(valeurs.get(`${ref}|${bloc}`)?.[k])
   }, [d, valeurs])
   const alloc = useCallback((ref: string, bloc: string) => n0(allocs.get(`${ref}|${bloc}`)?.quantite), [allocs])
+  const allocT1 = useCallback((ref: string, bloc: string) => n0(allocsT1.get(`${ref}|${bloc}`)?.quantite), [allocsT1])
 
   // Ordre : taille, puis monophasé avant triphasé, puis Split (600) avant Monobloc (800) ; filtre de type
   const refsVis = useMemo(() => [...(d?.refs || [])]
@@ -533,8 +555,8 @@ function AllocationAirH2O() {
   const blocs = useMemo(() => {
     if (!d) return [] as string[]
     if (!masquerVides) return d.blocs
-    return d.blocs.filter((b) => b === 'ANGLET' || b === 'JITHURBIDE' || refsVis.some((r) => (['bl_m1', 'bl_m', 'pl', 'post', 'cdc'] as Metrique[]).some((k) => val(r.ref, b, k) !== 0) || alloc(r.ref, b) !== 0))
-  }, [d, masquerVides, val, alloc, refsVis])
+    return d.blocs.filter((b) => b === 'ANGLET' || b === 'JITHURBIDE' || refsVis.some((r) => (['bl_m1', 'bl_m', 'pl', 'post', 'cdc', ...METRIQUES_T1] as Metrique[]).some((k) => val(r.ref, b, k) !== 0) || alloc(r.ref, b) !== 0 || allocT1(r.ref, b) !== 0))
+  }, [d, masquerVides, val, alloc, allocT1, refsVis])
 
   const lignes = useMemo(() => refsVis.map((r) => {
     const cdc = val(r.ref, TOTAL, 'cdc')
@@ -554,6 +576,48 @@ function AllocationAirH2O() {
   }), [lignes])
   const totBloc = useCallback((bloc: string, k: Metrique) => refsVis.reduce((s, r) => s + val(r.ref, bloc, k), 0), [refsVis, val])
   const totAlloc = useCallback((bloc: string) => refsVis.reduce((s, r) => s + alloc(r.ref, bloc), 0), [refsVis, alloc])
+
+  // ── 20/12/2026 : 1er trimestre de l'année suivante ──
+  const t1 = d?.t1 || { periode: '2027-T1', debut: '2027-01-01', fin: '2027-03-31' }
+  const moisT1 = useMemo(() => [0, 1, 2].map((i) => {
+    const x = new Date(`${t1.debut}T12:00:00`); x.setMonth(x.getMonth() + i)
+    return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}`
+  }), [t1.debut])
+  const libT1 = `T1 ${t1.debut.slice(0, 4)}`
+  const cdcT1 = useCallback((ref: string, bloc: string) => METRIQUES_T1.reduce((s, k) => s + val(ref, bloc, k), 0), [val])
+  const lignesT1 = useMemo(() => lignes.map(({ r, aAtt, attr }) => {
+    const reste2026 = aAtt - attr
+    const arr = moisT1.map((m) => arrMois(r, m))
+    const aAttT1 = reste2026 + arr.reduce((s, x) => s + x, 0)
+    const attrT1 = (d?.blocs || []).reduce((s, b) => s + allocT1(r.ref, b), 0)
+    return { r, reste2026, arr, aAttT1, attrT1 }
+  }), [lignes, moisT1, d, allocT1])
+  const totT1 = useMemo(() => ({
+    reste2026: lignesT1.reduce((s, l) => s + l.reste2026, 0),
+    arr: [0, 1, 2].map((i) => lignesT1.reduce((s, l) => s + l.arr[i], 0)),
+    aAtt: lignesT1.reduce((s, l) => s + l.aAttT1, 0),
+    attr: lignesT1.reduce((s, l) => s + l.attrT1, 0),
+  }), [lignesT1])
+  const totAllocT1 = useCallback((bloc: string) => refsVis.reduce((s, r) => s + allocT1(r.ref, bloc), 0), [refsVis, allocT1])
+  /** Contrôle T1 : CDC janv. + févr. + mars ≤ Allocation T1. */
+  const depasseT1 = (ref: string | null, bloc: string) => {
+    const a = ref ? allocT1(ref, bloc) : totAllocT1(bloc)
+    const conso = ref ? cdcT1(ref, bloc) : refsVis.reduce((s, r) => s + cdcT1(r.ref, bloc), 0)
+    return conso > a ? conso - a : 0
+  }
+  async function sauverAllocT1(ref: string, bloc: string, q: number) {
+    const { error } = await supabase.rpc('set_allocation_ro_periode', { p_periode: t1.periode, p_reference: ref, p_bloc: bloc, p_quantite: q })
+    if (error) { setErreur(`Enregistrement de l’allocation ${libT1} : ${messageErreur(error)}`); throw error }
+    setAllocsT1((prev) => {
+      const m = new Map(prev)
+      if (q === 0) m.delete(`${ref}|${bloc}`)
+      else m.set(`${ref}|${bloc}`, { ref, bloc, quantite: q, updated_at: new Date().toISOString(), updated_by: 'vous' })
+      return m
+    })
+  }
+  function ouvrirT1(ref: string | null, bloc: string, i: number) {
+    setDetail({ titre: `CDC à livrer en ${libMoisAnnee(moisT1[i])} · ${ref || 'toutes références'} · ${libBloc(bloc)}`, ref, bloc, natures: ['CDC_ANNEE_SUIVANTE'], mois: moisT1[i] })
+  }
 
   async function sauverAlloc(ref: string, bloc: string, q: number) {
     const { error } = await supabase.rpc('set_allocation_ro', { p_reference: ref, p_bloc: bloc, p_quantite: q })
@@ -710,6 +774,25 @@ function AllocationAirH2O() {
       ws.addRow(t).font = { bold: true }
       ws.views = [{ state: 'frozen', xSplit: 1, ySplit: 2 }]
       ws.getColumn(1).width = 17; ws.getColumn(2).width = 34
+
+      // 20/12/2026 : feuille Allocation T1 (janvier → mars)
+      const w2 = wb.addWorksheet(`Allocation ${libT1}`)
+      const mT1 = moisT1.map((m) => libMoisAnnee(m))
+      const g1: string[] = ['Référence', 'Désignation', 'Type', 'Taille', 'Alim.', ...(lecture ? [] : [`STOCK ${libT1}`, '', '', '', '', '', 'TOTAL CDC', '', ''])]
+      const g2: string[] = ['', '', '', '', '', ...(lecture ? [] : [`Reste ${annee} non attribué`, ...mT1.map((m) => `Arrivage ${m}`), `A attribuer ${libT1}`, `Attribué ${libT1}`, ...mT1.map((m) => `CDC Liv ${m}`)])]
+      d.blocs.forEach((b) => { g1.push(libBloc(b), '', '', ''); g2.push(...mT1.map((m) => `CDC Liv ${m}`), `Allocation ${libT1}`) })
+      w2.addRow(g1).font = { bold: true }; w2.addRow(g2).font = { bold: true }
+      lignesT1.forEach(({ r, reste2026, arr, aAttT1, attrT1 }) => {
+        const row: (string | number)[] = [r.ref, r.designation || '', r.gamme === '600' ? 'Split' : 'Monobloc', r.taille, r.alim,
+          ...(lecture ? [] : [reste2026, ...arr, aAttT1, attrT1, ...METRIQUES_T1.map((k) => val(r.ref, TOTAL, k))])]
+        d.blocs.forEach((b) => row.push(...METRIQUES_T1.map((k) => val(r.ref, b, k)), allocT1(r.ref, b)))
+        w2.addRow(row)
+      })
+      const t2: (string | number)[] = ['TOTAL', '', '', '', '', ...(lecture ? [] : [totT1.reste2026, ...totT1.arr, totT1.aAtt, totT1.attr, ...METRIQUES_T1.map((k) => totBloc(TOTAL, k))])]
+      d.blocs.forEach((b) => t2.push(...METRIQUES_T1.map((k) => totBloc(b, k)), totAllocT1(b)))
+      w2.addRow(t2).font = { bold: true }
+      w2.views = [{ state: 'frozen', xSplit: 1, ySplit: 2 }]
+      w2.getColumn(1).width = 17; w2.getColumn(2).width = 34
       const buffer = await wb.xlsx.writeBuffer()
       const url = URL.createObjectURL(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
       const a = document.createElement('a'); a.href = url; a.download = `allocation_airh2o_${new Date().toISOString().slice(0, 10)}.xlsx`; a.click(); URL.revokeObjectURL(url)
@@ -793,6 +876,16 @@ function AllocationAirH2O() {
               <button key={k} type="button" onClick={() => setOnglet(k)}
                 className={`h-8 rounded-lg px-3 text-[12.5px] font-bold ${onglet === k ? 'bg-[#1D5C86] text-white' : 'border border-[#E5E1D8] bg-white text-[#3A362E] hover:border-[#1D5C86]'}`}>{l}</button>
             ))}
+            {onglet === 'tableau' && (
+              <>
+                <span className="mx-1 h-6 w-px bg-[#E5E1D8]" />
+                <div className="flex rounded-lg border border-[#E5E1D8] bg-[#F4F3F0] p-0.5 text-[12.5px] font-bold" title="Période d’allocation">
+                  {([['annee', `Allocation ${annee}`], ['t1', `Allocation ${libT1} (janv.–mars)`]] as ['annee' | 't1', string][]).map(([k, l]) => (
+                    <button key={k} type="button" onClick={() => setPeriode(k)} className={`rounded-md px-3 py-1 ${periode === k ? 'bg-[#F2D96B] text-[#111820] shadow-sm' : 'text-[#8A8474]'}`}>{l}</button>
+                  ))}
+                </div>
+              </>
+            )}
             {onglet !== 'tableau' && (
               <>
                 <span className="mx-1 h-6 w-px bg-[#E5E1D8]" />
@@ -830,7 +923,159 @@ function AllocationAirH2O() {
             cols={colsArr} rows={listeArrivages} cle={(a, i) => `${a.ref}-${a.mois}-${i}`} totalQte={sommeQ(listeArrivages)} />
         )}
 
-        {d && onglet === 'tableau' && (
+        {d && onglet === 'tableau' && periode === 't1' && (
+          <section className="overflow-auto rounded-xl border border-[#E5E1D8] bg-white" style={{ maxHeight: 'calc(100vh - 220px)' }}>
+            <table className="border-collapse text-[12px]">
+              <thead className="sticky top-0 z-20">
+                <tr>
+                  <th rowSpan={2} className={`${th} sticky left-0 z-30 min-w-[130px] bg-[#1D3557] text-white`}>Référence</th>
+                  <th rowSpan={2} className={`${th} min-w-[200px] bg-[#1D3557] text-white`}>Désignation</th>
+                  <th rowSpan={2} className={`${th} bg-[#1D3557] text-white`}>Type</th>
+                  <th rowSpan={2} className={`${th} bg-[#1D3557] text-white`}>Taille</th>
+                  <th rowSpan={2} className={`${th} bg-[#1D3557] text-white`}>Alim.</th>
+                  {!lecture && <th colSpan={6} className={`${th} border-l-2 border-l-[#3A362E] text-[12.5px] text-white`} style={{ background: C_STOCK[0] }}>STOCK {libT1}</th>}
+                  {!lecture && <th colSpan={3} className={`${th} border-l-2 border-l-[#3A362E] text-[12.5px] text-white`} style={{ background: C_TOTAL[0] }}>TOTAL CDC À LIVRER</th>}
+                  {blocs.map((b) => {
+                    const p = PAL[d.blocs.indexOf(b) % PAL.length]
+                    return <th key={b} colSpan={(compact ? 1 : 3) + 1} className={`${th} border-l-2 border-l-[#3A362E] text-[12.5px] text-white`} style={{ background: p[0] }}>{libBloc(b)}</th>
+                  })}
+                </tr>
+                <tr>
+                  {!lecture && [`Reste ${annee} non attribué`, ...moisT1.map((m) => `Arrivage ${libMoisAnnee(m)}`), `A attribuer ${libT1}`, `Attribué ${libT1}`].map((l, i) => (
+                    <th key={l} className={`${th} min-w-[62px] ${i === 0 ? 'border-l-2 border-l-[#3A362E]' : ''}`} style={{ background: C_STOCK[1] }}>{l}</th>
+                  ))}
+                  {!lecture && moisT1.map((m, i) => (
+                    <th key={m} className={`${th} min-w-[56px] ${i === 0 ? 'border-l-2 border-l-[#3A362E]' : ''}`} style={{ background: C_TOTAL[1] }}>CDC Liv {libMoisAnnee(m)}</th>
+                  ))}
+                  {blocs.map((b) => {
+                    const p = PAL[d.blocs.indexOf(b) % PAL.length]
+                    return (
+                      <React.Fragment key={b}>
+                        {compact
+                          ? <th className={`${th} min-w-[52px] border-l-2 border-l-[#3A362E]`} style={{ background: p[1], borderTop: CADRE, borderLeft: CADRE, borderRight: CADRE }}>CDC Liv {libT1}</th>
+                          : moisT1.map((m, i) => (
+                            <th key={m} className={`${th} min-w-[52px] ${i === 0 ? 'border-l-2 border-l-[#3A362E]' : ''}`}
+                              style={{ background: p[1], borderTop: CADRE, ...(i === 0 ? { borderLeft: CADRE } : {}), ...(i === 2 ? { borderRight: CADRE } : {}) }}
+                              title={`Colonnes encadrées : CDC à livrer de janvier à mars, à ne pas dépasser par l’allocation ${libT1}`}>CDC Liv {libMoisAnnee(m)}</th>
+                          ))}
+                        <th className={`${th} min-w-[70px]`} style={{ background: '#F2D96B' }}>Allocation {libT1}</th>
+                      </React.Fragment>
+                    )
+                  })}
+                </tr>
+              </thead>
+              <tbody>
+                {lignesT1.map(({ r, reste2026, arr, aAttT1, attrT1 }) => (
+                  <tr key={r.ref} className="hover:brightness-[0.98]">
+                    <td className={`${td} sticky left-0 z-10 bg-white text-left font-bold`}>
+                      <a href={`/stock?ref=${encodeURIComponent(r.ref)}`} className="hover:text-[#B4761A] hover:underline" title="Ouvrir la référence dans l’écran Stock">{r.ref}</a>
+                    </td>
+                    <td className={`${td} max-w-[240px] truncate text-left text-[11px] text-[#5E5A50]`} title={r.designation || ''}>{r.designation}</td>
+                    <td className={`${td} whitespace-nowrap`}>{r.gamme === '600' ? 'Split' : 'Monobloc'}</td>
+                    <td className={td}>{String(r.taille).replace('.', ',')}</td>
+                    <td className={`${td} whitespace-nowrap`}>{r.alim}</td>
+                    {!lecture && (
+                      <>
+                        <td className={`${td} border-l-2 border-l-[#3A362E] font-semibold ${reste2026 < 0 ? 'text-[#9B1C1C]' : ''}`} style={{ background: C_STOCK[2] }}
+                          title={`A attribuer ${annee} − Attribué ${annee}`}>{fmtNum(reste2026)}</td>
+                        {arr.map((q, i) => (
+                          <td key={i} className={td} style={{ background: C_STOCK[2] }}
+                            title={r.arrivages.filter((a) => a.mois === moisT1[i]).map((a) => `${fmtNum(a.q)} (${a.cdf})`).join('\n') || 'Aucune CDF ce mois-ci'}>{fmtNum(q)}</td>
+                        ))}
+                        <td className={`${td} text-[13px] font-extrabold ${clsAAttribuer(aAttT1)}`}>{fmtNum(aAttT1)}</td>
+                        <td className={`${td} text-[13px] font-extrabold ${clsAttribue(attrT1, aAttT1)}`} style={attrT1 <= 0 ? { background: C_STOCK[2] } : undefined}>{fmtNum(attrT1)}</td>
+                      </>
+                    )}
+                    {!lecture && METRIQUES_T1.map((k, i) => (
+                      <td key={k} className={`${td} ${i === 0 ? 'border-l-2 border-l-[#3A362E]' : ''}`} style={{ background: C_TOTAL[2] }}>
+                        <Num v={val(r.ref, TOTAL, k)} bold onClick={() => ouvrirT1(r.ref, TOTAL, i)} />
+                      </td>
+                    ))}
+                    {blocs.map((b) => {
+                      const p = PAL[d.blocs.indexOf(b) % PAL.length]
+                      const dep = depasseT1(r.ref, b)
+                      return (
+                        <React.Fragment key={b}>
+                          {compact
+                            ? <td className={`${td} border-l-2 border-l-[#3A362E]`} style={{ background: p[2], borderLeft: CADRE, borderRight: CADRE }}><Num v={cdcT1(r.ref, b)} bold /></td>
+                            : METRIQUES_T1.map((k, i) => (
+                              <td key={k} className={`${td} ${i === 0 ? 'border-l-2 border-l-[#3A362E]' : ''}`} style={{ background: p[2], ...(i === 0 ? { borderLeft: CADRE } : {}), ...(i === 2 ? { borderRight: CADRE } : {}) }}>
+                                <Num v={val(r.ref, b, k)} bold onClick={() => ouvrirT1(r.ref, b, i)} />
+                              </td>
+                            ))}
+                          <td className={`${td} p-0.5 ${dep ? 'ring-2 ring-inset ring-red-600' : ''}`} style={{ background: dep ? '#F4B6B0' : '#FFF8D6' }}
+                            title={dep ? `Dépassement de ${fmtNum(dep)} : CDC janv.–mars (${fmtNum(cdcT1(r.ref, b))}) > allocation ${libT1} (${fmtNum(allocT1(r.ref, b))})` : undefined}>
+                            {lecture
+                              ? <span className={`block text-[12.5px] font-bold ${dep ? 'text-[#9B1C1C]' : 'text-[#0000CC]'}`}>{allocT1(r.ref, b) ? fmtNum(allocT1(r.ref, b)) : ''}</span>
+                              : <CelluleAlloc key={`t1|${r.ref}|${b}|${allocT1(r.ref, b)}`} valeur={allocT1(r.ref, b)} info={allocsT1.get(`${r.ref}|${b}`)} onSave={(q) => sauverAllocT1(r.ref, b, q)} />}
+                          </td>
+                        </React.Fragment>
+                      )
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot className="sticky bottom-0 z-20">
+                <tr className="font-bold">
+                  <td className={`${td} sticky left-0 z-30 border-t-2 border-t-[#3A362E] bg-[#1D3557] text-left text-white`}>TOTAL</td>
+                  <td colSpan={4} className={`${td} border-t-2 border-t-[#3A362E] bg-[#1D3557]`} />
+                  {!lecture && (
+                    <>
+                      <td className={`${td} border-l-2 border-t-2 border-l-[#3A362E] border-t-[#3A362E]`} style={{ background: C_STOCK[1] }}>{fmtNum(totT1.reste2026)}</td>
+                      {totT1.arr.map((q, i) => <td key={i} className={`${td} border-t-2 border-t-[#3A362E]`} style={{ background: C_STOCK[1] }}>{fmtNum(q)}</td>)}
+                      <td className={`${td} border-t-2 border-t-[#3A362E] text-[13px] font-extrabold ${clsAAttribuer(totT1.aAtt)}`}>{fmtNum(totT1.aAtt)}</td>
+                      <td className={`${td} border-t-2 border-t-[#3A362E] text-[13px] font-extrabold ${clsAttribue(totT1.attr, totT1.aAtt)}`} style={totT1.attr <= 0 ? { background: C_STOCK[1] } : undefined}>{fmtNum(totT1.attr)}</td>
+                    </>
+                  )}
+                  {!lecture && METRIQUES_T1.map((k, i) => (
+                    <td key={k} className={`${td} border-t-2 border-t-[#3A362E] ${i === 0 ? 'border-l-2 border-l-[#3A362E]' : ''}`} style={{ background: C_TOTAL[1] }}>
+                      <Num v={totBloc(TOTAL, k)} bold onClick={() => ouvrirT1(null, TOTAL, i)} />
+                    </td>
+                  ))}
+                  {blocs.map((b) => {
+                    const p = PAL[d.blocs.indexOf(b) % PAL.length]
+                    const dep = depasseT1(null, b)
+                    return (
+                      <React.Fragment key={b}>
+                        {compact
+                          ? <td className={`${td} border-t-2 border-t-[#3A362E]`} style={{ background: p[1], borderLeft: CADRE, borderRight: CADRE, borderBottom: CADRE }}><Num v={METRIQUES_T1.reduce((s, k) => s + totBloc(b, k), 0)} bold /></td>
+                          : METRIQUES_T1.map((k, i) => (
+                            <td key={k} className={`${td} border-t-2 border-t-[#3A362E] ${i === 0 ? 'border-l-2 border-l-[#3A362E]' : ''}`}
+                              style={{ background: p[1], borderBottom: CADRE, ...(i === 0 ? { borderLeft: CADRE } : {}), ...(i === 2 ? { borderRight: CADRE } : {}) }}>
+                              <Num v={totBloc(b, k)} bold onClick={() => ouvrirT1(null, b, i)} />
+                            </td>
+                          ))}
+                        <td className={`${td} border-t-2 border-t-[#3A362E] text-[12.5px] ${dep ? 'text-[#9B1C1C]' : 'text-[#0000CC]'}`} style={{ background: dep ? '#F4B6B0' : '#F2D96B' }}
+                          title={dep ? `Dépassement de ${fmtNum(dep)} sur l’agence` : undefined}>{fmtNum(totAllocT1(b))}</td>
+                      </React.Fragment>
+                    )
+                  })}
+                </tr>
+              </tfoot>
+            </table>
+          </section>
+        )}
+
+        {d && onglet === 'tableau' && periode === 't1' && (
+          <section className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-[#E5E1D8] bg-white px-4 py-2.5 text-[11.5px] text-[#5E5A50]">
+            <span className="font-bold text-[#111820]">Légende {libT1}</span>
+            {!lecture && (
+              <>
+                <span className="flex items-center gap-1.5"><span className="inline-block h-3.5 w-6 rounded bg-[#F4B6B0]" />A attribuer &lt; 0 · Attribué &gt; A attribuer : sur-allocation</span>
+                <span className="flex items-center gap-1.5"><span className="inline-block h-3.5 w-6 rounded bg-[#FBE3B5]" />reste à allouer</span>
+                <span className="flex items-center gap-1.5"><span className="inline-block h-3.5 w-6 rounded border border-[#E8D27A] bg-[#FFF2B3]" />allocation {libT1} à saisir (enregistrée à la sortie du champ, partagée)</span>
+              </>
+            )}
+            <span className="flex items-center gap-1.5"><span className="inline-block h-3.5 w-6" style={{ border: CADRE }} />CDC à livrer de janvier à mars, à ne pas dépasser</span>
+            <span className="flex items-center gap-1.5"><span className="inline-block h-3.5 w-6 rounded bg-[#F4B6B0] ring-2 ring-inset ring-red-600" />allocation dépassée : CDC janv. + févr. + mars &gt; Allocation {libT1}</span>
+            <span className="w-full text-[10.5px] text-[#8A8474]">
+              {!lecture && <>Reste {annee} non attribué = A attribuer {annee} − Attribué {annee} (onglet Allocation {annee}). Arrivages = CDF SAGE ouvertes par mois de réception prévue (survol : CDF). A attribuer {libT1} = reste {annee} + arrivages de janvier à mars. </>}
+              CDC Liv = CDC ouvertes avec une date de livraison dans le mois ; un clic ouvre le détail. Les CDC sans date ou datées de {annee} restent dans l’allocation {annee}.
+            </span>
+          </section>
+        )}
+
+        {d && onglet === 'tableau' && periode === 'annee' && (
           <section className="overflow-auto rounded-xl border border-[#E5E1D8] bg-white" style={{ maxHeight: 'calc(100vh - 220px)' }}>
             <table className="border-collapse text-[12px]">
               <thead className="sticky top-0 z-20">
@@ -950,7 +1195,7 @@ function AllocationAirH2O() {
           </section>
         )}
 
-        {d && onglet === 'tableau' && (
+        {d && onglet === 'tableau' && periode === 'annee' && (
           <section className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-[#E5E1D8] bg-white px-4 py-2.5 text-[11.5px] text-[#5E5A50]">
             <span className="font-bold text-[#111820]">Légende</span>
             {!lecture && (

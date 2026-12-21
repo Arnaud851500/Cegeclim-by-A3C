@@ -25,7 +25,7 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { supabase } from '@/lib/supabaseClient'
 import { useAccess } from '@/components/AccessContext'
-import HotlineHeader, { HotlineErreur, Pastille } from '@/components/hotline/HotlineHeader'
+import HotlineHeader, { HotlineErreur, LogoSoleil, Pastille } from '@/components/hotline/HotlineHeader'
 import PiecesJointes from '@/components/hotline/PiecesJointes'
 import HistoriqueTicket from '@/components/hotline/HistoriqueTicket'
 import FenetreNiveau from '@/components/hotline/FenetreNiveau'
@@ -396,6 +396,7 @@ function HotlineTickets() {
     <div className="min-h-screen bg-[#F4F3F0] pb-16">
       <HotlineHeader
         titre="Tickets"
+        logo={filiere === 'PV' ? <LogoSoleil /> : null}
         sousTitre={`Suivi des tickets ouverts, escalades ${libelleNiveau(2, filiere === 'TOUTES' ? null : filiere)} / ${libelleNiveau(3, filiere === 'TOUTES' ? null : filiere)} et historique`}
         actions={
           <>

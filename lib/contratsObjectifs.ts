@@ -53,6 +53,10 @@ export type Contrat = {
   taux_commission: number
   avance_mensuelle_saisie: number | null
   avance_mensuelle: number
+  /** Prime « 1 % » liée à la marge dégagée prévue au contrat (false = ni avance ni commission ; migration 20261214k). */
+  prime_marge?: boolean
+  /** Avance qu'aurait le contrat avec la prime sur marge (simulation). */
+  avance_simulee?: number
   perimetre_objectif: 'perso' | 'agence'
   date_fin: string | null
   statut: 'brouillon' | 'valide' | 'signe'
@@ -134,6 +138,7 @@ export type LigneListe = {
   taux_base: number
   taux_commission: number
   avance_mensuelle: number
+  prime_marge?: boolean
   ca: number
   marge: number
   ca_n1_a_date: number
@@ -282,12 +287,29 @@ export type CalculContrat = {
   avance: number
   moisFin: number
   moisCalc: number
+  /** Prime sur marge prévue au contrat (sinon commission et avances à 0). */
+  primeMarge: boolean
+  /** Calcul de simulation « avec prime sur marge » (contrat sans prime uniquement). */
+  simulation: boolean
 }
 
-export function calculerContrat(f: FicheContrat): CalculContrat {
+/** Le contrat prévoit-il la prime « 1 % » liée à la marge dégagée ? (vrai par défaut) */
+export function avecPrimeMarge(f: FicheContrat) {
+  return f.contrat?.prime_marge !== false
+}
+
+/**
+ * Calcul de la prime sur marge. Contrat sans prime sur marge : commission et
+ * avances théoriques à 0, sauf `simulation` = ce que donnerait la prime
+ * (avance simulée, taux du contrat) — affichage direction uniquement.
+ */
+export function calculerContrat(f: FicheContrat, opts?: { simulation?: boolean }): CalculContrat {
   const c = f.contrat
-  const tauxCom = c?.taux_commission ?? 0.01
-  const avance = c ? c.avance_mensuelle : 0
+  const primeMarge = avecPrimeMarge(f)
+  const simulation = !primeMarge && !!opts?.simulation
+  const actif = primeMarge || simulation
+  const tauxCom = actif ? c?.taux_commission ?? 0.01 : 0
+  const avance = !c ? 0 : primeMarge ? c.avance_mensuelle : simulation ? c.avance_simulee ?? avanceTheorique(c.marge_n1, c.taux_base, c.taux_commission) : 0
   const moisFin = moisFinContrat(c?.date_fin, f.annee)
   const moisCalc = Math.min(f.mois_clos, moisFin)
   const versParMois = new Map<number, number>()
@@ -357,6 +379,8 @@ export function calculerContrat(f: FicheContrat): CalculContrat {
     avance,
     moisFin,
     moisCalc,
+    primeMarge,
+    simulation,
   }
 }
 

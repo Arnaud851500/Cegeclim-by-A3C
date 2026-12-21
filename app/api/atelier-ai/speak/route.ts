@@ -5,6 +5,7 @@
 // volée à chaque appel.
 
 import { NextRequest, NextResponse } from 'next/server'
+import { fetchIA } from '@/lib/ai/claudeCompat' // 21/12/2026 : consommation voix journalisée (écran Admin « Consommation IA »)
 
 export const runtime = 'nodejs'
 
@@ -50,7 +51,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Texte manquant.' }, { status: 400 })
     }
 
-    const res = await fetch('https://api.openai.com/v1/audio/speech', {
+    const res = await fetchIA('https://api.openai.com/v1/audio/speech', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
@@ -63,7 +64,7 @@ export async function POST(req: NextRequest) {
         response_format: 'mp3',
         speed: vitesseFinale,
       }),
-    })
+    }, 'atelier-ai/speak')
 
     if (!res.ok || !res.body) {
       const detail = await res.text().catch(() => '')

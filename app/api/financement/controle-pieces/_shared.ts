@@ -11,6 +11,7 @@
 // par /api/atelier-ai) : le navigateur n'appelle jamais OpenAI directement.
 
 import { supabaseAdmin } from '@/lib/supabaseAdmin'
+import { fetchIA } from '@/lib/ai/claudeCompat' // 18/12/2026 : appels texte basculés vers l'API Claude (OpenAI = audio seulement)
 
 export type TypePieceId = 'avis_imposition' | 'note_dimensionnement' | 'devis' | 'facture' | 'cadre_contribution'
 
@@ -203,11 +204,11 @@ export class AiRouteError extends Error {
   }
 }
 
-export async function callOpenAIResponses(content: OpenAIContentPart[], opts?: { maxOutputTokens?: number }) {
+export async function callOpenAIResponses(content: OpenAIContentPart[], opts?: { maxOutputTokens?: number; source?: string }) {
   if (!OPENAI_API_KEY) {
     throw new AiRouteError("La relecture automatique n'est pas configurée sur ce serveur (clé OpenAI manquante).", 500, 'not_configured')
   }
-  const res = await fetch('https://api.openai.com/v1/responses', {
+  const res = await fetchIA('https://api.openai.com/v1/responses', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${OPENAI_API_KEY}`,
@@ -218,7 +219,7 @@ export async function callOpenAIResponses(content: OpenAIContentPart[], opts?: {
       input: [{ role: 'user', content }],
       ...(opts?.maxOutputTokens ? { max_output_tokens: opts.maxOutputTokens } : {}),
     }),
-  })
+  }, opts?.source || 'financement/controle-pieces')
   const data = await res.json().catch(() => null)
   if (!res.ok) {
     const rawMessage = data?.error?.message || `Erreur OpenAI (${res.status}).`

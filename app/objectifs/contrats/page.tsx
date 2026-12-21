@@ -42,6 +42,12 @@
  * copie de préparation N+1 pour la direction, réimport strict des onglets normés
  * (code collaborateur, primes par identifiant → évaluations conservées) ; les
  * anciens classeurs libres restent lus par lireOnglet.
+ * 14/12/2026 (migration 20261214k) : prime « 1 % » liée à la marge facultative
+ * (obj_contrat.prime_marge) — sans elle, ni avance ni commission ni régul ; la
+ * direction voit une simulation encadrée (calculerContrat(f, { simulation: true })),
+ * le collaborateur, l'impression et les exports non. Commentaires internes
+ * « direction » (NotesDirection, table obj_contrat_note_direction, RLS
+ * obj_peut_modifier) jamais visibles du collaborateur.
  * Marge PV ignorée pour l'instant. Réalisé = indicateur_factures_mensuel
  * (hors statistique exclus), commission calculée sur les mois clos.
  */
@@ -326,7 +332,7 @@ function Liste({ annee, droits, onOuvrir }: { annee: number; droits: Droits; onO
     (s, r) => {
       s.obj += r.objectif_caht || 0
       s.ca += r.ca_objectif
-      s.com += r.marge * r.taux_commission
+      s.com += r.prime_marge === false ? 0 : r.marge * r.taux_commission
       s.av += r.avance_mensuelle * (r.mois_calc ?? mc)
       s.pmax += primes?.get(r.code)?.max || 0
       s.pprob += primes?.get(r.code)?.probable || 0
@@ -385,7 +391,7 @@ function Liste({ annee, droits, onOuvrir }: { annee: number; droits: Droits; onO
             </thead>
             <tbody>
               {data.rows.map((r) => {
-                const com = r.marge * r.taux_commission
+                const com = r.prime_marge === false ? 0 : r.marge * r.taux_commission
                 const av = r.avance_mensuelle * (r.mois_calc ?? mc)
                 const pct = r.objectif_caht ? r.ca_objectif / r.objectif_caht : null
                 const evol = r.ca_objectif_n1_a_date ? r.ca_objectif / r.ca_objectif_n1_a_date - 1 : null
@@ -394,6 +400,11 @@ function Liste({ annee, droits, onOuvrir }: { annee: number; droits: Droits; onO
                     <td className="px-3 py-2 font-semibold text-[#0B1220]">
                       {r.nom}
                       {r.statut === 'brouillon' && <span className="ml-2 rounded bg-[#F2E3C7] px-1.5 py-0.5 text-[10px] font-bold text-[#8A5A12]">BROUILLON</span>}
+                      {r.prime_marge === false && (
+                        <span className="ml-2 rounded bg-[#E8E6F0] px-1.5 py-0.5 text-[10px] font-bold text-[#4A4470]" title="Pas de prime 1 % liée à la marge dégagée dans ce contrat (ni avance, ni régul)">
+                          SANS PRIME MARGE
+                        </span>
+                      )}
                       {r.date_fin && (
                         <span className="ml-2 rounded bg-[#FBE6DD] px-1.5 py-0.5 text-[10px] font-bold text-[#8A3A1C]">FIN {new Date(r.date_fin).toLocaleDateString('fr-FR')}</span>
                       )}
@@ -510,11 +521,15 @@ function Fiche({ annee, code, droits }: { annee: number; code: string; droits: D
   }, [annee, code, rev])
 
   const calc = useMemo(() => (f ? calculerContrat(f) : null), [f])
+  // Contrat sans prime sur marge : la direction voit ce que donnerait la prime (simulation).
+  const calcSim = useMemo(() => (f && f.modifier && f.contrat?.prime_marge === false ? calculerContrat(f, { simulation: true }) : null), [f])
 
   if (err) return <Alerte texte={err} />
   if (!f || !calc) return <div className="p-6 text-sm text-slate-500">Chargement de la fiche…</div>
   const c = f.contrat
   const modifier = f.modifier && droits.modifier
+  const vue = calc.primeMarge ? calc : calcSim
+  const sim = !calc.primeMarge
   const obj = caObjectif(f, calc)
 
   return (
@@ -599,21 +614,38 @@ function Fiche({ annee, code, droits }: { annee: number; code: string; droits: D
                 {obj.agence && <> CA perso du collaborateur : {fmtE(calc.caTotal)} (base de sa commission sur marge).</>}
               </div>
             </div>
-            <div className="rounded-xl border border-[#BFD5DF] bg-[#DCEAF0] px-5 py-4 text-[#18465A]">
+            {sim && !vue ? (
+            <div className="rounded-xl border border-dashed border-[#BFD5DF] bg-[#F3F7F9] px-5 py-4 text-[#18465A]">
+              <div className="text-[13px] font-bold">Pas de prime liée à la marge dégagée</div>
+              <div className="mt-2 text-[12px]">Ce contrat ne prévoit ni avance mensuelle sur la marge, ni régularisation en décembre.</div>
+            </div>
+            ) : vue && (
+            <div className={`rounded-xl px-5 py-4 text-[#18465A] ${sim ? 'border border-dashed border-[#9CB8C6] bg-[#EEF4F7]' : 'border border-[#BFD5DF] bg-[#DCEAF0]'}`}>
               <div className="text-[13px] font-bold">
+                {sim && <span className="mr-2 rounded bg-[#4A4470] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.06em] text-white">Simulation</span>}
                 Avance mensuelle {fmt0((c.taux_base || 0) * 100)} % de la marge N-1 avec régul en décembre
+                {sim && <span className="font-normal"> — non prévue au contrat</span>}
               </div>
               <div className="mt-3 grid grid-cols-3 gap-2 text-center">
                 <Kpi libelle={`Marge ${annee - 1}`} valeur={fmt0(c.marge_n1)} />
                 <Kpi libelle={`Base ${fmt0((c.taux_base || 0) * 100)} %`} valeur={fmt0((c.marge_n1 || 0) * c.taux_base)} />
-                <Kpi libelle={`Avance ${fmt2((c.taux_commission || 0) * 100).replace(',00', '')} %`} valeur={fmt0(c.avance_mensuelle)} fort />
+                <Kpi libelle={`Avance ${fmt2((c.taux_commission || 0) * 100).replace(',00', '')} %`} valeur={fmt0(vue.avance)} fort />
               </div>
               {c.avance_mensuelle_saisie != null && <div className="mt-2 text-[11px]">Avance saisie manuellement (calcul : {fmt0(avanceTheorique(c.marge_n1, c.taux_base, c.taux_commission))}).</div>}
             </div>
+            )}
           </div>
 
           {/* Tableau 1 : prime trimestrielle liée à la marge */}
-          <Bloc numero={1} titre="Prime trimestrielle liée à la marge dégagée">
+          {vue && (
+          <div className={sim ? 'space-y-5 rounded-2xl border-2 border-dashed border-[#9C95C8] bg-[#F6F5FB] p-3' : 'space-y-5'}>
+          {sim && (
+            <div className="rounded-lg bg-[#4A4470] px-4 py-2 text-[12.5px] text-white">
+              <b>Simulation — prime non prévue au contrat.</b> Ce que donnerait une prime de {fmt2(c.taux_commission * 100).replace(',00', '')} % sur la marge dégagée avec une avance de{' '}
+              {fmtE(vue.avance)} par mois. Ces montants ne sont ni versés, ni comptés dans les totaux, les exports et l’impression ; visible de la direction uniquement.
+            </div>
+          )}
+          <Bloc numero={1} titre={sim ? 'Prime trimestrielle liée à la marge dégagée (simulation)' : 'Prime trimestrielle liée à la marge dégagée'}>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[820px] border-collapse text-[13px]">
                 <thead>
@@ -629,23 +661,23 @@ function Fiche({ annee, code, droits }: { annee: number; code: string; droits: D
                   </tr>
                 </thead>
                 <tbody>
-                  {calc.trimestres.map((t) => (
+                  {vue.trimestres.map((t) => (
                     <TrimestreRows key={t.t} t={t} />
                   ))}
                   <tr className="text-[13px] font-bold">
                     <td className="px-3 py-2 text-center text-[12px] uppercase">Total général</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{fmt2(calc.caTotal)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{fmt2(calc.margeTotal)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{fmt2(vue.caTotal)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{fmt2(vue.margeTotal)}</td>
                     <td />
-                    <td className="px-3 py-2 text-right tabular-nums text-[#2D6F86]">{fmt2(calc.commissionAcquise)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-[#2D6F86]">{fmt2(vue.commissionAcquise)}</td>
                     <td />
-                    <td className="px-3 py-2 text-right tabular-nums">{fmtE(calc.commissionAcquise)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums text-slate-500">{fmtE(calc.avancesAnnee)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{fmtE(vue.commissionAcquise)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-slate-500">{fmtE(vue.avancesAnnee)}</td>
                   </tr>
                   <tr>
                     <td />
                     <td />
-                    <td className="px-3 text-right text-[12px] font-semibold text-[#2D6F86] tabular-nums">{calc.tauxMarge == null ? '' : fmt2(calc.tauxMarge * 100) + ' %'}</td>
+                    <td className="px-3 text-right text-[12px] font-semibold text-[#2D6F86] tabular-nums">{vue.tauxMarge == null ? '' : fmt2(vue.tauxMarge * 100) + ' %'}</td>
                     <td colSpan={5} />
                   </tr>
                 </tbody>
@@ -653,7 +685,7 @@ function Fiche({ annee, code, droits }: { annee: number; code: string; droits: D
             </div>
             <div className="mt-2 text-[11px] text-slate-500">
               Mois en italique = en cours, non pris dans la commission. « Déjà versé » des mois à venir = avance prévue.
-              {calc.moisFin < 12 && ' Mois barrés = après la fin du contrat, hors calcul.'}
+              {vue.moisFin < 12 && ' Mois barrés = après la fin du contrat, hors calcul.'}
             </div>
           </Bloc>
 
@@ -661,36 +693,41 @@ function Fiche({ annee, code, droits }: { annee: number; code: string; droits: D
           <div className="grid gap-3 md:grid-cols-2">
             <div className="rounded-xl border border-[#D9D5EA] bg-[#ECEAF4] px-5 py-4">
               <div className="text-[13px] font-bold text-[#3A3360]">Prime à verser au 31/12/{annee} — situation à date</div>
-              <Ligne libelle="Commission acquise (mois clos)" valeur={fmtE(calc.commissionAcquise)} />
-              <Ligne libelle={`Avances versées (${calc.moisCalc} mois)`} valeur={fmtE(-calc.avancesADate)} />
+              <Ligne libelle="Commission acquise (mois clos)" valeur={fmtE(vue.commissionAcquise)} />
+              <Ligne libelle={`Avances versées (${vue.moisCalc} mois)`} valeur={fmtE(-vue.avancesADate)} />
               <div className="mt-2 flex items-center justify-between rounded-md bg-[#FFF35C] px-3 py-1.5 font-bold text-[#0B1220]">
                 <span>Solde prime {fmt2(c.taux_commission * 100).replace(',00', '')} %</span>
-                <span className="tabular-nums">{fmtE(calc.soldeADate)}</span>
+                <span className="tabular-nums">{fmtE(vue.soldeADate)}</span>
               </div>
             </div>
             <div className="rounded-xl border border-[#E2DFD8] bg-white px-5 py-4">
               <div className="text-[13px] font-bold text-[#0B1220]">
-                {calc.moisFin < 12 ? `Projection à la fin du contrat (${MOIS[calc.moisFin]?.toLowerCase() || '—'})` : 'Projection fin d’année (régul de décembre)'}
+                {vue.moisFin < 12 ? `Projection à la fin du contrat (${MOIS[vue.moisFin]?.toLowerCase() || '—'})` : 'Projection fin d’année (régul de décembre)'}
               </div>
-              <Ligne libelle="Commission projetée" valeur={fmtE(calc.commissionProjetee)} />
-              <Ligne libelle={`Avances du contrat (${calc.moisFin} mois)`} valeur={fmtE(-calc.avancesAnnee)} />
+              <Ligne libelle="Commission projetée" valeur={fmtE(vue.commissionProjetee)} />
+              <Ligne libelle={`Avances du contrat (${vue.moisFin} mois)`} valeur={fmtE(-vue.avancesAnnee)} />
               <div
                 className={`mt-2 flex items-center justify-between rounded-md px-3 py-1.5 font-bold ${
-                  (calc.soldeProjete || 0) >= 0 ? 'bg-[#E3F1E7] text-[#1F5A35]' : 'bg-[#FBEDE7] text-[#8A3A1C]'
+                  (vue.soldeProjete || 0) >= 0 ? 'bg-[#E3F1E7] text-[#1F5A35]' : 'bg-[#FBEDE7] text-[#8A3A1C]'
                 }`}
               >
-                <span>{calc.moisFin < 12 ? 'Solde de fin de contrat projeté' : 'Régul projetée'}</span>
-                <span className="tabular-nums">{fmtE(calc.soldeProjete)}</span>
+                <span>{vue.moisFin < 12 ? 'Solde de fin de contrat projeté' : 'Régul projetée'}</span>
+                <span className="tabular-nums">{fmtE(vue.soldeProjete)}</span>
               </div>
-              {calc.autresVersements !== 0 && <div className="mt-1 text-[11px] text-slate-500">Autres versements saisis (régul, primes) : {fmtE(calc.autresVersements)}</div>}
+              {vue.autresVersements !== 0 && <div className="mt-1 text-[11px] text-slate-500">Autres versements saisis (régul, primes) : {fmtE(vue.autresVersements)}</div>}
             </div>
           </div>
+          </div>
+          )}
 
           {/* Primes annuelles */}
           <PrimesAnnuelles fiche={f} calc={calc} modifier={modifier} onChange={() => setRev((x) => x + 1)} />
 
           {/* Versements */}
           <Versements fiche={f} modifier={modifier} onChange={() => setRev((x) => x + 1)} />
+
+          {/* Commentaires internes direction (jamais visibles du collaborateur) */}
+          {modifier && <NotesDirection contratId={c.id} />}
 
           <ImpressionFiche fiche={f} calc={calc} />
 
@@ -1150,6 +1187,133 @@ function nouvellePrime(section: Section): PrimeEdit {
   }
 }
 
+// ────────────────────────────────────────────────────────────────────────────
+// Commentaires internes « direction » (table obj_contrat_note_direction, RLS
+// obj_peut_modifier : direction et administrateurs seulement, jamais le
+// collaborateur). Ni imprimés, ni exportés.
+type NoteDirection = { id: string; texte: string; created_by: string; created_at: string; updated_at: string }
+
+function NotesDirection({ contratId }: { contratId: string }) {
+  const [notes, setNotes] = useState<NoteDirection[] | null>(null)
+  const [texte, setTexte] = useState('')
+  const [edition, setEdition] = useState<{ id: string; texte: string } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const [rev, setRev] = useState(0)
+
+  useEffect(() => {
+    let actif = true
+    supabase
+      .from('obj_contrat_note_direction')
+      .select('id, texte, created_by, created_at, updated_at')
+      .eq('contrat_id', contratId)
+      .order('created_at', { ascending: false })
+      .then(({ data, error }) => {
+        if (!actif) return
+        if (error) setErr(error.message)
+        else setNotes((data as NoteDirection[]) || [])
+      })
+    return () => {
+      actif = false
+    }
+  }, [contratId, rev])
+
+  const ajouter = async () => {
+    if (!texte.trim()) return
+    setBusy(true)
+    const { error } = await supabase.from('obj_contrat_note_direction').insert({ contrat_id: contratId, texte: texte.trim() })
+    setBusy(false)
+    if (error) return setErr(error.message)
+    setTexte('')
+    setRev((x) => x + 1)
+  }
+  const enregistrer = async () => {
+    if (!edition || !edition.texte.trim()) return
+    setBusy(true)
+    const { error } = await supabase.from('obj_contrat_note_direction').update({ texte: edition.texte.trim(), updated_at: new Date().toISOString() }).eq('id', edition.id)
+    setBusy(false)
+    if (error) return setErr(error.message)
+    setEdition(null)
+    setRev((x) => x + 1)
+  }
+  const supprimer = async (n: NoteDirection) => {
+    if (!window.confirm('Supprimer ce commentaire direction ?')) return
+    const { error } = await supabase.from('obj_contrat_note_direction').delete().eq('id', n.id)
+    if (error) return setErr(error.message)
+    setRev((x) => x + 1)
+  }
+  const auteur = (e: string) => e.split('@')[0]
+
+  return (
+    <section className="rounded-xl border border-[#E6C9A8] bg-[#FDF6EC] px-4 py-4 md:px-5 print:hidden">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-[14px] font-bold text-[#6B3F0F]">🔒 Commentaires direction</h3>
+        <span className="text-[11px] text-[#8A5A12]">Internes : jamais visibles du collaborateur, ni imprimés, ni exportés</span>
+      </div>
+      {err && <div className="mt-2 text-[12px] text-[#8A3A1C]">{err}</div>}
+      <div className="mt-3 flex flex-col gap-2 md:flex-row">
+        <textarea
+          value={texte}
+          onChange={(e) => setTexte(e.target.value)}
+          rows={2}
+          placeholder="Ajouter un commentaire interne (négociation, points d’attention, décision…)"
+          className="w-full rounded-md border border-[#E2D3BC] bg-white px-2.5 py-1.5 text-[13px] text-[#0B1220] outline-none focus:border-[#B4761A]"
+        />
+        <button
+          onClick={() => void ajouter()}
+          disabled={busy || !texte.trim()}
+          className="self-end rounded-lg bg-[#B4761A] px-3 py-1.5 text-[13px] font-semibold text-white hover:bg-[#C98A2A] disabled:opacity-50"
+        >
+          Ajouter
+        </button>
+      </div>
+      {notes == null ? (
+        <div className="mt-3 text-[12px] text-slate-500">Chargement…</div>
+      ) : notes.length === 0 ? (
+        <div className="mt-3 text-[12px] text-slate-500">Aucun commentaire direction.</div>
+      ) : (
+        <ul className="mt-3 space-y-2">
+          {notes.map((n) => (
+            <li key={n.id} className="rounded-lg border border-[#EFE2CE] bg-white px-3 py-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                <span>
+                  <b className="text-[#6B3F0F]">{auteur(n.created_by)}</b> · {new Date(n.created_at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}
+                  {n.updated_at && new Date(n.updated_at).getTime() - new Date(n.created_at).getTime() > 60000 ? ' · modifié' : ''}
+                </span>
+                {edition?.id !== n.id && (
+                  <span className="flex gap-2">
+                    <button className="hover:text-[#B4761A]" onClick={() => setEdition({ id: n.id, texte: n.texte })}>Modifier</button>
+                    <button className="hover:text-[#8A3A1C]" onClick={() => void supprimer(n)}>Supprimer</button>
+                  </span>
+                )}
+              </div>
+              {edition?.id === n.id ? (
+                <div className="mt-1 flex flex-col gap-2">
+                  <textarea
+                    value={edition.texte}
+                    onChange={(e) => setEdition({ id: n.id, texte: e.target.value })}
+                    rows={3}
+                    className="w-full rounded-md border border-[#E2D3BC] px-2.5 py-1.5 text-[13px] outline-none focus:border-[#B4761A]"
+                  />
+                  <div className="flex justify-end gap-2">
+                    <button className="rounded-md border border-[#E2DFD8] px-2.5 py-1 text-[12px]" onClick={() => setEdition(null)}>Annuler</button>
+                    <button className="rounded-md bg-[#B4761A] px-2.5 py-1 text-[12px] font-semibold text-white" disabled={busy} onClick={() => void enregistrer()}>
+                      Enregistrer
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="mt-1 whitespace-pre-wrap text-[13px] text-[#0B1220]">{n.texte}</div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+
 function EditeurContrat({ fiche, onSaved }: { fiche: FicheContrat; onSaved: () => void }) {
   const c = fiche.contrat
   const [objectif, setObjectif] = useState(String(c?.objectif_caht ?? ''))
@@ -1157,6 +1321,7 @@ function EditeurContrat({ fiche, onSaved }: { fiche: FicheContrat; onSaved: () =
   const [base, setBase] = useState(String((c?.taux_base ?? 0.08) * 100))
   const [taux, setTaux] = useState(String((c?.taux_commission ?? 0.01) * 100))
   const [avance, setAvance] = useState(c?.avance_mensuelle_saisie != null ? String(c.avance_mensuelle_saisie) : '')
+  const [primeMarge, setPrimeMarge] = useState(c?.prime_marge !== false)
   const [statut, setStatut] = useState(c?.statut || 'valide')
   const [perimetre, setPerimetre] = useState<'perso' | 'agence'>(c?.perimetre_objectif || 'perso')
   const [dateFin, setDateFin] = useState(c?.date_fin || '')
@@ -1208,6 +1373,7 @@ function EditeurContrat({ fiche, onSaved }: { fiche: FicheContrat; onSaved: () =
       taux_base: (num(base) ?? 8) / 100,
       taux_commission: (num(taux) ?? 1) / 100,
       avance_mensuelle_saisie: num(avance),
+      prime_marge: primeMarge,
       perimetre_objectif: perimetre,
       date_fin: dateFin || null,
       statut,
@@ -1249,6 +1415,12 @@ function EditeurContrat({ fiche, onSaved }: { fiche: FicheContrat; onSaved: () =
             <option value="agence">CA HT de l’agence {fiche.agence || ''}</option>
           </select>
         </Champ>
+        <Champ libelle="Prime liée à la marge dégagée">
+          <select value={primeMarge ? 'oui' : 'non'} onChange={(e) => setPrimeMarge(e.target.value === 'oui')} className={`${inp} w-full`}>
+            <option value="oui">Prévue (avance mensuelle + régul de décembre)</option>
+            <option value="non">Non prévue (simulation visible de la direction)</option>
+          </select>
+        </Champ>
         <Champ libelle={`Marge ${fiche.annee - 1} (€)`}>
           <input value={margeN1} onChange={(e) => setMargeN1(e.target.value)} className={`${inp} w-full text-right`} />
         </Champ>
@@ -1279,7 +1451,7 @@ function EditeurContrat({ fiche, onSaved }: { fiche: FicheContrat; onSaved: () =
           </div>
         </Champ>
         <div className="md:col-span-4">
-          <Champ libelle="Commentaire">
+          <Champ libelle="Commentaire (visible du collaborateur et imprimé — notes internes : « Commentaires direction » sur la fiche)">
             <input value={commentaire} onChange={(e) => setCommentaire(e.target.value)} className={`${inp} w-full`} />
           </Champ>
         </div>
@@ -2057,6 +2229,12 @@ function DocumentContrat({ fiche, calc }: { fiche: FicheContrat; calc: ReturnTyp
       </div>
 
       {/* 1. Commission trimestrielle */}
+      {!calc.primeMarge ? (
+        <section>
+          <h2>1 · Prime sur la marge dégagée</h2>
+          <div className="muted small">Ce contrat ne prévoit pas de prime liée à la marge dégagée (ni avance mensuelle, ni régularisation).</div>
+        </section>
+      ) : (
       <section>
         <h2>1 · Prime trimestrielle sur la marge dégagée</h2>
         <div className="muted small" style={{ marginBottom: '1.5mm' }}>
@@ -2153,6 +2331,7 @@ function DocumentContrat({ fiche, calc }: { fiche: FicheContrat; calc: ReturnTyp
           </div>
         </div>
       </section>
+      )}
 
       {/* 2. Primes annuelles */}
       {etats.length > 0 && (

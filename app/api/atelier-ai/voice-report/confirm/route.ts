@@ -21,6 +21,7 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import { fetchIA } from '@/lib/ai/claudeCompat' // 21/12/2026 : consommation voix journalisée (écran Admin « Consommation IA »)
 
 export const runtime = 'nodejs'
 
@@ -35,11 +36,11 @@ async function transcrireAudio(file: File): Promise<string> {
   form.append('model', 'gpt-4o-mini-transcribe')
   form.append('language', 'fr')
 
-  const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+  const res = await fetchIA('https://api.openai.com/v1/audio/transcriptions', {
     method: 'POST',
     headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
     body: form,
-  })
+  }, 'atelier-ai/voice-report/confirm')
 
   if (!res.ok) throw new Error(`Transcription de la confirmation échouée (${res.status})`)
   const data = await res.json()

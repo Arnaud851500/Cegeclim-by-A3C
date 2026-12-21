@@ -36,6 +36,7 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import { fetchIA } from '@/lib/ai/claudeCompat' // 18/12/2026 : appels texte basculés vers l'API Claude (OpenAI = audio seulement)
 
 export const runtime = 'nodejs'
 
@@ -133,11 +134,11 @@ async function transcrireAudio(file: File): Promise<string> {
   form.append('model', 'gpt-4o-mini-transcribe')
   form.append('language', 'fr')
 
-  const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+  const res = await fetchIA('https://api.openai.com/v1/audio/transcriptions', {
     method: 'POST',
     headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
     body: form,
-  })
+  }, 'atelier-ai/voice-report')
 
   if (!res.ok) {
     const detail = await res.text().catch(() => '')
@@ -192,7 +193,7 @@ Réponds UNIQUEMENT en JSON valide, sans texte autour, avec exactement cette for
 }
 Si une échéance est évoquée en relatif ("la semaine prochaine", "vendredi"...), convertis-la en date absolue à partir du ${dateAujourdhui}. Si aucune tâche n'est détectée, "taches": [].`
 
-  const res = await fetch('https://api.openai.com/v1/chat/completions', {
+  const res = await fetchIA('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
@@ -206,7 +207,7 @@ Si une échéance est évoquée en relatif ("la semaine prochaine", "vendredi"..
       ],
       response_format: { type: 'json_object' },
     }),
-  })
+  }, 'atelier-ai/voice-report')
 
   if (!res.ok) {
     const detail = await res.text().catch(() => '')

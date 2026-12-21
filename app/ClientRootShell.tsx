@@ -57,7 +57,7 @@ import { AlertsContext, type AlertItem } from '@/components/AlertsContext'
 import { ThemeProvider, ThemeToggle, useTheme } from '@/components/ThemeContext'
 import { isLightReadyPath, tc, themed } from '@/lib/theme'
 import NewsTicker from '@/components/actualites/NewsTicker'
-import NouveautesButton from '@/components/actualites/NouveautesButton'
+import BlgLinkButton from '@/components/BlgLinkButton'
 import TaskAssignmentBanner from '@/components/TaskAssignmentBanner'
 import HotlineAssignmentBanner from '@/components/HotlineAssignmentBanner'
 // ÉVOLUTION (2026-09-15 soir) : Centre d'alertes.
@@ -2057,7 +2057,7 @@ const lastAppliedScopeSignatureRef = useRef<string | null>(null)
               <div style={styles.center}>{getCurrentPageTitle()}</div>
 
               <div style={styles.right}>
-                {!isFinancementOnly && hasSession && <NouveautesButton />}
+                {!isFinancementOnly && hasSession && <BlgLinkButton />}
                 <ThemeToggle />
                 {email && <div style={styles.userEmail}>{email}</div>}
                 <span style={styles.userProfile}>

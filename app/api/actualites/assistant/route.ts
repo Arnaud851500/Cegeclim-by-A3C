@@ -26,6 +26,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- réponses JSON d'OpenAI et corps de requête non typés, filtrés champ par champ ci-dessous */
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabaseAdmin'
+import { fetchIA } from '@/lib/ai/claudeCompat' // 18/12/2026 : appels texte basculés vers l'API Claude (OpenAI = audio seulement)
 
 export const runtime = 'nodejs'
 export const maxDuration = 180
@@ -318,11 +319,11 @@ export async function POST(req: NextRequest) {
       content.push({ type: 'input_image', image_url: img.dataUrl })
     })
 
-    const res = await fetch('https://api.openai.com/v1/responses', {
+    const res = await fetchIA('https://api.openai.com/v1/responses', {
       method: 'POST',
       headers: { Authorization: `Bearer ${OPENAI_API_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ model: OPENAI_MODEL, input: [{ role: 'user', content }], max_output_tokens: 16000 }),
-    })
+    }, 'actualites/assistant')
     const data = await res.json().catch(() => null)
     if (!res.ok) {
       const msg = String(data?.error?.message || `Erreur OpenAI (${res.status}).`)

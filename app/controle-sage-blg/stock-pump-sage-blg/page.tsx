@@ -13,6 +13,19 @@
  *  - Le champ « PUMP » par dépôt de BLG contient le plus souvent le PUMP unitaire, mais parfois la valeur
  *    totale du stock : la vue le détecte (interpretation_champ_blg) et ramène pump_blg / valeur_blg à l'unité.
  *
+ * 16/12/2026 : identifiants article (ID BLG, réf. interne, réf. fournisseur, fournisseur) dans l'export
+ *   Excel (migration 20261216b) + export CSV « PUMP à mettre à jour » : une ligne par article BLG, une
+ *   colonne PUMP par dépôt, renseignée avec le CMUP SAGE quand le PUMP BLG est absent ou différent.
+ *
+ * 16/12/2026 (bis) : rectifications PAMP saisies dans BLG (blg.article_part_movement_price_history, lignes
+ *   reset, migration 20261216c) : statuts « Rectification en attente » (recalcul de nuit pas passé) et
+ *   « Rectification non appliquée » (recalcul passé sans effet : stock ≤ 0 au moment de la saisie). Les
+ *   rectifications en attente ne sont plus proposées dans le CSV.
+ *
+ * 16/12/2026 (ter) : case « Exclure les fournisseurs non reconnus par l'import BLG » pour le CSV : fiches
+ *   tiers taguées « Cloture » (fournisseur_cloture, migration 20261216d) + fournisseurs sans
+ *   correspondance constatée à l'import (FOURNISSEURS_SANS_CORRESPONDANCE_IMPORT).
+ *
  * Route : /controle-sage-blg/stock-pump-sage-blg (bloc « Projet BLG », droit can_projetblg)
  */
 
@@ -58,11 +71,51 @@ type Ligne = {
   statut: string;
   photo_sage_le: string | null;
   blg_synchro_le: string | null;
+  id_blg: number | null;
+  ref_interne: string | null;
+  ref_fournisseur: string | null;
+  fournisseur: string | null;
+  blg_warehouse_id: number | null;
+  pamp_rectifie: number | null;
+  pamp_rectifie_le: string | null;
+  rectification_statut: 'en attente' | 'appliquée' | 'non appliquée' | null;
+  fournisseur_code_blg: string | null;
+  fournisseur_cloture: boolean | null;
+};
+
+/**
+ * Fournisseurs actifs que l'import « Importer une liste d'articles » de BLG ne reconnaît pas
+ * (constaté le 16/12/2026, cause non visible dans les données synchronisées) — codes BLG.
+ */
+const FOURNISSEURS_SANS_CORRESPONDANCE_IMPORT = new Set(['fA0029F', 'fA0013F', 'fD0003F', 'fS0019F']);
+const fournisseurNonImportable = (l: Ligne) =>
+  Boolean(l.fournisseur_cloture) || FOURNISSEURS_SANS_CORRESPONDANCE_IMPORT.has(l.fournisseur_code_blg ?? '');
+
+/** PUMP BLG à remplacer par le CMUP SAGE : absent, champ = valeur totale, ou écart > max(1 %, 0,02 €). */
+const pumpAMettreAJour = (l: Ligne): boolean => {
+  if (l.cmup_sage == null || l.id_blg == null) return false;
+  // Déjà saisie dans BLG avec le CMUP SAGE, en attente du recalcul de nuit : ne pas la ressaisir.
+  if (l.rectification_statut === 'en attente' && l.pamp_rectifie != null
+    && Math.abs(l.pamp_rectifie - l.cmup_sage) <= Math.max(0.01 * l.cmup_sage, 0.02)) return false;
+  if (l.qte_sage_photo <= 0 && l.qte_blg <= 0) return false;
+  if (l.pump_blg == null || l.interpretation_champ_blg === 'valeur totale') return true;
+  return Math.abs(l.pump_blg - l.cmup_sage) > Math.max(0.01 * l.cmup_sage, 0.02);
+};
+
+/** Ordre des colonnes dépôt du CSV : agences, FMS, puis transits et autres. */
+const ordreDepot = (d: string) => (d.startsWith('TRANSIT') ? 2 : d === 'FMS' ? 1 : d.endsWith('CEGECLIM') ? 0 : 3);
+
+const csvCellule = (v: string | number | null | undefined): string => {
+  if (v == null) return '';
+  const t = typeof v === 'number' ? v.toFixed(4).replace('.', ',') : String(v);
+  return /[";\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
 };
 
 const STATUTS: { code: string; couleur: string; aide: string }[] = [
   { code: 'Écart quantité', couleur: C.rouge, aide: 'La quantité BLG diffère de la photo SAGE du soir.' },
   { code: 'Écart PUMP', couleur: C.alerte, aide: 'Quantités identiques, PUMP BLG différent du CMUP SAGE de plus de 1 % (PUMP BLG à 0 compris).' },
+  { code: 'Rectification en attente', couleur: C.bleu, aide: 'Rectification PAMP saisie dans BLG avec le CMUP SAGE : BLG ne recalcule le PAMP que la nuit (~21h35), visible ici après la synchro du matin.' },
+  { code: 'Rectification non appliquée', couleur: C.rouge, aide: 'Une rectification PAMP a été saisie dans BLG mais le recalcul de nuit ne l’a pas prise (constaté quand le stock du dépôt était ≤ 0 au moment de la saisie). À ressaisir.' },
   { code: 'Sans valeur BLG', couleur: C.jaune, aide: 'Quantités identiques, aucun PUMP renseigné dans BLG pour ce dépôt.' },
   { code: 'Champ BLG = valeur totale', couleur: C.violet, aide: 'Le champ PUMP de BLG contient la valeur totale du stock ; ramené à l’unité, il est cohérent avec SAGE.' },
   { code: 'Sans CMUP SAGE', couleur: C.gris, aide: 'Pas de CMUP exploitable dans SAGE (stock dépôt nul ou négatif).' },
@@ -123,6 +176,9 @@ export default function StockPumpSageBlgPage() {
           valeur_blg: num(r.valeur_blg),
           ecart_pump_pct: num(r.ecart_pump_pct),
           ecart_valeur: num(r.ecart_valeur),
+          id_blg: num(r.id_blg),
+          blg_warehouse_id: num(r.blg_warehouse_id),
+          pamp_rectifie: num(r.pamp_rectifie),
         })),
       );
       setGenereAt((data as { genere_at?: string })?.genere_at ?? null);
@@ -221,10 +277,14 @@ export default function StockPumpSageBlgPage() {
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('Stock & PUMP SAGE-BLG');
     ws.columns = [
-      { header: 'Référence', key: 'reference_article', width: 20 },
+      { header: 'ID BLG', key: 'id_blg', width: 9 },
+      { header: 'Réf. interne', key: 'ref_interne', width: 20 },
+      { header: 'Réf. fournisseur', key: 'ref_fournisseur', width: 20 },
+      { header: 'Fournisseur', key: 'fournisseur', width: 26 },
+      { header: 'Référence SAGE', key: 'reference_article', width: 20 },
       { header: 'Désignation', key: 'designation', width: 40 },
       { header: 'Famille', key: 'famille', width: 14 },
-      { header: 'Fournisseur', key: 'fournisseur_principal', width: 12 },
+      { header: 'Code fournisseur SAGE', key: 'fournisseur_principal', width: 12 },
       { header: 'Dépôt', key: 'depot', width: 26 },
       { header: 'Code dépôt BLG', key: 'code_depot_blg', width: 14 },
       { header: 'Qté SAGE (photo soir)', key: 'qte_sage_photo', width: 12 },
@@ -240,6 +300,9 @@ export default function StockPumpSageBlgPage() {
       { header: 'Écart PUMP %', key: 'ecart_pump_pct', width: 11 },
       { header: 'Écart valeur', key: 'ecart_valeur', width: 13 },
       { header: 'Statut', key: 'statut', width: 24 },
+      { header: 'PAMP rectifié BLG', key: 'pamp_rectifie', width: 13 },
+      { header: 'Rectifié le', key: 'pamp_rectifie_le', width: 17 },
+      { header: 'Rectification', key: 'rectification_statut', width: 14 },
       { header: 'Photo SAGE le', key: 'photo_sage_le', width: 17 },
       { header: 'Synchro BLG le', key: 'blg_synchro_le', width: 17 },
     ];
@@ -248,21 +311,60 @@ export default function StockPumpSageBlgPage() {
         ...l,
         photo_sage_le: l.photo_sage_le ? new Date(l.photo_sage_le) : null,
         blg_synchro_le: l.blg_synchro_le ? new Date(l.blg_synchro_le) : null,
+        pamp_rectifie_le: l.pamp_rectifie_le ? new Date(l.pamp_rectifie_le) : null,
       });
     }
     ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
     ws.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0B1220' } };
     ws.views = [{ state: 'frozen', ySplit: 1 }];
     ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: ws.columns.length } };
-    for (const k of ['cmup_sage', 'pump_blg', 'champ_pump_blg_brut']) ws.getColumn(k).numFmt = '#,##0.0000';
+    for (const k of ['cmup_sage', 'pump_blg', 'champ_pump_blg_brut', 'pamp_rectifie']) ws.getColumn(k).numFmt = '#,##0.0000';
     for (const k of ['valeur_sage', 'valeur_blg', 'ecart_valeur', 'ecart_pump_pct']) ws.getColumn(k).numFmt = '#,##0.00';
-    for (const k of ['photo_sage_le', 'blg_synchro_le']) ws.getColumn(k).numFmt = 'dd/mm/yyyy hh:mm';
+    for (const k of ['photo_sage_le', 'blg_synchro_le', 'pamp_rectifie_le']) ws.getColumn(k).numFmt = 'dd/mm/yyyy hh:mm';
 
     const buf = await wb.xlsx.writeBuffer();
     const url = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
     const a = document.createElement('a');
     a.href = url;
     a.download = `controle-stock-pump-sage-blg_${(photo ?? new Date().toISOString()).slice(0, 10)}.xlsx`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // Lignes dont le PUMP BLG doit prendre le CMUP SAGE (respecte les filtres de l'écran).
+  const [exclureNonImportables, setExclureNonImportables] = useState(true);
+  const lignesPumpAMajToutes = useMemo(() => filtrees.filter(pumpAMettreAJour), [filtrees]);
+  const lignesPumpAMaj = useMemo(
+    () => (exclureNonImportables ? lignesPumpAMajToutes.filter((l) => !fournisseurNonImportable(l)) : lignesPumpAMajToutes),
+    [lignesPumpAMajToutes, exclureNonImportables],
+  );
+  const nbArticlesNonImportables = useMemo(
+    () => new Set(lignesPumpAMajToutes.filter(fournisseurNonImportable).map((l) => l.id_blg)).size,
+    [lignesPumpAMajToutes],
+  );
+  const nbArticlesPumpAMaj = useMemo(() => new Set(lignesPumpAMaj.map((l) => l.id_blg)).size, [lignesPumpAMaj]);
+
+  const exporterCsvPump = () => {
+    const depots = [...new Set(lignesPumpAMaj.map((l) => l.depot))].sort((a, b) => ordreDepot(a) - ordreDepot(b) || a.localeCompare(b, 'fr'));
+    const codeDepot = new Map<string, string>();
+    for (const l of lignes) if (l.code_depot_blg && !codeDepot.has(l.depot)) codeDepot.set(l.depot, l.code_depot_blg);
+    const parArticle = new Map<number, { l: Ligne; pumps: Map<string, number> }>();
+    for (const l of lignesPumpAMaj) {
+      const id = l.id_blg as number;
+      const a = parArticle.get(id) ?? { l, pumps: new Map<string, number>() };
+      a.pumps.set(l.depot, l.cmup_sage as number);
+      parArticle.set(id, a);
+    }
+    const entete = ['ID BLG', 'Réf. interne', 'Réf. fournisseur', 'Fournisseur',
+      ...depots.map((d) => `PUMP ${d}${codeDepot.get(d) ? ` (${codeDepot.get(d)})` : ''}`)];
+    const corps = [...parArticle.values()]
+      .sort((x, y) => (x.l.ref_interne ?? '').localeCompare(y.l.ref_interne ?? '', 'fr'))
+      .map(({ l, pumps }) => [l.id_blg, l.ref_interne, l.ref_fournisseur, l.fournisseur, ...depots.map((d) => pumps.get(d) ?? null)]);
+    const csv = '\uFEFF' + [entete, ...corps].map((r) => r.map(csvCellule).join(';')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `pump-blg-a-mettre-a-jour_${(photo ?? new Date().toISOString()).slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -294,13 +396,28 @@ export default function StockPumpSageBlgPage() {
             que les quantités). Le champ PUMP de BLG contient parfois la valeur totale du stock : il est alors ramené à l’unité.
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
           <button onClick={() => void charger()} disabled={chargement} style={btnSecondaire}>
             {chargement ? 'Chargement…' : '↻ Actualiser'}
           </button>
           <button onClick={() => void exporter()} disabled={!filtrees.length} style={btnSecondaire}>
             ⬇ Excel ({nf0.format(filtrees.length)} lignes)
           </button>
+          <button
+            onClick={exporterCsvPump}
+            disabled={!lignesPumpAMaj.length}
+            style={btnSecondaire}
+            title="Une ligne par article BLG, une colonne PUMP par dépôt : CMUP SAGE là où le PUMP BLG est absent, en valeur totale ou différent (> 1 %). Cellule vide = pas de changement."
+          >
+            ⬇ CSV PUMP à mettre à jour ({nf0.format(nbArticlesPumpAMaj)} articles)
+          </button>
+          <label
+            style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: C.texte2, maxWidth: 260 }}
+            title="Fournisseurs dont la fiche tiers BLG est taguée « Cloture » (AIRTECH, ATLANTIC, FERNOX, PUM PLASTIQUES, OEG, COMAP…) et fournisseurs sans correspondance à l'import BLG (ALPHA ASSEMBLY SOLUTIONS, APPLIMO, DELCLIM BORDEAUX, SOMFY)."
+          >
+            <input type="checkbox" checked={exclureNonImportables} onChange={(e) => setExclureNonImportables(e.target.checked)} />
+            Exclure du CSV les fournisseurs non reconnus par l’import BLG ({nf0.format(nbArticlesNonImportables)} art.)
+          </label>
         </div>
       </div>
 

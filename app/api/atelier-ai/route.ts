@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import { fetchIA } from '@/lib/ai/claudeCompat' // 18/12/2026 : appels texte basculés vers l'API Claude (OpenAI = audio seulement)
 
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY
 const OPENAI_MODEL = process.env.OPENAI_MODEL || 'gpt-4.1-mini'
@@ -382,7 +383,7 @@ Question utilisateur :
 ${question}
 `
 
-    const response = await fetch('https://api.openai.com/v1/responses', {
+    const response = await fetchIA('https://api.openai.com/v1/responses', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${OPENAI_API_KEY}`,
@@ -393,7 +394,7 @@ ${question}
         instructions: systemContext,
         input: userContext,
       }),
-    })
+    }, 'atelier-ai')
 
     const data = await response.json().catch(() => null)
 

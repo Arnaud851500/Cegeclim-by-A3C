@@ -27,6 +27,13 @@ import { CelluleAction, EditionAction } from '@/components/CdcPromessesInterdite
 import type { PromesseCommande, PromesseLigne } from '@/lib/cdcPromesses'
 import { PROMESSES_FENETRE_JOURS, PROMESSES_OPEN_EVENT, VERDICT_INFO, commandesDansPerimetre, fetchPromessesInterdites, formatDateCourte, grouperParCommande, promessesExportCommandes, promessesExportLignes } from '@/lib/cdcPromesses'
 
+type EnlevementMode = 'INCLURE' | 'SEULEMENT' | 'EXCLURE'
+
+/** Liste PostgREST `in.(...)` avec valeurs entre guillemets (codes agence avec « / »). */
+function postgrestInList(values: string[]): string {
+  return `(${values.map((v) => `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`).join(',')})`
+}
+
 type LignePortefeuille = {
   id: number | string | null
   type_document: string | null
@@ -47,6 +54,13 @@ type LignePortefeuille = {
   code_representant: string | null
   representant: string | null
   agence: string | null
+  // ÉVOLUTION (2026-12-16) : enlèvement agence (SAGE expedition = COMPTOIR AGENCE
+  // + dépôt de l'entête ramené au code agence, cf. migration 20261216).
+  expedition?: string | null
+  depot_entete?: string | null
+  agence_enlevement?: string | null
+  /** Calculé au chargement : pièce d'un client d'une autre agence, enlevée dans le périmètre. */
+  enlevement_externe?: boolean
 }
 
 // ÉVOLUTION (2026-09-15) : couverture stock des lignes de CDC — vue SQL
@@ -211,6 +225,8 @@ type DocumentPortefeuille = {
   key: string
   representant: string
   agence: string
+  agence_enlevement: string
+  enlevement_externe: boolean
   numero_tiers: string
   nom_tiers: string
   type_document: string
@@ -313,6 +329,25 @@ type InterditeRef = {
   q_victimes: number | null
   arret_appro: boolean
   corrigee: boolean
+  /** 'live' = contrôle horaire (fenêtre 7 j, déjà à jour) ; 'histo' = mémoire
+   * figée à la dernière détection, réévaluée avec la couverture du jour. */
+  source: 'live' | 'histo'
+  /** Réévaluation du jour (17/12/2026) d'une ligne issue de l'historique. */
+  actuel?: InterditeActuel
+}
+
+/** Situation du jour d'une référence repérée « date interdite » sortie de la
+ * fenêtre du contrôle : couverture stock actuelle de la ligne de la CDC.
+ *  - levee     : couverte à sa date (stock ou réception avant la date promise)
+ *                → l'appro arrivé depuis rend la date tenable, rien à corriger ;
+ *  - amelioree : toujours non couverte, mais la date de dispo du jour est plus
+ *                tôt que la date proposable à la détection → date actualisée.
+ * Si la date du jour n'est pas mieux-disante, la date initiale est conservée. */
+type InterditeActuel = {
+  statut: string
+  levee: boolean
+  date_dispo: string | null
+  amelioree: boolean
 }
 
 type InterditeDoc = {
@@ -323,6 +358,12 @@ type InterditeDoc = {
   verdicts: string[]
   corrigee: boolean
   references: string[]
+  /** Toutes les réf. encore en défaut sont désormais couvertes à leur date. */
+  levee: boolean
+  /** Date au plus tôt retenue aujourd'hui (actualisée seulement si mieux-disante). */
+  date_proposee_actuelle: string | null
+  /** Vrai si date_proposee_actuelle est plus tôt que la date proposable initiale. */
+  date_amelioree: boolean
 }
 
 type DateLivHisto = {
@@ -505,7 +546,16 @@ function interditeRefComment(r: InterditeRef) {
       ? `aurait dû être proposée au plus tôt le ${new Date(r.date_proposee).toLocaleDateString('fr-FR')}${ecart !== null && ecart > 0 ? ` (+${ecart} j)` : ''}`
       : 'aucune date possible connue'
   const victimes = r.nb_victimes ? ` · prend le stock de ${r.nb_victimes} CDC plus ancienne(s)${r.q_victimes ? ` (${r.q_victimes} p.)` : ''}` : ''
-  return `${verdictLabel(r.verdict)} : promise le ${r.date_promise ? new Date(r.date_promise).toLocaleDateString('fr-FR') : '?'}, ${proposee}${victimes}${r.corrigee ? ' · corrigée depuis' : ''}`
+  return `${verdictLabel(r.verdict)} : promise le ${r.date_promise ? new Date(r.date_promise).toLocaleDateString('fr-FR') : '?'}, ${proposee}${victimes}${r.corrigee ? ' · corrigée depuis' : ''}${interditeActuelComment(r)}`
+}
+
+/** Complément « aujourd'hui » d'une ligne issue de l'historique. */
+function interditeActuelComment(r: InterditeRef) {
+  const a = r.actuel
+  if (!a || r.corrigee) return ''
+  if (a.levee) return ` · LEVÉE : appro reçu depuis, la date promise est aujourd'hui tenable (${a.statut === 'COUVERT' ? 'couverte par le stock' : 'couverte par une réception avant la date'}) — rien à corriger`
+  if (a.amelioree && a.date_dispo) return ` · aujourd'hui livrable au plus tôt le ${new Date(a.date_dispo).toLocaleDateString('fr-FR')} (au lieu du ${r.date_proposee ? new Date(r.date_proposee).toLocaleDateString('fr-FR') : '?'})`
+  return ''
 }
 
 function interditeTitle(info: InterditeDoc) {
@@ -516,11 +566,20 @@ function interditeTitle(info: InterditeDoc) {
     info.verdicts.length ? `verdict : ${info.verdicts.join(', ')}` : '',
     info.references.length ? `réf. : ${info.references.join(', ')}` : '',
     info.corrigee ? 'dernier contrôle : date corrigée (OK)' : '',
+    !info.corrigee && info.levee ? 'LEVÉE : les réceptions arrivées depuis rendent la date promise tenable aujourd\'hui — rien à corriger' : '',
+    !info.corrigee && !info.levee && info.date_amelioree && info.date_proposee_actuelle ? `aujourd'hui livrable au plus tôt le ${new Date(info.date_proposee_actuelle).toLocaleDateString('fr-FR')}` : '',
   ].filter(Boolean)
   return parts.join(' · ')
 }
 
 function InterditeBadge({ info }: { info: InterditeDoc }) {
+  if (!info.corrigee && info.levee) {
+    return (
+      <span title={interditeTitle(info)} className="inline-flex whitespace-nowrap rounded border border-emerald-300 bg-emerald-50 px-1 py-0 text-[10px] font-semibold text-emerald-800">
+        ✓ Date interdite levée
+      </span>
+    )
+  }
   return (
     <span title={interditeTitle(info)} className={['inline-flex whitespace-nowrap rounded border px-1 py-0 text-[10px] font-semibold', info.corrigee ? 'border-slate-300 bg-slate-100 text-slate-500' : 'border-red-300 bg-red-100 text-red-800'].join(' ')}>
       ⛔ Date interdite{info.corrigee ? ' (corrigée)' : ''}
@@ -844,6 +903,12 @@ export default function PortefeuilleLivraisonPage() {
   const [selectedAgence, setSelectedAgence] = useState('')
   const [selectedFamilleMacro, setSelectedFamilleMacro] = useState('')
   const [selectedSommeil, setSelectedSommeil] = useState<'TOUS' | 'OUI' | 'NON'>('TOUS')
+  // ÉVOLUTION (2026-12-16) : enlèvements prévus dans l'agence pour des clients
+  // rattachés à d'autres agences (logisticiens).
+  const [selectedEnlevement, setSelectedEnlevement] = useState<EnlevementMode>('INCLURE')
+  // Pas d'extension pour un périmètre limité à des collaborateurs (commerciaux)
+  // ni quand un représentant précis est filtré.
+  const enlevementsApplicables = access.allowedCollaborateurs.length === 0 && !selectedRepresentant
   const [selectedControle, setSelectedControle] = useState('TOUS')
   const [selectedExpedition, setSelectedExpedition] = useState('')
   const [selectedDepotEntete, setSelectedDepotEntete] = useState('')
@@ -1153,12 +1218,15 @@ export default function PortefeuilleLivraisonPage() {
     return Boolean(c && (c.statut_traitement === 'a_traiter' || c.statut_traitement === 'non_confirmee'))
   }, [promesseDuDoc])
 
+  // Couverture stock indexée par id de ligne (uuid de v_portefeuille_livraison_lignes).
+  const couvertureById = useMemo(() => new Map<string, CouvertureStock>(couvertures.map((row) => [String(row.id), row])), [couvertures])
+
   const interditeByDoc = useMemo(() => {
     const map = new Map<string, InterditeDoc>()
     const getDoc = (key: string) => {
       let current = map.get(key)
       if (!current) {
-        current = { refs: new Map(), premiere_detection: null, date_livraison_saisie: null, date_proposee: null, verdicts: [], corrigee: true, references: [] }
+        current = { refs: new Map(), premiere_detection: null, date_livraison_saisie: null, date_proposee: null, verdicts: [], corrigee: true, references: [], levee: false, date_proposee_actuelle: null, date_amelioree: false }
         map.set(key, current)
       }
       return current
@@ -1187,6 +1255,7 @@ export default function PortefeuilleLivraisonPage() {
           q_victimes: null,
           arret_appro: false,
           corrigee: row.verdict_dernier === 'OK',
+          source: 'histo',
         })
       }
     }
@@ -1217,10 +1286,57 @@ export default function PortefeuilleLivraisonPage() {
         q_victimes: row.q_victimes ?? null,
         arret_appro: Boolean(row.arret_appro),
         corrigee: false,
+        source: 'live',
       })
     }
+    // 3. (17/12/2026) Réévaluation du jour des références issues de l'historique
+    // seul : le contrôle ne recalcule que les CDC des 7 derniers jours, le
+    // verdict d'une CDC plus ancienne reste figé à sa dernière détection alors
+    // que des appros ont pu arriver depuis. On lit la couverture stock du jour
+    // de la ligne (pire statut si plusieurs lignes de la même réf.).
+    const couvParCdcRef = new Map<string, CouvertureStock>()
+    for (const ligne of lignes) {
+      if (ligne.id === null || ligne.id === undefined) continue
+      const c = couvertureById.get(String(ligne.id))
+      if (!c?.statut_couverture) continue
+      const cdc = cdcDuDoc({ type_document: safeText(ligne.type_document, ''), numero_document: safeText(ligne.numero_document, '') })
+      const k = `${cdc}|${normalizeReferenceKey(ligne.reference_article)}`
+      const deja = couvParCdcRef.get(k)
+      if (!deja || couvertureSeverity(c.statut_couverture) > couvertureSeverity(deja.statut_couverture || '')) couvParCdcRef.set(k, c)
+    }
+    for (const [key, current] of map) {
+      let enDefaut = 0
+      let levees = 0
+      let dateActuelle: string | null = null
+      let amelioree = false
+      for (const [refKey, r] of current.refs) {
+        if (r.corrigee) continue
+        enDefaut++
+        if (r.source === 'histo') {
+          const c = couvParCdcRef.get(`${key}|${refKey}`)
+          if (c?.statut_couverture) {
+            const st = c.statut_couverture
+            const levee = st === 'COUVERT' || st === 'COUVERT_PAR_RECEPTION'
+            const dispo = levee ? null
+              : st === 'RECEPTION_TARDIVE' ? c.date_couverture_estimee
+                : st === 'RUPTURE' || st === 'A_COUVRIR_PAR_APPRO' ? c.date_appro_au_plus_tot
+                  : null
+            // Date actualisée si et seulement si mieux-disante que la date proposable initiale.
+            const mieux = !levee && Boolean(dispo) && (!r.date_proposee || String(dispo) < r.date_proposee)
+            r.actuel = { statut: st, levee, date_dispo: dispo, amelioree: mieux }
+          }
+        }
+        if (r.actuel?.levee) { levees++; continue }
+        const d = r.actuel?.amelioree ? r.actuel.date_dispo : r.date_proposee
+        if (r.actuel?.amelioree) amelioree = true
+        if (d && (!dateActuelle || d > dateActuelle)) dateActuelle = d
+      }
+      current.levee = enDefaut > 0 && levees === enDefaut
+      current.date_proposee_actuelle = current.levee ? null : dateActuelle
+      current.date_amelioree = !current.levee && amelioree && Boolean(dateActuelle) && (!current.date_proposee || String(dateActuelle) < current.date_proposee)
+    }
     return map
-  }, [interditeRows, interditeLive])
+  }, [interditeRows, interditeLive, lignes, couvertureById, cdcDuDoc])
 
   // Si l'utilisateur décoche CDC alors que le filtre "CDC liv < M-2" est
   // actif, on le désactive plutôt que d'afficher un tableau vide.
@@ -1260,7 +1376,15 @@ export default function PortefeuilleLivraisonPage() {
       if (access.allowedCollaborateurs.length > 0) query = query.in('representant', access.allowedCollaborateurs)
       else if (selectedRepresentant) query = query.eq('representant', selectedRepresentant)
 
-      if (access.allowedAgences.length > 0) query = query.in('agence', access.allowedAgences)
+      // Périmètre agence : celui de l'utilisateur, sinon l'agence choisie.
+      // Les enlèvements « COMPTOIR AGENCE » prévus dans ce périmètre pour des
+      // clients d'autres agences sont ajoutés (sauf filtre représentant).
+      const perimetreAgences = access.allowedAgences.length > 0 ? access.allowedAgences : (selectedAgence ? [selectedAgence] : [])
+      const avecEnlevements = enlevementsApplicables && selectedEnlevement !== 'EXCLURE' && perimetreAgences.length > 0
+      if (avecEnlevements) {
+        const liste = postgrestInList(perimetreAgences)
+        query = query.or(`agence.in.${liste},agence_enlevement.in.${liste}`)
+      } else if (access.allowedAgences.length > 0) query = query.in('agence', access.allowedAgences)
       else if (selectedAgence) query = query.eq('agence', selectedAgence)
 
       if (selectedFamilleMacro) query = query.eq('famille_macro', selectedFamilleMacro)
@@ -1271,10 +1395,22 @@ export default function PortefeuilleLivraisonPage() {
       if (error) throw error
       if (!isCurrentLoad()) return
 
-      const rows = ((data || []) as LignePortefeuille[]).filter((row) =>
-        isAllowedByList(row.representant, access.allowedCollaborateurs) &&
-        isAllowedByList(row.agence, access.allowedAgences)
-      )
+      const rows = ((data || []) as LignePortefeuille[])
+        .map((row) => ({
+          ...row,
+          enlevement_externe: avecEnlevements
+            && !perimetreAgences.includes(safeText(row.agence, ''))
+            && perimetreAgences.includes(safeText(row.agence_enlevement, '')),
+        }))
+        .filter((row) =>
+          row.enlevement_externe || (
+            isAllowedByList(row.representant, access.allowedCollaborateurs) &&
+            isAllowedByList(row.agence, access.allowedAgences)
+          )
+        )
+      const documentsEnlevementExterne = Array.from(new Set(
+        rows.filter((row) => row.enlevement_externe && row.type_document === 'CDC').map((row) => safeText(row.numero_document, '')).filter(Boolean)
+      ))
       setLignes(rows)
       setSelection(null)
       setSelectedDocumentKeyForLines(null)
@@ -1300,7 +1436,9 @@ export default function PortefeuilleLivraisonPage() {
               if (access.allowedCollaborateurs.length > 0) couvertureQuery = couvertureQuery.in('representant', access.allowedCollaborateurs)
               else if (selectedRepresentant) couvertureQuery = couvertureQuery.eq('representant', selectedRepresentant)
 
-              if (access.allowedAgences.length > 0) couvertureQuery = couvertureQuery.in('agence', access.allowedAgences)
+              if (avecEnlevements && documentsEnlevementExterne.length > 0) {
+                couvertureQuery = couvertureQuery.or(`agence.in.${postgrestInList(perimetreAgences)},numero_document.in.${postgrestInList(documentsEnlevementExterne)}`)
+              } else if (access.allowedAgences.length > 0) couvertureQuery = couvertureQuery.in('agence', access.allowedAgences)
               else if (selectedAgence) couvertureQuery = couvertureQuery.eq('agence', selectedAgence)
 
               if (selectedFamilleMacro) couvertureQuery = couvertureQuery.eq('famille_macro', selectedFamilleMacro)
@@ -1510,10 +1648,10 @@ export default function PortefeuilleLivraisonPage() {
     selectedAgence,
     selectedFamilleMacro,
     selectedSommeil,
+    selectedEnlevement,
+    enlevementsApplicables,
   ])
 
-  // Couverture stock indexée par id de ligne (uuid de v_portefeuille_livraison_lignes).
-  const couvertureById = useMemo(() => new Map<string, CouvertureStock>(couvertures.map((row) => [String(row.id), row])), [couvertures])
 
   const documents = useMemo<DocumentPortefeuille[]>(() => {
     const controlByKey = new Map<string, ControleFraisPort>(controlesFraisPort.map((row) => [controlDocKey(row), row]))
@@ -1533,6 +1671,7 @@ export default function PortefeuilleLivraisonPage() {
       if (!existing) {
         map.set(key, {
           key, representant: safeText(ligne.representant, 'Sans représentant'), agence: safeText(ligne.agence, 'Sans agence'),
+          agence_enlevement: safeText(ligne.agence_enlevement, ''), enlevement_externe: Boolean(ligne.enlevement_externe),
           numero_tiers: safeText(ligne.numero_tiers, ''), nom_tiers: safeText(ligne.nom_tiers, ''),
           type_document: safeText(ligne.type_document, ''), numero_document: safeText(ligne.numero_document, ''),
           nb_lignes: 1, montant_ht: Number(ligne.montant_ht || 0),
@@ -1617,6 +1756,8 @@ export default function PortefeuilleLivraisonPage() {
     return Array.from(map.values()).map(({ famillesSet, referencesArticlesSet, referencesSet, couvRefsSet, arretRefsSet, ...doc }) => doc)
   }, [lignes, controlesFraisPort, couvertureById, blocageApproRefs])
 
+  const nbDocsEnlevementExterne = useMemo(() => documents.filter((doc) => doc.enlevement_externe).length, [documents])
+
   // V2 : texte cherchable par document (désignations et références des lignes).
   const docSearchIndex = useMemo(() => {
     const map = new Map<string, string>()
@@ -1678,13 +1819,14 @@ export default function PortefeuilleLivraisonPage() {
       if (selectedControle === 'AUTRES_ANOMALIES' && doc.action_recommandee !== 'VERIFIER') return false
       if (selectedControle === 'ANOMALIES' && !isDirectControlAction(doc.action_recommandee)) return false
       if (!['TOUS', 'ANOMALIES', 'FRAIS_PORT_MANQUANT', 'FRAIS_PORT_A_SUPPRIMER', 'AUTRES_ANOMALIES'].includes(selectedControle) && doc.statut_controle !== selectedControle) return false
+      if (selectedEnlevement === 'SEULEMENT' && !doc.enlevement_externe) return false
       if (selectedExpedition && doc.expedition !== selectedExpedition) return false
       if (selectedDepotEntete && doc.depot_entete !== selectedDepotEntete) return false
       if (referenceSearch && !doc.reference_entete.toLowerCase().includes(referenceSearch)) return false
       if (lieuSearch && !doc.lieu_livraison.toLowerCase().includes(lieuSearch)) return false
       return true
     })
-  }, [documents, searchTerms, docSearchIndex, interditeOnly, estDateInterditeATraiter, cdcRetardOnly, selectedCouverture, selectedGroupKey, selectedControle, selectedExpedition, selectedDepotEntete, referenceEnteteSearch, lieuLivraisonSearch])
+  }, [documents, searchTerms, docSearchIndex, interditeOnly, estDateInterditeATraiter, cdcRetardOnly, selectedCouverture, selectedGroupKey, selectedControle, selectedExpedition, selectedDepotEntete, referenceEnteteSearch, lieuLivraisonSearch, selectedEnlevement])
 
   const moisLivraison = useMemo(() => {
     const set = new Set<string>()
@@ -1749,7 +1891,9 @@ export default function PortefeuilleLivraisonPage() {
   }, [synthese])
 
   const representants = useMemo(() => {
-    const values = Array.from(new Set(lignes.map((l) => safeText(l.representant, 'Sans représentant')))).sort()
+    // Les enlèvements d'autres agences ne proposent pas leurs représentants
+    // (les choisir couperait l'extension et viderait le tableau).
+    const values = Array.from(new Set(lignes.filter((l) => !l.enlevement_externe).map((l) => safeText(l.representant, 'Sans représentant')))).sort()
     const restricted = restrictOptions(values, access.allowedCollaborateurs)
     return Array.from(new Set([...access.allowedCollaborateurs, ...restricted])).filter(Boolean).sort()
   }, [lignes, access.allowedCollaborateurs])
@@ -1983,7 +2127,7 @@ export default function PortefeuilleLivraisonPage() {
 
     const groupesExport = sortedGroupesFraisPort.map((group) => ({ 'Date BL': formatDate(group.date_controle), 'N° tiers': group.numero_tiers, Client: group.nom_tiers, 'Expédition': group.expedition, 'Lieu de livraison': group.lieu_livraison, Dépôts: group.depots, Agences: group.agences, 'Représentants': group.representants, 'N° BL': group.numeros_bl, 'Nb BL': group.nb_bl, 'BL avec port': group.nb_bl_avec_port, 'Port constaté groupe': group.frais_port_constate_groupe_ht, 'Port attendu groupe': group.frais_port_attendu_groupe_ht, 'Écart groupe': group.ecart_groupe_ht, 'BL à supprimer': group.nb_bl_a_supprimer, 'Montant à supprimer': group.montant_a_supprimer_ht, 'Montant à ajouter': group.montant_a_ajouter_ht, 'BL conseillé ajout': group.bl_conseille_ajout, 'BL conseillé conservation': group.bl_conseille_conservation, Statut: controlStatusLabel(group.statut_groupe) }))
 
-    const documentsExport = sortedDocuments.map((doc) => ({ Agence: doc.agence, Representant: doc.representant, 'N° tiers': doc.numero_tiers, Client: doc.nom_tiers, 'Type doc': doc.type_document, 'N° document': doc.numero_document, 'Date BL': formatDate(doc.date_controle), 'Référence entête': doc.reference_entete, 'Expédition': doc.expedition, 'Dépôt entête': doc.depot_entete, 'Lieu de livraison': doc.lieu_livraison, 'Nb BL groupe': doc.nb_bl_groupe, 'BL avec port groupe': doc.nb_bl_avec_port, 'Nb lignes': doc.nb_lignes, 'Montant HT portefeuille': Number(doc.montant_ht.toFixed(2)), 'Montant HT lignes contrôle': doc.montant_lignes_controle_ht, 'Montant HT entête': doc.montant_entete_ht, 'Port constaté BL': doc.frais_port_constate_ht, 'Port attendu groupe': doc.frais_port_attendu_groupe_ht, 'Port constaté groupe': doc.frais_port_constate_groupe_ht, 'Écart groupe': doc.ecart_groupe_ht, Action: actionLabel(doc.action_recommandee), 'Montant action': doc.montant_action_ht, 'Base calcul port': doc.base_calcul_frais_port, 'Statut contrôle': controlStatusLabel(doc.statut_controle), 'Date création document': formatDate(doc.date_creation_document), 'Date livraison': formatDate(doc.date_livraison), 'Mois livraison': monthLabel(doc.mois_livraison), [CDC_RETARD_LABEL]: isCdcEnRetard(doc) ? 'Oui' : 'Non', 'Couverture stock': doc.type_document === 'CDC' ? couvertureLabel(doc.couv_statut_doc) : '', 'Lignes non dispo. à date liv.': doc.couv_nb_non_servables, 'Montant non dispo. HT': Number(doc.couv_montant_non_servable_ht.toFixed(2)), 'Réf. non dispo.': doc.couv_references_non_servables, 'Lignes en arrêt appro (SAGE)': doc.couv_nb_arret_appro, 'Lignes à couvrir par appro': doc.couv_nb_a_couvrir_appro, 'Réf. en arrêt appro': doc.couv_references_arret_appro,'Couvert le (estimé)': formatDate(doc.couv_date_couverture_doc), 'Retard estimé max (j)': doc.couv_retard_max_jours ?? '', Référence: doc.references, 'Client en sommeil': doc.client_en_sommeil ? 'Oui' : 'Non', 'Familles macro': doc.familles_macro }))
+    const documentsExport = sortedDocuments.map((doc) => ({ Agence: doc.agence, 'Enlèvement agence': doc.enlevement_externe ? doc.agence_enlevement : '', Representant: doc.representant, 'N° tiers': doc.numero_tiers, Client: doc.nom_tiers, 'Type doc': doc.type_document, 'N° document': doc.numero_document, 'Date BL': formatDate(doc.date_controle), 'Référence entête': doc.reference_entete, 'Expédition': doc.expedition, 'Dépôt entête': doc.depot_entete, 'Lieu de livraison': doc.lieu_livraison, 'Nb BL groupe': doc.nb_bl_groupe, 'BL avec port groupe': doc.nb_bl_avec_port, 'Nb lignes': doc.nb_lignes, 'Montant HT portefeuille': Number(doc.montant_ht.toFixed(2)), 'Montant HT lignes contrôle': doc.montant_lignes_controle_ht, 'Montant HT entête': doc.montant_entete_ht, 'Port constaté BL': doc.frais_port_constate_ht, 'Port attendu groupe': doc.frais_port_attendu_groupe_ht, 'Port constaté groupe': doc.frais_port_constate_groupe_ht, 'Écart groupe': doc.ecart_groupe_ht, Action: actionLabel(doc.action_recommandee), 'Montant action': doc.montant_action_ht, 'Base calcul port': doc.base_calcul_frais_port, 'Statut contrôle': controlStatusLabel(doc.statut_controle), 'Date création document': formatDate(doc.date_creation_document), 'Date livraison': formatDate(doc.date_livraison), 'Mois livraison': monthLabel(doc.mois_livraison), [CDC_RETARD_LABEL]: isCdcEnRetard(doc) ? 'Oui' : 'Non', 'Couverture stock': doc.type_document === 'CDC' ? couvertureLabel(doc.couv_statut_doc) : '', 'Lignes non dispo. à date liv.': doc.couv_nb_non_servables, 'Montant non dispo. HT': Number(doc.couv_montant_non_servable_ht.toFixed(2)), 'Réf. non dispo.': doc.couv_references_non_servables, 'Lignes en arrêt appro (SAGE)': doc.couv_nb_arret_appro, 'Lignes à couvrir par appro': doc.couv_nb_a_couvrir_appro, 'Réf. en arrêt appro': doc.couv_references_arret_appro,'Couvert le (estimé)': formatDate(doc.couv_date_couverture_doc), 'Retard estimé max (j)': doc.couv_retard_max_jours ?? '', Référence: doc.references, 'Client en sommeil': doc.client_en_sommeil ? 'Oui' : 'Non', 'Familles macro': doc.familles_macro }))
 
     const exportDocumentKeys = new Set(sortedDocuments.map((doc) => doc.key))
     const lignesDetailExport = lignes.filter((ligne) => exportDocumentKeys.has(docKey(ligne))).map(toLigneDetail)
@@ -2024,7 +2168,7 @@ export default function PortefeuilleLivraisonPage() {
   const modalLignes = useMemo<LigneDetail[]>(() => {
     if (!modalDocKey) return []
     const interdite = modalDoc ? interditeByDoc.get(cdcDuDoc(modalDoc)) : undefined
-    const refsInterdites = new Set(Array.from(interdite?.refs.values() || []).filter((r) => !r.corrigee).map((r) => normalizeReferenceKey(r.reference_article)))
+    const refsInterdites = new Set(Array.from(interdite?.refs.values() || []).filter((r) => !r.corrigee && !r.actuel?.levee).map((r) => normalizeReferenceKey(r.reference_article)))
     const rows = lignes.filter((ligne) => docKey(ligne) === modalDocKey).map(toLigneDetail)
     const score = (ligne: LigneDetail) => {
       const couv = couvertureSeverity(ligne.couv_statut) * 10
@@ -2172,6 +2316,16 @@ export default function PortefeuilleLivraisonPage() {
                 <option value="TOUS">Tous</option><option value="OUI">Oui</option><option value="NON">Non</option>
               </select>
             </label>
+            {enlevementsApplicables && (access.allowedAgences.length > 0 || selectedAgence) && (
+              <label className="col-span-2 space-y-0.5" title="Commandes SAGE en « COMPTOIR AGENCE » dont le dépôt d'enlèvement est dans votre agence, pour des clients rattachés à d'autres agences / commerciaux.">
+                <span className={labelCls}>Enlèvements d&apos;autres agences</span>
+                <select value={selectedEnlevement} onChange={(e) => { setSelectedEnlevement(e.target.value as EnlevementMode); applyDetailSelection(null) }} className={inputCls}>
+                  <option value="INCLURE">Inclus (enlèvement dans mon agence){nbDocsEnlevementExterne ? ` · ${nbDocsEnlevementExterne}` : ''}</option>
+                  <option value="SEULEMENT">Uniquement ces enlèvements</option>
+                  <option value="EXCLURE">Exclus (clients de l&apos;agence seulement)</option>
+                </select>
+              </label>
+            )}
             <label className="col-span-2 space-y-0.5">
               <span className={labelCls}>Couverture stock (CDC)</span>
               <select value={selectedCouverture} disabled={!isCdcSelected} onChange={(e) => { setSelectedCouverture(e.target.value as CouvertureFilterMode); applyDetailSelection(null) }} className={[inputCls, !isCdcSelected ? 'bg-slate-100 text-slate-400' : ''].join(' ')}>
@@ -2619,8 +2773,10 @@ export default function PortefeuilleLivraisonPage() {
                               </span>
                             )}
                             {interdite && <InterditeBadge info={interdite} />}
-                            {interdite && !interdite.corrigee && interdite.date_proposee && (
-                              <span className="whitespace-nowrap text-[10px] font-semibold text-red-700" title={Array.from(interdite.refs.values()).map(interditeRefComment).join('\n')}>→ {formatDate(interdite.date_proposee)}</span>
+                            {interdite && !interdite.corrigee && !interdite.levee && interdite.date_proposee_actuelle && (
+                              <span className={['whitespace-nowrap text-[10px] font-semibold', interdite.date_amelioree ? 'text-emerald-700' : 'text-red-700'].join(' ')} title={Array.from(interdite.refs.values()).map(interditeRefComment).join('\n')}>
+                                → {formatDate(interdite.date_proposee_actuelle)}{interdite.date_amelioree && interdite.date_proposee ? ` (au lieu du ${formatDate(interdite.date_proposee)})` : ''}
+                              </span>
                             )}
                           </div>
                         ) : '—'}
@@ -2643,7 +2799,14 @@ export default function PortefeuilleLivraisonPage() {
                       onClick={() => setModalDocKey(doc.key)}
                       className={['cursor-pointer hover:bg-blue-50', cdcRetard ? 'bg-red-50' : '', couvNonServable ? 'bg-rose-50' : '', doc.action_recommandee === 'AJOUTER' ? 'bg-red-50' : '', doc.action_recommandee === 'SUPPRIMER' ? 'bg-rose-50' : '', doc.action_recommandee === 'VERIFIER' ? 'bg-amber-50' : '', modalDocKey === doc.key ? 'ring-1 ring-inset ring-blue-400' : ''].join(' ')}
                     >
-                      <td className={[td, 'whitespace-nowrap', interdite && !interdite.corrigee ? 'border-l-4 border-l-red-500' : ''].join(' ')}>{doc.agence}</td>
+                      <td className={[td, 'whitespace-nowrap', interdite && !interdite.corrigee && !interdite.levee ? 'border-l-4 border-l-red-500' : ''].join(' ')}>
+                        {doc.agence}
+                        {doc.enlevement_externe && (
+                          <span className="ml-1 inline-block rounded-full border border-teal-300 bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold text-teal-800" title={`Client d'une autre agence — enlèvement prévu au comptoir ${doc.agence_enlevement}`}>
+                            Enlèvement {doc.agence_enlevement}
+                          </span>
+                        )}
+                      </td>
                       <td className={[td, 'whitespace-nowrap'].join(' ')}>{doc.representant}</td>
                       {isBlSelected && <td className={[td, 'whitespace-nowrap font-semibold'].join(' ')}>{formatDate(doc.date_controle)}</td>}
                       <td className={[td, 'whitespace-nowrap'].join(' ')}>{doc.numero_tiers}</td>
@@ -2719,7 +2882,10 @@ export default function PortefeuilleLivraisonPage() {
                   const isCouvertureLine = ligne.couv_statut && ligne.couv_statut !== COUVERTURE_HORS_CONTROLE
                   return (
                     <tr key={`${ligne.id || index}-${ligne.numero_document}`} className={['hover:bg-slate-50', cdcRetard ? 'bg-red-50' : '', couvNonServable ? 'bg-rose-50' : ''].join(' ')}>
-                      <td className="border-b border-r border-slate-200 px-2 py-2">{safeText(ligne.agence, 'Sans agence')}</td>
+                      <td className="border-b border-r border-slate-200 px-2 py-2">
+                        {safeText(ligne.agence, 'Sans agence')}
+                        {ligne.enlevement_externe && <span className="ml-1 rounded-full border border-teal-300 bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold text-teal-800">Enl. {ligne.agence_enlevement}</span>}
+                      </td>
                       <td className="border-b border-r border-slate-200 px-2 py-2">{safeText(ligne.representant, 'Sans représentant')}</td>
                       <td className="border-b border-r border-slate-200 px-2 py-2">{safeText(ligne.numero_tiers, '')}</td>
                       <td className="border-b border-r border-slate-200 px-2 py-2">{safeText(ligne.nom_tiers, '')}</td>
@@ -2812,12 +2978,22 @@ export default function PortefeuilleLivraisonPage() {
                     const info = interditeByDoc.get(cdcDuDoc(modalDoc))
                     if (!info) return null
                     return (
-                      <div className={['text-xs', info.corrigee ? 'text-slate-500' : 'font-semibold text-red-700'].join(' ')}>
-                        ⛔ Date de livraison interdite repérée le {info.premiere_detection ? new Date(info.premiere_detection).toLocaleDateString('fr-FR') : '?'}
+                      <div className={['text-xs', info.corrigee ? 'text-slate-500' : info.levee ? 'text-slate-600' : 'font-semibold text-red-700'].join(' ')}>
+                        {info.levee && !info.corrigee ? '✓' : '⛔'} Date de livraison interdite repérée le {info.premiere_detection ? new Date(info.premiere_detection).toLocaleDateString('fr-FR') : '?'}
                         {info.date_livraison_saisie ? ` · date promise alors ${formatDate(info.date_livraison_saisie)}` : ''}
                         {info.date_proposee ? ` · date au plus tôt sans léser personne ${formatDate(info.date_proposee)}` : ''}
                         {info.references.length ? ` · réf. ${info.references.join(', ')}` : ''}
                         {info.corrigee ? ' · corrigée depuis' : ''}
+                        {!info.corrigee && info.levee && (
+                          <div className="mt-0.5 font-semibold text-emerald-700">
+                            ✓ Levée : les réceptions arrivées depuis la commande rendent la date promise tenable aujourd’hui — rien à corriger.
+                          </div>
+                        )}
+                        {!info.corrigee && !info.levee && info.date_amelioree && info.date_proposee_actuelle && (
+                          <div className="mt-0.5 font-semibold text-emerald-700">
+                            Aujourd’hui livrable au plus tôt le {formatDate(info.date_proposee_actuelle)} (mieux que le {formatDate(info.date_proposee)} proposable à la détection).
+                          </div>
+                        )}
                       </div>
                     )
                   })()}
@@ -2905,7 +3081,8 @@ export default function PortefeuilleLivraisonPage() {
                       const isCouvertureLine = Boolean(ligne.couv_statut) && ligne.couv_statut !== COUVERTURE_HORS_CONTROLE
                       const info = interditeByDoc.get(cdcDuDoc(modalDoc))
                       const refInfo = info?.refs.get(normalizeReferenceKey(ligne.reference_article))
-                      const refInterdite = Boolean(refInfo && !refInfo.corrigee)
+                      const refLevee = Boolean(refInfo && !refInfo.corrigee && refInfo.actuel?.levee)
+                      const refInterdite = Boolean(refInfo && !refInfo.corrigee && !refLevee)
                       const souci = couvNonServable || refInterdite || ligne.couv_arret_appro
                       const nbCols = modalDoc.type_document === 'CDC' ? 11 : 6
                       return (
@@ -2925,7 +3102,7 @@ export default function PortefeuilleLivraisonPage() {
                                 {ligne.couv_statut ? <span className={['inline-flex whitespace-nowrap rounded-full border px-1.5 py-0 text-[10px] font-semibold', couvertureClassName(ligne.couv_statut)].join(' ')}>{couvertureLabel(ligne.couv_statut)}</span> : '—'}
                                 {ligne.couv_arret_appro && <span title={ARRET_APPRO_TITLE}>⛔</span>}
                                 {refInfo && (
-                                  <span title={interditeRefComment(refInfo)} className={['inline-flex whitespace-nowrap rounded border px-1 py-0 text-[10px] font-semibold', refInfo.corrigee ? 'border-slate-300 bg-slate-100 text-slate-500' : 'border-red-300 bg-red-100 text-red-800'].join(' ')}>⛔ Interdite</span>
+                                  <span title={interditeRefComment(refInfo)} className={['inline-flex whitespace-nowrap rounded border px-1 py-0 text-[10px] font-semibold', refInfo.corrigee ? 'border-slate-300 bg-slate-100 text-slate-500' : refLevee ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-red-300 bg-red-100 text-red-800'].join(' ')}>{refLevee ? '✓ Levée' : '⛔ Interdite'}</span>
                                 )}
                               </div>
                             </td>
@@ -2950,10 +3127,10 @@ export default function PortefeuilleLivraisonPage() {
                           </>)}
                         </tr>
                         {refInfo && (
-                          <tr className={refInfo.corrigee ? 'bg-slate-50' : 'bg-red-50'}>
+                          <tr className={refInfo.corrigee ? 'bg-slate-50' : refLevee ? 'bg-emerald-50' : 'bg-red-50'}>
                             <td className="border-b border-slate-100 px-1 py-0.5"></td>
-                            <td colSpan={nbCols - 1} className={['border-b border-slate-100 px-1.5 pb-1 pt-0 text-[11px]', refInfo.corrigee ? 'text-slate-500' : 'font-semibold text-red-800'].join(' ')}>
-                              ⛔ Date de livraison interdite — {interditeRefComment(refInfo)}
+                            <td colSpan={nbCols - 1} className={['border-b border-slate-100 px-1.5 pb-1 pt-0 text-[11px]', refInfo.corrigee ? 'text-slate-500' : refLevee ? 'font-semibold text-emerald-800' : 'font-semibold text-red-800'].join(' ')}>
+                              {refLevee ? '✓ Date interdite levée' : '⛔ Date de livraison interdite'} — {interditeRefComment(refInfo)}
                             </td>
                           </tr>
                         )}

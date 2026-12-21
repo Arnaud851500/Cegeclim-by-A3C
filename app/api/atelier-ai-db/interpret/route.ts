@@ -23,6 +23,7 @@ import {
   describeSemanticRouting,
   resolveSemanticRouting,
 } from '@/lib/ai/cegeclimSemanticRouting'
+import { fetchIA } from '@/lib/ai/claudeCompat' // 18/12/2026 : appels texte basculés vers l'API Claude (OpenAI = audio seulement)
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -302,7 +303,7 @@ function mergeDeterministicBusinessRules(
 async function interpretWithAi(freeText: string, context: unknown) {
   const clientRequestId = randomUUID()
   const today = new Date().toISOString().slice(0, 10)
-  const response = await fetch('https://api.openai.com/v1/chat/completions', {
+  const response = await fetchIA('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${env('OPENAI_API_KEY')}`,
@@ -382,7 +383,7 @@ Retourne strictement ce JSON :
         },
       ],
     }),
-  })
+  }, 'atelier-ai-db/interpret')
 
   const payload: unknown = await response.json().catch(() => ({}))
   if (!response.ok) {

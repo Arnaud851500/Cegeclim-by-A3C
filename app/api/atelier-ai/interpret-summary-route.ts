@@ -40,6 +40,7 @@
 // sans branche d'erreur séparée à gérer.
 
 import { NextRequest, NextResponse } from 'next/server'
+import { fetchIA } from '@/lib/ai/claudeCompat' // 18/12/2026 : appels texte basculés vers l'API Claude (OpenAI = audio seulement)
 
 export const runtime = 'nodejs'
 
@@ -82,7 +83,7 @@ export async function POST(req: NextRequest) {
         ? JSON.stringify({ transcript: clean, contexte_precedent })
         : clean
 
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+    const res = await fetchIA('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
@@ -98,7 +99,7 @@ export async function POST(req: NextRequest) {
           { role: 'user', content: userContent },
         ],
       }),
-    })
+    }, 'atelier-ai')
 
     if (!res.ok) {
       const detail = await res.text().catch(() => '')
