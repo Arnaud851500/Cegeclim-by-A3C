@@ -137,6 +137,10 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      // 21/12/2026 : battement toutes les 8 s pour que les proxys et réseaux mobiles ne coupent pas
+      // une connexion silencieuse pendant que Claude réfléchit ou qu'une requête tourne
+      const battement = setInterval(() => envoyer({ t: 'ping' }), 8000)
+
       let conversationId = corps?.conversation_id || null
       const journalOutils: Record<string, unknown>[] = []
       let texteFinal = ''
@@ -366,6 +370,7 @@ export async function POST(req: NextRequest) {
             .then(() => null, () => null)
         }
       } finally {
+        clearInterval(battement)
         controller.close()
       }
     },

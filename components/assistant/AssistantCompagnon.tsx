@@ -338,6 +338,7 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
       voix.commencerLecture()
     } else conversationOraleRef.current = false
     let interrompu = false
+    let convLocale: string | null = conversationId
     setSaisie('')
     setVueHistorique(false)
     suivreRef.current = true
@@ -389,7 +390,10 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
           }
           switch (evt.t) {
             case 'conv':
-              if (evt.id) setConversationId(String(evt.id))
+              if (evt.id) {
+                convLocale = String(evt.id)
+                setConversationId(convLocale)
+              }
               break
             case 'tour':
               // nouveau tour : un texte provisoire écrit avant des recherches est effacé
@@ -434,6 +438,13 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
     } catch (e) {
       const arrete = e instanceof DOMException && e.name === 'AbortError'
       interrompu = true
+      // 21/12/2026 : coupure réseau pendant le flux (« network error ») — la réponse continue côté serveur
+      // et y est enregistrée : on la récupère dans l'historique au lieu d'afficher l'erreur.
+      const recuperee = !arrete && convLocale ? await recupererReponse(convLocale) : null
+      if (recuperee !== null) {
+        majDernier((m) => ({ ...m, enCours: false, etapes: m.etapes.map((x) => ({ ...x, enCours: false })), contenu: recuperee, erreur: undefined }))
+        return
+      }
       majDernier((m) => ({
         ...m,
         enCours: false,
@@ -455,6 +466,24 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
       // conversation orale : le micro se rouvre après la réponse (il se coupe seul si personne ne parle)
       if (oral && conversationOraleRef.current) void lancerMicro()
     }
+  }
+
+  /** Relit la dernière réponse enregistrée d'une conversation (jusqu'à ~90 s si elle est encore en cours). */
+  async function recupererReponse(id: string): Promise<string | null> {
+    majDernier((m) => ({ ...m, enCours: true }))
+    for (let i = 0; i < 30; i++) {
+      try {
+        const res = await fetch(`/api/assistant?conversation=${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${await jeton()}` } })
+        const j = await res.json()
+        const liste = (j.messages || []) as { role: string; contenu: string }[]
+        const dernier = liste[liste.length - 1]
+        if (dernier?.role === 'assistant') return dernier.contenu.replace(/\n\n\[Erreur : [^\]]*\]$/, '')
+      } catch {
+        /* nouvel essai */
+      }
+      await new Promise((r) => setTimeout(r, 3000))
+    }
+    return null
   }
 
   function nouvelleConversation() {
