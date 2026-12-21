@@ -44,7 +44,7 @@ import {
   ActivityByAgencyComparisonTable,
   ActivityByFamilyComparisonTable,
   Rolling12ComparisonTable,
-} from '../../focus_mensuel/page'
+} from '@/components/focus-mensuel/focusMensuelV1'
 
 import {
   CumulativeBlCdcChart,

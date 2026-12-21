@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabaseClient'
-import { formatMoney } from '@/app/focus_mensuel/page'
+import { formatMoney } from '@/components/focus-mensuel/focusMensuelV1'
 import MobileListSheet, { type ListSheetItem } from './MobileListSheet'
 import MobileTaskListSheet, { type TaskListItem } from './MobileTaskListSheet'
 import MobileDetailSheet, { type DetailField } from './MobileDetailSheet'

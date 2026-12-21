@@ -27,6 +27,7 @@
 // droit nominatif can_allocation_ro (lib/allocationRo.ts + table stock_alloc_ro_acces).
 // ÉVOLUTION (2026-10-26) : entrée de menu « Allocation AirH2O 600 / 800 »
 // rattachée au droit can_dashboard (au lieu de can_allocation_ro).
+// 21/12/2026 : écran « Plan d’expédition FMS » supprimé (nettoyage, sans usage) ; la vue agence reste.
 // ÉVOLUTION (2026-11-04) : « Plan d’expédition FMS » (/stock/plan-expedition-fms) ajouté sous
 // Portefeuille commandes fournisseurs (droit can_superuser ; page et RPC réservées à Arnaud).
 // ÉVOLUTION (2026-11-19) : « Tarifs fournisseurs » (/stock/tarifs-fournisseurs, can_appro) — tarif d'achat SAGE
@@ -297,7 +298,6 @@ export const NAV_BLOCS: NavBloc[] = [
       { label: 'Tarifs fournisseurs', path: '/stock/tarifs-fournisseurs', activeLabel: 'Tarifs fournisseurs', accessKey: 'can_appro', description: 'Prix d’achat actuels SAGE (paliers, coef., PV) et comparaison immédiate des propositions de tarif déposées (Excel, CSV, PDF) : évolution % et impact € sur la masse d’achat annuelle.' },
       { label: 'Contrôle stock FMS – MyStock', path: '/stock/controle-mystock', activeLabel: 'Contrôle stock FMS – MyStock', accessKey: 'can_appro', description: 'Image de stock MyStock du prestataire FMS comparée au stock SAGE du dépôt FMS de fin de journée J : écarts, BL du jour, valeur, suivi des écarts.' },
       { label: 'Organisation du transport', path: '/logistique/transport', activeLabel: 'Organisation du transport', accessKey: 'can_superuser', description: 'BL BLG au départ de FMS à organiser : dates, adresses, poids, volume, métrage, consignes ; propositions de tournées porteur hayon par tag et date (500 km, 5h45 de route, paramétrables), affrètement du client le plus pénalisant, validation avec code tournée, PDF / Excel et portail transporteur pour les RDV.' },
-      { label: 'Plan d’expédition FMS', path: '/stock/plan-expedition-fms', activeLabel: 'Plan d’expédition FMS', accessKey: 'can_superuser', description: 'Arrivages containers : ce qui peut partir de FMS dès maintenant (groupes extérieurs, cuivre, volumineux), ce qui attend les réceptions, préconisations par agence et planning de charge FMS (accès réservé).' },
       { label: 'Engagement Hitachi', path: '/stock/engagement-hitachi', activeLabel: 'Engagement Hitachi', accessKey: 'can_engagement_hitachi', description: 'Objectifs annuels Hitachi (annexe 6) : CA et quantités par gamme, situation à date en achats (reçu + ferme) et en ventes (BL + CDC à livrer), vue annexe 6 — Direction et Piliers.' },
       { label: 'Plan d’expédition – vue agence', path: '/stock/plan-expedition-fms/agences', activeLabel: 'Plan d’expédition – vue agence', accessKey: 'can_stocks', description: 'Par agence (commercial) : commandes rangées par dépôt de départ, frise des livraisons avec GE / UI / palettes, manques et complétude, glisser-déposer date ou dépôt, scission des envois — limité aux agences de l’utilisateur.' },
       { label: 'Projection stock', path: '/stocks-disponibilites2', accessKey: 'can_appro', description: 'Stock projeté par référence, hypothèses mensuelles et substitutions.' },

@@ -92,7 +92,7 @@ import {
   isCurrentRupture,
   isRuptureWithinWeeks,
   toNumber,
-} from "../stocks-disponibilites/page";
+} from "@/components/stocks/stocksDisponibilitesV1";
 
 const display = Space_Grotesk({ subsets: ["latin"], weight: ["500", "700"], variable: "--font-display" });
 const body = IBM_Plex_Sans({ subsets: ["latin"], weight: ["400", "500", "600"], variable: "--font-body" });

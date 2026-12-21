@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { supabase } from '@/lib/supabaseClient'
-import { formatMoney } from '@/app/focus_mensuel/page'
+import { formatMoney } from '@/components/focus-mensuel/focusMensuelV1'
 import MobileDetailSheet, { type DetailField } from './MobileDetailSheet'
 import VoiceReportButtons from './VoiceReportButtons'
 // ÉVOLUTION (2026-09-29) : liste / recherche des comptes-rendus (y compris RDV sans client)

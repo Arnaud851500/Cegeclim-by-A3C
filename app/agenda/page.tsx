@@ -46,7 +46,7 @@ import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabaseClient'
 import { useViewport } from '@/lib/useViewport'
 import { tc } from '@/lib/theme'
-import { formatMoney } from '@/app/focus_mensuel/page'
+import { formatMoney } from '@/components/focus-mensuel/focusMensuelV1'
 import MobileRdv from '@/components/mobile/MobileRdv'
 import VoiceReportButtons from '@/components/mobile/VoiceReportButtons'
 // ÉVOLUTION (2026-09-29) : liste / recherche des comptes-rendus (y compris RDV sans client)
