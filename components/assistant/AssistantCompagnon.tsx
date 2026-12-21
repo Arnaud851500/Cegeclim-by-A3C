@@ -202,6 +202,34 @@ function CarteResultat({ etape, onAgrandir }: { etape: Etape; onAgrandir: () => 
   )
 }
 
+/** « Comp' », la mascotte de l'assistant (choix d'Arnaud du 21/12/2026) : petit robot violet qui cligne des yeux. */
+function Mascotte({ taille = 34, pense = false }: { taille?: number; pense?: boolean }) {
+  return (
+    <svg width={taille} height={taille} viewBox="0 0 120 120" aria-hidden="true" className={`ast-mascotte${pense ? ' pense' : ''}`}>
+      <line x1="60" y1="26" x2="60" y2="12" stroke="#F5F3EC" strokeWidth="5" strokeLinecap="round" />
+      <circle className="ast-m-antenne" cx="60" cy="10" r="7" fill="#F2B84B" />
+      <circle cx="60" cy="67" r="44" fill="#7A5EA8" />
+      <rect x="28" y="47" width="64" height="36" rx="18" fill="#0B1220" />
+      <g className="ast-m-yeux">
+        <ellipse cx="46" cy="65" rx="6.5" ry="8.5" fill="#7FE0C4" />
+        <ellipse cx="74" cy="65" rx="6.5" ry="8.5" fill="#7FE0C4" />
+      </g>
+      <path d="M46 94 Q60 103 74 94" stroke="#F5F3EC" strokeWidth="5" fill="none" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function groupeDate(iso: string) {
+  const d = new Date(iso)
+  const auj = new Date()
+  auj.setHours(0, 0, 0, 0)
+  const jours = Math.floor((auj.getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86400000)
+  if (jours <= 0) return 'Aujourd’hui'
+  if (jours === 1) return 'Hier'
+  if (jours < 7) return 'Cette semaine'
+  return 'Plus ancien'
+}
+
 // ── Composant principal ────────────────────────────────────────────────────
 
 export default function AssistantCompagnon({ email }: { email: string | null }) {
@@ -216,6 +244,8 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
   const [enCours, setEnCours] = useState(false)
   const [vueHistorique, setVueHistorique] = useState(false)
   const [pleinEcran, setPleinEcran] = useState<Etape | null>(null)
+  // grande fenêtre : tableau affiché dans la colonne de droite (par défaut le dernier de la conversation)
+  const [selectionId, setSelectionId] = useState<string | null>(null)
   // Léger = Claude Haiku (défaut depuis le 19/12/2026, très économique) ; Rapide = Sonnet ; Approfondi = Opus
   const [mode, setModeEtat] = useState<'leger' | 'rapide' | 'approfondi'>(() => {
     try {
@@ -256,6 +286,39 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
       /* stockage indisponible */
     }
   }
+  /** Ouvre l'assistant : grande fenêtre par défaut sur un écran large, sauf si l'utilisateur a choisi la petite. */
+  function ouvrir() {
+    let pref: string | null = null
+    try {
+      pref = window.localStorage.getItem('assistantGrand')
+    } catch {
+      /* stockage indisponible */
+    }
+    setGrand(window.innerWidth >= 1100 && pref !== '0')
+    setOuvert(true)
+  }
+  function basculerGrand() {
+    const g = !grand
+    setGrand(g)
+    try {
+      window.localStorage.setItem('assistantGrand', g ? '1' : '0')
+    } catch {
+      /* stockage indisponible */
+    }
+  }
+  const tableauxFinals = useMemo(() => messages.flatMap((m) => m.etapes.filter((e) => e.tableau && e.final)), [messages])
+  const tableauDroite = tableauxFinals.find((e) => e.id === selectionId) ?? tableauxFinals[tableauxFinals.length - 1] ?? null
+  const conversationsGroupees = useMemo(() => {
+    const groupes: { titre: string; items: Etat['conversations'] }[] = []
+    for (const c of etat?.conversations || []) {
+      const g = groupeDate(c.updated_at)
+      const dernier = groupes[groupes.length - 1]
+      if (dernier && dernier.titre === g) dernier.items.push(c)
+      else groupes.push({ titre: g, items: [c] })
+    }
+    return groupes
+  }, [etat])
+
   const abort = useRef<AbortController | null>(null)
   const finRef = useRef<HTMLDivElement | null>(null)
   const saisieRef = useRef<HTMLTextAreaElement | null>(null)
@@ -455,6 +518,9 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
     } finally {
       setEnCours(false)
       abort.current = null
+      setSelectionId(null)
+      // nouvelle conversation : on rafraîchit la liste de gauche
+      if (!conversationId) void chargerEtat()
     }
     if (lire) {
       if (interrompu) {
@@ -490,6 +556,7 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
     if (enCours) abort.current?.abort()
     setMessages([])
     setConversationId(null)
+    setSelectionId(null)
     setVueHistorique(false)
     void chargerEtat()
   }
@@ -498,6 +565,7 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
     const r = await chargerEtat(id)
     if (!r) return
     setConversationId(id)
+    setSelectionId(null)
     setMessages(
       (r.messages || []).map((m, i) => ({
         role: m.role,
@@ -515,22 +583,28 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
       <style>{CSS}</style>
 
       {!ouvert && (
-        <button className="ast-lanceur" onClick={() => setOuvert(true)} title="Assistant virtuel du compagnon">
-          <span className="ast-lanceur-etoile">✦</span>
+        <button className="ast-lanceur" onClick={ouvrir} title="Comp’, l’assistant du compagnon">
+          <span className="ast-lanceur-mascotte">
+            <Mascotte taille={40} />
+          </span>
           <span className="ast-lanceur-texte">
-            <strong>Assistant</strong>
-            <small>Mon compagnon</small>
+            <strong>Comp’</strong>
+            <small>Je t’aide ?</small>
           </span>
         </button>
       )}
+
+      {ouvert && grand && <div className="ast-fond" onClick={() => !enCours && setOuvert(false)} />}
 
       {ouvert && (
         <div className={`ast-panneau ${grand ? 'grand' : ''}`} role="dialog" aria-label="Assistant du compagnon">
           <div className="ast-tete">
             <div className="ast-tete-gauche">
-              <span className="ast-avatar">✦</span>
+              <span className="ast-avatar">
+                <Mascotte taille={grand ? 40 : 34} pense={enCours} />
+              </span>
               <div>
-                <div className="ast-titre">Assistant · Mon compagnon</div>
+                <div className="ast-titre">Comp’ · l’assistant du compagnon</div>
                 <div className="ast-sous-titre">
                   {etat
                     ? `${etat.fiches} fiches mémoire · données Supabase en lecture`
@@ -544,9 +618,9 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
               <button onClick={basculerLecture} title={lectureAuto ? 'Lecture vocale des réponses : activée' : 'Lecture vocale des réponses : désactivée'} className={lectureAuto ? 'actif' : ''}>
                 {lectureAuto ? '🔊' : '🔇'}
               </button>
-              <button onClick={nouvelleConversation} title="Nouvelle conversation">＋</button>
-              <button onClick={() => setVueHistorique((v) => !v)} title="Historique" className={vueHistorique ? 'actif' : ''}>☰</button>
-              <button onClick={() => setGrand((g) => !g)} title={grand ? 'Réduire' : 'Agrandir'}>{grand ? '⤡' : '⤢'}</button>
+              <button className="ast-masque-large" onClick={nouvelleConversation} title="Nouvelle conversation">＋</button>
+              <button className={`ast-masque-large ${vueHistorique ? 'actif' : ''}`} onClick={() => setVueHistorique((v) => !v)} title="Historique">☰</button>
+              <button onClick={basculerGrand} title={grand ? 'Réduire' : 'Agrandir'}>{grand ? '⤡' : '⤢'}</button>
               <button onClick={() => { couperVoix(); setOuvert(false) }} title="Fermer (Échap)">✕</button>
             </div>
           </div>
@@ -557,138 +631,217 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
             </div>
           )}
 
-          {vueHistorique ? (
-            <div className="ast-liste">
-              <div className="ast-histo-titre">Conversations récentes</div>
-              {(etat?.conversations || []).length === 0 && <div className="ast-vide">Aucune conversation pour l’instant.</div>}
-              {(etat?.conversations || []).map((c) => (
-                <button key={c.id} className={`ast-histo ${c.id === conversationId ? 'actif' : ''}`} onClick={() => void ouvrirConversation(c.id)}>
-                  <span>{c.titre || 'Sans titre'}</span>
-                  <small>{new Date(c.updated_at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</small>
-                </button>
-              ))}
-            </div>
-          ) : (
-            <div
-              className="ast-liste"
-              ref={listeRef}
-              onScroll={(e) => {
-                const el = e.currentTarget
-                suivreRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
-              }}
-            >
-              {messages.length === 0 && (
-                <div className="ast-accueil">
-                  <div className="ast-accueil-titre">Bonjour, que voulez-vous savoir ?</div>
-                  <div className="ast-accueil-texte">
-                    Je lis les données du compagnon (SAGE, BLG, stocks, commandes, CA…) et la mémoire des règles CEGECLIM. Je vous montre les requêtes que je lance et vous pouvez exporter chaque résultat en Excel.
-                  </div>
-                  <div className="ast-suggestions">
-                    {SUGGESTIONS.map((s) => (
-                      <button key={s} onClick={() => void envoyer(s)} disabled={enCours}>
-                        {s}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {messages.map((m, i) =>
-                m.role === 'user' ? (
-                  <div key={i} className="ast-msg-user">{m.contenu}</div>
-                ) : (
-                  <div key={i} className="ast-msg-assistant">
-                    {/* 20/12/2026 (Arnaud) : ni réflexions ni requêtes d'exploration à l'écran ; seulement la réponse et les tableaux des requêtes finales */}
-                    {m.etapes
-                      .filter((e) => e.tableau && e.final)
-                      .map((e) => (
-                        <CarteResultat key={`c-${e.id}`} etape={e} onAgrandir={() => setPleinEcran(e)} />
+          <div className="ast-corps">
+            {grand && (
+              <aside className="ast-cote">
+                <button className="ast-nouvelle" onClick={nouvelleConversation}>＋ Nouvelle conversation</button>
+                <div className="ast-cote-liste">
+                  {conversationsGroupees.length === 0 && <div className="ast-vide">Aucune conversation pour l’instant.</div>}
+                  {conversationsGroupees.map((g) => (
+                    <div key={g.titre} className="ast-cote-groupe">
+                      <div className="ast-cote-titre">{g.titre}</div>
+                      {g.items.map((c) => (
+                        <button
+                          key={c.id}
+                          className={`ast-cote-item ${c.id === conversationId ? 'actif' : ''}`}
+                          onClick={() => void ouvrirConversation(c.id)}
+                          title={new Date(c.updated_at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}
+                        >
+                          {c.titre || 'Sans titre'}
+                        </button>
                       ))}
-                    {m.contenu ? (
-                      <Markdown texte={m.contenu} />
-                    ) : m.enCours ? (
-                      <div className="ast-attente">
-                        <div className="ast-points"><span /><span /><span /></div>
-                        <span>{m.etapes.length ? 'Je consulte les données…' : 'Je réfléchis…'}</span>
-                      </div>
-                    ) : null}
-                    {m.erreur && <div className="ast-erreur">⚠ {m.erreur}</div>}
-                    {!m.enCours && m.duree_ms ? (
-                      <div className="ast-pied-msg">
-                        {(m.duree_ms / 1000).toFixed(1)} s{m.modele ? ` · ${m.modele.replace('claude-', '').replace(/-\d.*$/, '')}` : ''}
-                        {m.cout_usd !== undefined ? ` · ${m.cout_usd < 0.01 ? '< 0,01' : m.cout_usd.toLocaleString('fr-FR', { maximumFractionDigits: 2 })} $` : ''}
-                      </div>
-                    ) : null}
-                  </div>
-                )
-              )}
-              <div ref={finRef} />
-            </div>
-          )}
+                    </div>
+                  ))}
+                </div>
+              </aside>
+            )}
 
-          <div className="ast-mode">
-            <span>Mode</span>
-            <button className={mode === 'leger' ? 'actif' : ''} onClick={() => setMode('leger')} disabled={enCours} title="Claude Haiku : questions simples, réponses courtes, coût minime">
-              ● Léger
-            </button>
-            <button className={mode === 'rapide' ? 'actif' : ''} onClick={() => setMode('rapide')} disabled={enCours} title="Claude Sonnet : questions courantes qui croisent plusieurs données">
-              ⚡ Rapide
-            </button>
-            <button className={mode === 'approfondi' ? 'actif' : ''} onClick={() => setMode('approfondi')} disabled={enCours} title="Claude Opus : analyses plus poussées, un peu plus lent">
-              ◆ Approfondi
-            </button>
-          </div>
-          {(voix.enEcoute || voix.enTranscription || voix.enLecture || erreurVoix) && (
-            <div className={`ast-voix-etat ${erreurVoix ? 'err' : ''}`}>
-              {erreurVoix ? (
-                <span>⚠ {erreurVoix}</span>
-              ) : voix.enEcoute ? (
-                <>
-                  <span className="ast-onde" style={{ transform: `scaleX(${0.15 + voix.niveau * 0.85})` }} />
-                  <span>Je vous écoute… (je m’arrête quand vous vous taisez)</span>
-                  <button onClick={() => voix.finirEcoute()}>Envoyer</button>
-                  <button onClick={couperVoix}>Annuler</button>
-                </>
-              ) : voix.enTranscription ? (
-                <span>Transcription…</span>
+            <div className="ast-centre">
+            {vueHistorique ? (
+              <div className="ast-liste">
+                <div className="ast-histo-titre">Conversations récentes</div>
+                {(etat?.conversations || []).length === 0 && <div className="ast-vide">Aucune conversation pour l’instant.</div>}
+                {(etat?.conversations || []).map((c) => (
+                  <button key={c.id} className={`ast-histo ${c.id === conversationId ? 'actif' : ''}`} onClick={() => void ouvrirConversation(c.id)}>
+                    <span>{c.titre || 'Sans titre'}</span>
+                    <small>{new Date(c.updated_at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</small>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div
+                className="ast-liste"
+                ref={listeRef}
+                onScroll={(e) => {
+                  const el = e.currentTarget
+                  suivreRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+                }}
+              >
+                {messages.length === 0 && (
+                  <div className="ast-accueil">
+                    <div className="ast-accueil-titre">Bonjour, que voulez-vous savoir ?</div>
+                    <div className="ast-accueil-texte">
+                      Je lis les données du compagnon (SAGE, BLG, stocks, commandes, CA…) et la mémoire des règles CEGECLIM. Je vous montre les requêtes que je lance et vous pouvez exporter chaque résultat en Excel.
+                    </div>
+                    <div className="ast-suggestions">
+                      {SUGGESTIONS.map((s) => (
+                        <button key={s} onClick={() => void envoyer(s)} disabled={enCours}>
+                          {s}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {messages.map((m, i) =>
+                  m.role === 'user' ? (
+                    <div key={i} className="ast-msg-user">{m.contenu}</div>
+                  ) : (
+                    <div key={i} className="ast-msg-assistant">
+                      {/* 20/12/2026 (Arnaud) : ni réflexions ni requêtes d'exploration à l'écran ; seulement la réponse et les tableaux des requêtes finales */}
+                      {m.etapes
+                        .filter((e) => e.tableau && e.final)
+                        .map((e) =>
+                          grand ? (
+                            <button
+                              key={`c-${e.id}`}
+                              className={`ast-puce ${tableauDroite?.id === e.id ? 'actif' : ''}`}
+                              onClick={() => setSelectionId(e.id)}
+                              title="Afficher ce tableau dans la colonne de droite"
+                            >
+                              <span>▦</span> {e.titre} · {e.tableau!.nb_lignes.toLocaleString('fr-FR')} ligne{e.tableau!.nb_lignes > 1 ? 's' : ''}
+                            </button>
+                          ) : (
+                            <CarteResultat key={`c-${e.id}`} etape={e} onAgrandir={() => setPleinEcran(e)} />
+                          )
+                        )}
+                      {m.contenu ? (
+                        <Markdown texte={m.contenu} />
+                      ) : m.enCours ? (
+                        <div className="ast-attente">
+                          <div className="ast-points"><span /><span /><span /></div>
+                          <span>{m.etapes.length ? 'Je consulte les données…' : 'Je réfléchis…'}</span>
+                        </div>
+                      ) : null}
+                      {m.erreur && <div className="ast-erreur">⚠ {m.erreur}</div>}
+                      {!m.enCours && m.duree_ms ? (
+                        <div className="ast-pied-msg">
+                          {(m.duree_ms / 1000).toFixed(1)} s{m.modele ? ` · ${m.modele.replace('claude-', '').replace(/-\d.*$/, '')}` : ''}
+                          {m.cout_usd !== undefined ? ` · ${m.cout_usd < 0.01 ? '< 0,01' : m.cout_usd.toLocaleString('fr-FR', { maximumFractionDigits: 2 })} $` : ''}
+                        </div>
+                      ) : null}
+                    </div>
+                  )
+                )}
+                <div ref={finRef} />
+              </div>
+            )}
+
+            <div className="ast-mode">
+              <span>Mode</span>
+              <button className={mode === 'leger' ? 'actif' : ''} onClick={() => setMode('leger')} disabled={enCours} title="Claude Haiku : questions simples, réponses courtes, coût minime">
+                ● Léger
+              </button>
+              <button className={mode === 'rapide' ? 'actif' : ''} onClick={() => setMode('rapide')} disabled={enCours} title="Claude Sonnet : questions courantes qui croisent plusieurs données">
+                ⚡ Rapide
+              </button>
+              <button className={mode === 'approfondi' ? 'actif' : ''} onClick={() => setMode('approfondi')} disabled={enCours} title="Claude Opus : analyses plus poussées, un peu plus lent">
+                ◆ Approfondi
+              </button>
+            </div>
+            {(voix.enEcoute || voix.enTranscription || voix.enLecture || erreurVoix) && (
+              <div className={`ast-voix-etat ${erreurVoix ? 'err' : ''}`}>
+                {erreurVoix ? (
+                  <span>⚠ {erreurVoix}</span>
+                ) : voix.enEcoute ? (
+                  <>
+                    <span className="ast-onde" style={{ transform: `scaleX(${0.15 + voix.niveau * 0.85})` }} />
+                    <span>Je vous écoute… (je m’arrête quand vous vous taisez)</span>
+                    <button onClick={() => voix.finirEcoute()}>Envoyer</button>
+                    <button onClick={couperVoix}>Annuler</button>
+                  </>
+                ) : voix.enTranscription ? (
+                  <span>Transcription…</span>
+                ) : (
+                  <>
+                    <span>🔊 Lecture de la réponse</span>
+                    <button onClick={couperVoix}>Couper la voix</button>
+                  </>
+                )}
+              </div>
+            )}
+            <div className="ast-saisie">
+              <button
+                className={`ast-micro ${voix.enEcoute ? 'actif' : ''}`}
+                onClick={() => (voix.enEcoute ? voix.finirEcoute() : void lancerMicro())}
+                disabled={enCours || voix.enTranscription}
+                title={voix.enEcoute ? 'Terminer et envoyer' : 'Poser la question à voix haute'}
+              >
+                🎙
+              </button>
+              <textarea
+                ref={saisieRef}
+                value={saisie}
+                rows={1}
+                placeholder="Posez votre question… (Entrée pour envoyer, Maj+Entrée pour aller à la ligne)"
+                onChange={(e) => {
+                  setSaisie(e.target.value)
+                  e.target.style.height = 'auto'
+                  e.target.style.height = Math.min(e.target.scrollHeight, 160) + 'px'
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault()
+                    void envoyer()
+                  }
+                }}
+              />
+              {enCours ? (
+                <button className="ast-envoyer stop" onClick={() => abort.current?.abort()} title="Arrêter">■</button>
               ) : (
-                <>
-                  <span>🔊 Lecture de la réponse</span>
-                  <button onClick={couperVoix}>Couper la voix</button>
-                </>
+                <button className="ast-envoyer" onClick={() => void envoyer()} disabled={!saisie.trim()} title="Envoyer">➤</button>
               )}
             </div>
-          )}
-          <div className="ast-saisie">
-            <button
-              className={`ast-micro ${voix.enEcoute ? 'actif' : ''}`}
-              onClick={() => (voix.enEcoute ? voix.finirEcoute() : void lancerMicro())}
-              disabled={enCours || voix.enTranscription}
-              title={voix.enEcoute ? 'Terminer et envoyer' : 'Poser la question à voix haute'}
-            >
-              🎙
-            </button>
-            <textarea
-              ref={saisieRef}
-              value={saisie}
-              rows={1}
-              placeholder="Posez votre question… (Entrée pour envoyer, Maj+Entrée pour aller à la ligne)"
-              onChange={(e) => {
-                setSaisie(e.target.value)
-                e.target.style.height = 'auto'
-                e.target.style.height = Math.min(e.target.scrollHeight, 160) + 'px'
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault()
-                  void envoyer()
-                }
-              }}
-            />
-            {enCours ? (
-              <button className="ast-envoyer stop" onClick={() => abort.current?.abort()} title="Arrêter">■</button>
-            ) : (
-              <button className="ast-envoyer" onClick={() => void envoyer()} disabled={!saisie.trim()} title="Envoyer">➤</button>
+          </div>
+
+            {grand && (
+              <aside className="ast-droite">
+                {tableauDroite?.tableau ? (
+                  <>
+                    <div className="ast-droite-tete">
+                      <span className="ast-carte-titre">{tableauDroite.titre}</span>
+                      <span className="ast-carte-meta">
+                        {tableauDroite.tableau.nb_lignes.toLocaleString('fr-FR')} ligne{tableauDroite.tableau.nb_lignes > 1 ? 's' : ''}
+                        {tableauDroite.tableau.tronque ? '+' : ''}
+                      </span>
+                    </div>
+                    {tableauxFinals.length > 1 && (
+                      <div className="ast-droite-onglets">
+                        {tableauxFinals.slice(-8).map((e) => (
+                          <button key={e.id} className={e.id === tableauDroite.id ? 'actif' : ''} onClick={() => setSelectionId(e.id)} title={e.titre}>
+                            {e.titre}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <div className="ast-carte-actions">
+                      <button onClick={() => void exporterExcel(tableauDroite.titre, tableauDroite.tableau!)}>⬇ Excel</button>
+                      <button onClick={() => copierTableau(tableauDroite.tableau!)}>⧉ Copier</button>
+                      <button onClick={() => setPleinEcran(tableauDroite)}>⤢ Plein écran</button>
+                    </div>
+                    {tableauDroite.tableau.nb_lignes > 0 ? (
+                      <TableauResultat key={tableauDroite.id} t={tableauDroite.tableau} triable />
+                    ) : (
+                      <div className="ast-vide">Aucune ligne.</div>
+                    )}
+                  </>
+                ) : (
+                  <div className="ast-droite-vide">
+                    <Mascotte taille={56} />
+                    <div>Les tableaux de mes réponses s’afficheront ici, en grand, avec l’export Excel.</div>
+                  </div>
+                )}
+              </aside>
             )}
           </div>
         </div>
@@ -725,18 +878,56 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
 }
 
 const CSS = `
-.ast-lanceur{position:fixed;right:24px;bottom:24px;z-index:60;display:flex;align-items:center;gap:10px;padding:10px 18px 10px 12px;border-radius:999px;border:1px solid rgba(166,161,129,.55);background:linear-gradient(135deg,#7A5EA8,#3B2E5C);color:#F5F3EC;cursor:pointer;box-shadow:0 12px 32px rgba(11,18,32,.45);font-family:'Space Grotesk',system-ui,sans-serif;transition:transform .15s ease, box-shadow .15s ease}
+.ast-lanceur{position:fixed;right:24px;bottom:24px;z-index:60;display:flex;align-items:center;gap:10px;padding:7px 18px 7px 9px;border-radius:999px;border:1px solid rgba(166,161,129,.55);background:linear-gradient(135deg,#7A5EA8,#3B2E5C);color:#F5F3EC;cursor:pointer;box-shadow:0 12px 32px rgba(11,18,32,.45);font-family:'Space Grotesk',system-ui,sans-serif;transition:transform .15s ease, box-shadow .15s ease}
 .ast-lanceur:hover{transform:translateY(-2px);box-shadow:0 16px 40px rgba(11,18,32,.55)}
-.ast-lanceur-etoile{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:rgba(245,243,236,.16);font-size:18px;animation:astPulse 2.6s ease-in-out infinite}
+.ast-lanceur-mascotte{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:rgba(245,243,236,.14);animation:astFlotte 3.2s ease-in-out infinite}
+.ast-lanceur:hover .ast-lanceur-mascotte{animation:astCoucou .6s ease-in-out 2}
+@keyframes astFlotte{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
+@keyframes astCoucou{0%,100%{transform:rotate(0)}30%{transform:rotate(-12deg)}70%{transform:rotate(10deg)}}
+.ast-mascotte{display:block;overflow:visible}
+.ast-m-yeux{transform-box:fill-box;transform-origin:center;animation:astCligne 4.8s infinite}
+@keyframes astCligne{0%,91%,97%,100%{transform:scaleY(1)}94%{transform:scaleY(.12)}}
+.ast-mascotte.pense .ast-m-antenne{animation:astAntenne .7s ease-in-out infinite alternate}
+@keyframes astAntenne{from{fill:#F2B84B}to{fill:#7FE0C4}}
+@media (prefers-reduced-motion:reduce){.ast-lanceur-mascotte,.ast-m-yeux,.ast-mascotte.pense .ast-m-antenne{animation:none}}
 .ast-lanceur-texte{display:flex;flex-direction:column;line-height:1.1;text-align:left}
 .ast-lanceur-texte strong{font-size:15px;font-weight:600}
 .ast-lanceur-texte small{font-size:11.5px;opacity:.8}
 @keyframes astPulse{0%,100%{box-shadow:0 0 0 0 rgba(245,243,236,.35)}50%{box-shadow:0 0 0 7px rgba(245,243,236,0)}}
 .ast-panneau{position:fixed;right:20px;bottom:20px;z-index:70;width:min(520px,calc(100vw - 40px));height:min(780px,calc(100vh - 100px));display:flex;flex-direction:column;background:#0F1626;color:#F5F3EC;border:1px solid rgba(166,161,129,.35);border-radius:18px;box-shadow:0 24px 64px rgba(0,0,0,.5);font-family:'IBM Plex Sans',system-ui,sans-serif;overflow:hidden}
-.ast-panneau.grand{width:min(1100px,calc(100vw - 40px));height:calc(100vh - 100px)}
+.ast-panneau.grand{width:min(1480px,calc(100vw - 48px));height:calc(100vh - 48px);right:24px;bottom:24px;border-radius:22px}
+.ast-fond{position:fixed;inset:0;z-index:69;background:rgba(5,8,15,.55)}
+.ast-corps{flex:1;min-height:0;display:flex}
+.ast-centre{flex:1;min-width:0;display:flex;flex-direction:column}
+.ast-panneau.grand .ast-corps{display:grid;grid-template-columns:250px minmax(0,1fr) minmax(380px,40%)}
+.ast-panneau.grand .ast-liste{padding:20px 26px;gap:16px}
+.ast-panneau.grand .ast-msg-assistant,.ast-panneau.grand .ast-msg-user{font-size:14px}
+.ast-cote{border-right:1px solid rgba(166,161,129,.18);padding:14px;display:flex;flex-direction:column;gap:10px;min-height:0}
+.ast-nouvelle{height:40px;border-radius:10px;border:none;background:#7A5EA8;color:#fff;font-weight:600;font-size:13px;cursor:pointer;flex:none}
+.ast-nouvelle:hover{background:#8B70BA}
+.ast-cote-liste{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:12px}
+.ast-cote-groupe{display:flex;flex-direction:column;gap:2px}
+.ast-cote-titre{font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:#A6A181;margin:2px 0 4px}
+.ast-cote-item{text-align:left;padding:8px 10px;border-radius:9px;border:none;background:transparent;color:#D9D4BC;font-size:13px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ast-cote-item:hover{background:rgba(245,243,236,.06)}
+.ast-cote-item.actif{background:rgba(122,94,168,.28);color:#F5F3EC}
+.ast-droite{border-left:1px solid rgba(166,161,129,.18);background:#0C1220;padding:14px;display:flex;flex-direction:column;gap:10px;min-height:0;min-width:0}
+.ast-droite-tete{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.ast-droite .ast-carte-titre{font-size:14px}
+.ast-droite .ast-carte-actions{padding:0;border:none}
+.ast-droite .ast-table-wrap{flex:1;min-height:0;border:1px solid rgba(166,161,129,.22);border-radius:10px}
+.ast-droite-onglets{display:flex;gap:6px;flex-wrap:wrap}
+.ast-droite-onglets button{max-width:200px;padding:4px 10px;border-radius:999px;border:1px solid rgba(245,243,236,.16);background:transparent;color:rgba(245,243,236,.75);font-size:11.5px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ast-droite-onglets button.actif{background:rgba(122,94,168,.35);border-color:#7A5EA8;color:#fff}
+.ast-droite-vide{margin:auto;max-width:260px;display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center;font-size:13px;line-height:1.5;color:rgba(245,243,236,.55)}
+.ast-puce{align-self:flex-start;display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border-radius:999px;border:1px solid rgba(166,161,129,.35);background:rgba(245,243,236,.04);color:#F5F3EC;font-size:12.5px;cursor:pointer}
+.ast-puce span{color:#7FE0C4}
+.ast-puce:hover,.ast-puce.actif{background:rgba(122,94,168,.3);border-color:#7A5EA8}
+@media (min-width:1181px){.ast-panneau.grand .ast-masque-large{display:none}}
+@media (max-width:1180px){.ast-panneau.grand .ast-corps{grid-template-columns:minmax(0,1fr) minmax(340px,42%)}.ast-panneau.grand .ast-cote{display:none}}
 .ast-tete{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 14px;background:linear-gradient(135deg,rgba(122,94,168,.35),rgba(11,18,32,.2));border-bottom:1px solid rgba(166,161,129,.2)}
 .ast-tete-gauche{display:flex;gap:10px;align-items:center;min-width:0}
-.ast-avatar{width:34px;height:34px;flex:none;border-radius:10px;display:grid;place-items:center;background:#7A5EA8;font-size:17px}
+.ast-avatar{flex:none;display:grid;place-items:center}
 .ast-titre{font-family:'Space Grotesk',system-ui,sans-serif;font-weight:600;font-size:15px}
 .ast-sous-titre{font-size:11.5px;color:rgba(245,243,236,.62);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ast-tete-actions{display:flex;gap:4px;flex:none}
@@ -831,5 +1022,5 @@ const CSS = `
 .amd-table{border-collapse:collapse;width:100%;font-size:12.5px;font-variant-numeric:tabular-nums}
 .amd-table th{background:#1A2236;padding:6px 9px;border-bottom:1px solid rgba(166,161,129,.3);font-weight:600;white-space:nowrap}
 .amd-table td{padding:5px 9px;border-bottom:1px solid rgba(245,243,236,.06)}
-@media (max-width:640px){.ast-panneau,.ast-panneau.grand{right:0;bottom:0;width:100vw;height:100dvh;border-radius:0;padding-top:env(safe-area-inset-top)}.ast-saisie{padding-bottom:calc(10px + env(safe-area-inset-bottom))}.ast-lanceur{right:14px;bottom:calc(16px + env(safe-area-inset-bottom));padding:8px;gap:0}.ast-lanceur-texte{display:none}.ast-lanceur-etoile{width:44px;height:44px;font-size:21px}.ast-saisie textarea{font-size:16px}.ast-tete-actions button[title^="Agrandir"],.ast-tete-actions button[title^="Réduire"]{display:none}}
+@media (max-width:640px){.ast-panneau,.ast-panneau.grand{right:0;bottom:0;width:100vw;height:100dvh;border-radius:0;padding-top:env(safe-area-inset-top)}.ast-saisie{padding-bottom:calc(10px + env(safe-area-inset-bottom))}.ast-lanceur{right:14px;bottom:calc(16px + env(safe-area-inset-bottom));padding:8px;gap:0}.ast-lanceur-texte{display:none}.ast-fond,.ast-cote,.ast-droite{display:none}.ast-saisie textarea{font-size:16px}.ast-tete-actions button[title^="Agrandir"],.ast-tete-actions button[title^="Réduire"]{display:none}}
 `
