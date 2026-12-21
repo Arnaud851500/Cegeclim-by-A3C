@@ -41,7 +41,9 @@
 // --antiseches / --quiz ou GUIDES_ANTISECHES_DOSSIER / GUIDES_QUIZ_DOSSIER, sinon cherché
 // par son nom (« Anti-sèches », « Anti-sêches », « Quiz », « Quizz »… accents et casse
 // ignorés) jusqu'à 3 niveaux sous la racine de l'équipe Teams et ses parents, puis sous
-// les dossiers OneDrive du Mac (~/Library/CloudStorage/OneDrive-*). Migration :
+// les dossiers OneDrive du Mac (~/Library/CloudStorage/OneDrive-*). Arborescence réelle
+// (21/12/2026) : MODOP DU COMPAGNON/Antisèche — le quiz « Quiz Antiseches BLG.html » y est
+// rangé, il est publié dans le bloc Quiz (voir ESPACES). Migration :
 // 20261221a_guides_blg_espaces_documents.sql
 //
 // Lancement manuel :  npx tsx scripts/guides-blg-sync.ts [--force]   (dossier repris de la tâche macOS si non précisé)
@@ -466,9 +468,36 @@ type EspaceFichierRow = {
   modifie_le: string | null
 }
 
-const ESPACES: { espace: string; option: string; env: string; reconnait: (nomNormalise: string) => boolean }[] = [
-  { espace: 'antiseches', option: '--antiseches', env: 'GUIDES_ANTISECHES_DOSSIER', reconnait: (n) => n.startsWith('antiseche') },
-  { espace: 'quiz', option: '--quiz', env: 'GUIDES_QUIZ_DOSSIER', reconnait: (n) => n === 'quiz' || n === 'quizz' || n.startsWith('quiz') },
+// Arborescence Teams (21/12/2026) : « CEGECLIM <=> BLG // Marcel - MODE OPERATOIRE /
+// MODOP DU COMPAGNON / Antisèche » contient les fiches « Doc N - … .pdf », la liste
+// des anti-sèches (xlsx), le logo (svg) et le quiz « Quiz Antiseches BLG.html ».
+//  - antiseches : les documents du dossier, hors quiz, logo et liste récapitulative ;
+//  - quiz       : un dossier « Quiz » s'il existe un jour, sinon les fichiers « Quiz… »
+//                 du dossier Antisèche.
+const ESPACES: {
+  espace: string
+  option: string
+  env: string
+  reconnait: (nomNormalise: string) => boolean
+  garde: (nomFichier: string) => boolean
+  /** Si aucun dossier propre n'est trouvé, reprend celui de cet espace (avec le filtre garde). */
+  repli?: string
+}[] = [
+  {
+    espace: 'antiseches',
+    option: '--antiseches',
+    env: 'GUIDES_ANTISECHES_DOSSIER',
+    reconnait: (n) => n.startsWith('antiseche'),
+    garde: (f) => !/quiz/i.test(f) && !/^logo[ _-]/i.test(f) && !/^liste des anti/i.test(normaliserTexte(f)),
+  },
+  {
+    espace: 'quiz',
+    option: '--quiz',
+    env: 'GUIDES_QUIZ_DOSSIER',
+    reconnait: (n) => n === 'quiz' || n === 'quizz' || n.startsWith('quiz'),
+    garde: () => true,
+    repli: 'antiseches',
+  },
 ]
 
 const MIME_PAR_EXT: Record<string, string> = {
@@ -501,6 +530,10 @@ const MIME_PAR_EXT: Record<string, string> = {
 const IGNORES = /^(\.|~\$|desktop\.ini$|thumbs\.db$|icon\r?$)|\.(url|lnk|tmp|ds_store|webloc)$/i
 /** Taille maximale envoyée (Mo) : au-delà, le fichier est signalé et ignoré. */
 const ESPACE_TAILLE_MAX = 300 * 1024 * 1024
+
+function normaliserTexte(v: string): string {
+  return v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+}
 
 function normaliserNom(v: string): string {
   return v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '')
@@ -554,21 +587,21 @@ function trouverDossierEspace(reconnait: (n: string) => boolean, racineEquipe: s
   return null
 }
 
-function listerDocuments(racine: string): { chemin: string; abs: string }[] {
+function listerDocuments(racine: string, garde: (nomFichier: string) => boolean = () => true): { chemin: string; abs: string }[] {
   const out: { chemin: string; abs: string }[] = []
   const parcourir = (dir: string) => {
     for (const ent of readdirSync(dir, { withFileTypes: true })) {
       if (IGNORES.test(ent.name)) continue
       const abs = join(dir, ent.name)
       if (ent.isDirectory()) parcourir(abs)
-      else if (ent.isFile() && /\.[a-z0-9]{1,5}$/i.test(ent.name)) out.push({ chemin: relative(racine, abs).split(sep).join('/'), abs })
+      else if (ent.isFile() && /\.[a-z0-9]{1,5}$/i.test(ent.name) && garde(ent.name)) out.push({ chemin: relative(racine, abs).split(sep).join('/'), abs })
     }
   }
   parcourir(racine)
   return out.sort((a, b) => a.chemin.localeCompare(b.chemin, 'fr', { numeric: true }))
 }
 
-async function synchroEspace(sb: SupabaseClient, espace: string, racine: string | null, etat: Etat, force: boolean) {
+async function synchroEspace(sb: SupabaseClient, espace: string, racine: string | null, etat: Etat, force: boolean, garde: (nomFichier: string) => boolean = () => true) {
   const prefixe = `espaces/${espace}`
   const majEtat = (champs: Record<string, unknown>) =>
     sb.from('guides_blg_espaces').update({ verifie_at: new Date().toISOString(), ...champs }).eq('espace', espace)
@@ -580,7 +613,7 @@ async function synchroEspace(sb: SupabaseClient, espace: string, racine: string 
   }
   let fichiers: { chemin: string; abs: string }[]
   try {
-    fichiers = listerDocuments(racine)
+    fichiers = listerDocuments(racine, garde)
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code
     throw new Error(code === 'EPERM' || code === 'EACCES' ? `macOS refuse l'accès au dossier (${code}).` : `Lecture du dossier : ${e instanceof Error ? e.message : String(e)}`)
@@ -734,11 +767,17 @@ async function main() {
   }
   // 21/12/2026 — blocs Anti-sèches et Quiz
   const racineEquipe = existsSync(dossierFormation) ? dirname(resolve(dossierFormation)) : racineChapitres
+  const trouves = new Map<string, string | null>()
   for (const e of ESPACES) {
     try {
       const choisi = argument(e.option) ?? process.env[e.env] ?? null
-      const dossierEspace = choisi ?? trouverDossierEspace(e.reconnait, racineEquipe)
-      await synchroEspace(sb, e.espace, dossierEspace, etat, force)
+      const propre = choisi ?? trouverDossierEspace(e.reconnait, racineEquipe)
+      // Quiz sans dossier propre : fichiers « Quiz… » du dossier Antisèche.
+      const enRepli = !propre && e.repli ? trouves.get(e.repli) ?? null : null
+      const dossierEspace = propre ?? enRepli
+      trouves.set(e.espace, propre)
+      const garde = enRepli ? (f: string) => /quiz/i.test(f) : e.garde
+      await synchroEspace(sb, e.espace, dossierEspace, etat, force, garde)
     } catch (err) {
       echec = echec ?? err
       const msg = err instanceof Error ? err.message : String(err)

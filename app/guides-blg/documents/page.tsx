@@ -223,7 +223,13 @@ function DocumentsContenu() {
   return (
     <div style={s.page}>
       <div style={s.header}>
-        <div style={{ ...s.headIcon, background: `linear-gradient(160deg, ${c1}, ${c2})` }}>{icone}</div>
+        {espaceId === 'antiseches' ? (
+          // Logo « Antisèche BLG » (dossier OneDrive Antisèche, 21/12/2026)
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src="/antiseches-logo.svg" alt="Antisèche BLG" style={{ height: 64, width: 'auto', background: '#ffffff', borderRadius: 14, padding: '4px 10px', flexShrink: 0 }} />
+        ) : (
+          <div style={{ ...s.headIcon, background: `linear-gradient(160deg, ${c1}, ${c2})` }}>{icone}</div>
+        )}
         <div style={{ flex: 1, minWidth: 220 }}>
           <h1 style={s.title}>{titre}</h1>
           <p style={s.subtitle}>
@@ -249,7 +255,7 @@ function DocumentsContenu() {
       )}
 
       {docOuvert ? (
-        <Lecteur doc={docOuvert} onRetour={() => aller({ doc: null })} />
+        <Lecteur doc={docOuvert} onRetour={() => (docs.length === 1 ? router.push('/guides-blg') : aller({ doc: null }))} />
       ) : (
         <>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginBottom: 12 }}>
@@ -269,7 +275,7 @@ function DocumentsContenu() {
 
           {!q && (
             <div style={s.crumbs}>
-              <button type="button" style={dossier ? s.crumb : s.crumbCurrent} onClick={() => aller({ dossier: '' })}>{icone} {titre}</button>
+              <button type="button" style={dossier ? s.crumb : s.crumbCurrent} onClick={() => aller({ dossier: '' })}>{espaceId === 'antiseches' ? '📌' : icone} {titre}</button>
               {morceaux.map((m, i) => {
                 const chemin = morceaux.slice(0, i + 1).join('/')
                 const dernier = i === morceaux.length - 1

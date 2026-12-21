@@ -165,6 +165,9 @@ const s = themed({
   loading: { padding: 40, textAlign: 'center', color: '#78817D', fontSize: 14 },
 })
 
+/** Logo des anti-sèches (fichier « Logo Antiseche BLG final.svg » du dossier Antisèche, 21/12/2026). */
+const ANTISECHES_ICONE = '/antiseches-icone.svg'
+
 const BLOCS: { id: 'antiseches' | 'modop' | 'formation' | 'quiz'; titre: string; icone: string; resume: string }[] = [
   { id: 'antiseches', titre: 'Anti-sèches', icone: '📌', resume: 'Fiches mémo' },
   { id: 'modop', titre: 'Modop', icone: '📘', resume: 'Modes opératoires pas à pas' },
@@ -204,7 +207,14 @@ function CarteEspace({ etat, id, iconeDefaut, gestion, loading, onOpen }: { etat
       onMouseEnter={(e) => (e.currentTarget.style.borderColor = tc('#A6A181'))}
       onMouseLeave={(e) => (e.currentTarget.style.borderColor = tc('rgba(255,255,255,0.10)'))}
     >
-      <span style={{ ...s.carteBlocIcon, background: `linear-gradient(160deg, ${c1}, ${c2})` }}>{etat?.icone || iconeDefaut}</span>
+      <span style={{ ...s.carteBlocIcon, background: `linear-gradient(160deg, ${c1}, ${c2})` }}>
+        {id === 'antiseches' ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={ANTISECHES_ICONE} alt="" style={{ width: 46, height: 46, display: 'block' }} />
+        ) : (
+          etat?.icone || iconeDefaut
+        )}
+      </span>
       <span style={{ minWidth: 0, flex: 1 }}>
         <span style={{ ...s.resultTitle, display: 'block' }}>{etat?.titre ?? id}{etat && !etat.actif ? ' — masqué' : ''}</span>
         <span style={{ ...s.resultMeta, display: 'block' }}>
@@ -252,6 +262,7 @@ function GuidesBlgContent() {
   const [indexation, setIndexation] = useState(false)
   const [formation, setFormation] = useState<FormationEtat | null>(null)
   const [espaces, setEspaces] = useState<Map<string, EspaceEtat>>(new Map())
+  const [quizUnique, setQuizUnique] = useState<string | null>(null)
   const fileInput = useRef<HTMLInputElement | null>(null)
   const enCours = useRef<Set<string>>(new Set())
 
@@ -270,15 +281,19 @@ function GuidesBlgContent() {
   useEffect(() => {
     let active = true
     void (async () => {
-      const [{ data, error: err }, droit, form, esp] = await Promise.all([
+      const [{ data, error: err }, droit, form, esp, quiz] = await Promise.all([
         supabase.from('guides_blg').select('*').order('ordre', { ascending: true }).order('titre', { ascending: true }),
         supabase.rpc('peut_gerer_guides_blg'),
         supabase.from('guides_blg_formation_etat').select('titre, icone, actif, nb_fichiers, nb_dossiers, verifie_at').eq('id', 1).maybeSingle(),
         supabase.from('guides_blg_espaces').select('espace, titre, sous_titre, icone, actif, nb_fichiers, nb_dossiers, verifie_at'),
+        supabase.from('guides_blg_espaces_fichiers').select('chemin').eq('espace', 'quiz').limit(2),
       ])
       if (!active) return
       setFormation((form.data as FormationEtat | null) ?? null)
       setEspaces(new Map(((esp.data ?? []) as EspaceEtat[]).map((e) => [e.espace, e])))
+      // Un seul quiz publié : le pavé l'ouvre directement.
+      const qz = (quiz.data ?? []) as { chemin: string }[]
+      setQuizUnique(qz.length === 1 ? qz[0].chemin : null)
       if (err) setError(`Lecture des guides : ${err.message}`)
       setGuides(((data ?? []) as GuideRow[]).map((g) => ({ ...g, sommaire: Array.isArray(g.sommaire) ? g.sommaire : [] })))
       setGestion(Boolean(droit.data))
@@ -654,7 +669,15 @@ function GuidesBlgContent() {
             >
               <span style={s.blocNavNum}>{i + 1}</span>
               <span style={{ minWidth: 0 }}>
-                <span style={{ ...s.blocNavTitre, display: 'block' }}>{b.icone} {b.titre}</span>
+                <span style={{ ...s.blocNavTitre, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  {b.id === 'antiseches' ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={ANTISECHES_ICONE} alt="" style={{ width: 22, height: 22, display: 'block' }} />
+                  ) : (
+                    b.icone
+                  )}{' '}
+                  {b.titre}
+                </span>
                 <span style={{ ...s.blocNavSub, display: 'block' }}>{b.resume}</span>
               </span>
             </button>
@@ -814,7 +837,7 @@ function GuidesBlgContent() {
 
       {/* 4 — Quiz (dossier OneDrive « Quiz », tous documents) */}
       <BlocEntete id="quiz" numero={4} titre={espaces.get('quiz')?.titre ?? 'Quiz'} sousTitre={espaces.get('quiz')?.sous_titre ?? 'Testez vos connaissances BLG'}>
-        <CarteEspace etat={espaces.get('quiz') ?? null} id="quiz" iconeDefaut="❓" gestion={gestion} loading={loading} onOpen={() => router.push('/guides-blg/documents?espace=quiz')} />
+        <CarteEspace etat={espaces.get('quiz') ?? null} id="quiz" iconeDefaut="❓" gestion={gestion} loading={loading} onOpen={() => router.push(quizUnique ? `/guides-blg/documents?espace=quiz&doc=${encodeURIComponent(quizUnique)}` : '/guides-blg/documents?espace=quiz')} />
       </BlocEntete>
 
       {/* Dépôt (administrateurs) */}
