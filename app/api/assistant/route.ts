@@ -28,6 +28,9 @@ import { OUTILS, executerOutil, promptSysteme, sommaireMemoire, synchroniserMemo
 export const runtime = 'nodejs'
 export const maxDuration = 300
 
+// lignes de chaque tableau final enregistrées avec la conversation (rechargement depuis l'historique)
+const LIGNES_HISTORIQUE_MAX = 500
+
 const MODELE = process.env.ASSISTANT_MODEL || 'claude-opus-5-5' // mode « Approfondi »
 const MODELE_RAPIDE = process.env.ASSISTANT_MODEL_RAPIDE || 'claude-sonnet-5-5' // mode « Rapide »
 const MODELE_LEGER = process.env.ASSISTANT_MODEL_LEGER || 'claude-haiku-5-5' // mode « Léger » (défaut depuis le 19/12/2026)
@@ -313,6 +316,11 @@ export async function POST(req: NextRequest) {
               erreur: Boolean(r.estErreur),
               nb_lignes: r.tableau?.nb_lignes,
               final: appel.name === 'requete_sql' && entree.resultat_final !== false && !r.estErreur,
+              // tableau des requêtes finales conservé (plafonné) pour le réafficher quand on rouvre la conversation
+              tableau:
+                appel.name === 'requete_sql' && entree.resultat_final !== false && !r.estErreur && r.tableau
+                  ? { ...r.tableau, lignes: r.tableau.lignes.slice(0, LIGNES_HISTORIQUE_MAX), tronque: r.tableau.tronque || r.tableau.lignes.length > LIGNES_HISTORIQUE_MAX }
+                  : undefined,
             })
             return { type: 'tool_result', tool_use_id: appel.id, content: r.pourModele, is_error: r.estErreur || undefined }
           })

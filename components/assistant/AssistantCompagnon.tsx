@@ -898,14 +898,14 @@ const CSS = `
 .ast-panneau.grand{width:min(1480px,calc(100vw - 48px));height:calc(100vh - 48px);right:24px;bottom:24px;border-radius:22px}
 .ast-fond{position:fixed;inset:0;z-index:69;background:rgba(5,8,15,.55)}
 .ast-corps{flex:1;min-height:0;display:flex}
-.ast-centre{flex:1;min-width:0;display:flex;flex-direction:column}
-.ast-panneau.grand .ast-corps{display:grid;grid-template-columns:250px minmax(0,1fr) minmax(380px,40%)}
+.ast-centre{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
+.ast-panneau.grand .ast-corps{display:grid;grid-template-columns:250px minmax(0,1fr) minmax(380px,40%);grid-template-rows:minmax(0,1fr)}
 .ast-panneau.grand .ast-liste{padding:20px 26px;gap:16px}
 .ast-panneau.grand .ast-msg-assistant,.ast-panneau.grand .ast-msg-user{font-size:14px}
 .ast-cote{border-right:1px solid rgba(166,161,129,.18);padding:14px;display:flex;flex-direction:column;gap:10px;min-height:0}
 .ast-nouvelle{height:40px;border-radius:10px;border:none;background:#7A5EA8;color:#fff;font-weight:600;font-size:13px;cursor:pointer;flex:none}
 .ast-nouvelle:hover{background:#8B70BA}
-.ast-cote-liste{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:12px}
+.ast-cote-liste{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:12px}
 .ast-cote-groupe{display:flex;flex-direction:column;gap:2px}
 .ast-cote-titre{font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:#A6A181;margin:2px 0 4px}
 .ast-cote-item{text-align:left;padding:8px 10px;border-radius:9px;border:none;background:transparent;color:#D9D4BC;font-size:13px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -935,7 +935,7 @@ const CSS = `
 .ast-tete-actions button:hover,.ast-tete-actions button.actif{background:rgba(245,243,236,.16)}
 .ast-alerte{margin:10px 14px 0;padding:9px 12px;border-radius:10px;background:rgba(193,104,60,.18);border:1px solid rgba(193,104,60,.45);font-size:12.5px;line-height:1.45}
 .ast-alerte code{font-family:'IBM Plex Mono',monospace;font-size:11.5px}
-.ast-liste{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:12px}
+.ast-liste{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:14px;display:flex;flex-direction:column;gap:12px}
 .ast-accueil{margin:auto 0;display:flex;flex-direction:column;gap:10px}
 .ast-accueil-titre{font-family:'Space Grotesk',system-ui,sans-serif;font-size:20px;font-weight:600}
 .ast-accueil-texte{font-size:13px;line-height:1.5;color:rgba(245,243,236,.72)}
