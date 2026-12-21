@@ -49,6 +49,9 @@ export type BlTransport = {
   refs_dim_corrigees: string | null
   cdc_refs: string | null
   tags: string[]
+  /** 21/12/2026 : tags BLG d'origine quand un tag transport a été saisi dans le compagnon. */
+  tags_blg?: string[]
+  tag_manuel?: string
   agence: string | null
   representant: string | null
   contact_nom: string | null
@@ -86,6 +89,9 @@ export type ParamsTransport = {
   affretement_palette: number
   nb_porteurs_max: number
   jours_historique: number
+  semi_cout_fixe: number
+  semi_cout_km: number
+  semi_longueur_m: number
 }
 
 export const PARAMS_DEFAUT: ParamsTransport = {
@@ -108,6 +114,48 @@ export const PARAMS_DEFAUT: ParamsTransport = {
   affretement_palette: 35,
   nb_porteurs_max: 1,
   jours_historique: 60,
+  semi_cout_fixe: 150,
+  semi_cout_km: 1.6,
+  semi_longueur_m: 13.6,
+}
+
+// ------------------------------------------------- Départs par tag (21/12/2026) ----
+/** Paramétrage d'un tag : point de départ de ses tournées. */
+export type TagDepartRow = { tag: string; libelle: string; adresse: string | null; relais: boolean; actif: boolean; ordre: number }
+
+/**
+ * Point de départ d'un groupe de tournées.
+ *   - direct (GEZE) : les tournées partent du dépôt des BL (FMS) ;
+ *   - relais (GTA → Angoulême, GTB → Saint-Loubès) : la marchandise y est
+ *     approchée depuis FMS en semi complet, les tournées partent du relais.
+ * Un client sorti d'une tournée part toujours en affrètement depuis FMS.
+ */
+export type Depart = {
+  code: string            // tag paramétré, ou « FMS » par défaut
+  libelle: string
+  adresse: string
+  pt: LatLng              // départ des tournées
+  fms: LatLng             // départ des affrètements
+  relais: boolean
+  km_approche: number     // FMS → relais (aller)
+  cout_approche_m: number // coût du semi d'approche réparti au mètre de plancher
+}
+
+export function departDirect(fms: LatLng, libelle: string, adresse: string, code = 'FMS'): Depart {
+  return { code, libelle, adresse, pt: fms, fms, relais: false, km_approche: 0, cout_approche_m: 0 }
+}
+
+export function departRelais(code: string, libelle: string, adresse: string, pt: LatLng, fms: LatLng, p: ParamsTransport): Depart {
+  const km = routeKm(fms, pt, p)
+  const coutSemi = p.semi_cout_fixe + km * p.semi_cout_km
+  return { code, libelle, adresse, pt, fms, relais: true, km_approche: round(km, 0), cout_approche_m: round(coutSemi / Math.max(1, p.semi_longueur_m), 2) }
+}
+
+/** Tag paramétré d'un BL (premier tag ayant un départ actif). */
+export function tagDepart(tags: string[] | null | undefined, departs: TagDepartRow[]): TagDepartRow | null {
+  const actifs = departs.filter((d) => d.actif).sort((a, b) => a.ordre - b.ordre)
+  const t = new Set((tags || []).map((x) => x.toUpperCase()))
+  return actifs.find((d) => t.has(d.tag.toUpperCase())) || null
 }
 
 export type LatLng = { lat: number; lng: number }
@@ -287,11 +335,13 @@ export type TourneePlan = {
   polyline?: string | null
   alertes: string[]
   cout_estime: number
+  cout_approche?: number
 }
 
 export type GroupePlan = {
   cle: string
   groupe: string
+  depart: Depart
   date_livraison: string
   tournees: TourneePlan[]
   affretements: ArretPlan[]
@@ -366,7 +416,7 @@ export function ordonner(arrets: ArretPlan[], depot: LatLng): ArretPlan[] {
 }
 
 /** Recalcule km / temps / charge d'une tournée sur estimation (vol d'oiseau × coef). */
-export function evaluer(t: Omit<TourneePlan, 'km' | 'duree_route_min' | 'metrage' | 'poids_kg' | 'volume_m3' | 'palettes' | 'alertes' | 'cout_estime' | 'calcul_source'> & Partial<TourneePlan>, depot: LatLng, p: ParamsTransport): TourneePlan {
+export function evaluer(t: Omit<TourneePlan, 'km' | 'duree_route_min' | 'metrage' | 'poids_kg' | 'volume_m3' | 'palettes' | 'alertes' | 'cout_estime' | 'calcul_source'> & Partial<TourneePlan>, depot: LatLng, p: ParamsTransport, coutApprocheM = 0): TourneePlan {
   let km = 0
   let cur = depot
   const arrets = t.arrets.map((a) => {
@@ -393,8 +443,14 @@ export function evaluer(t: Omit<TourneePlan, 'km' | 'duree_route_min' | 'metrage
     cout_estime: 0,
   }
   res.alertes = alertesTournee(res, p)
-  res.cout_estime = round(p.cout_tournee_fixe + res.km * p.cout_tournee_km, 0)
+  res.cout_approche = round(res.metrage * coutApprocheM, 0)
+  res.cout_estime = coutTournee(res, p, coutApprocheM)
   return res
+}
+
+/** Coût d'une tournée : porteur (fixe + km) + part du semi d'approche si départ relais. */
+export function coutTournee(t: Pick<TourneePlan, 'km' | 'metrage'>, p: ParamsTransport, coutApprocheM = 0) {
+  return round(p.cout_tournee_fixe + t.km * p.cout_tournee_km + t.metrage * coutApprocheM, 0)
 }
 
 export function alertesTournee(t: Pick<TourneePlan, 'km' | 'duree_route_min' | 'metrage' | 'poids_kg' | 'volume_m3'>, p: ParamsTransport) {
@@ -412,16 +468,21 @@ export function alertesTournee(t: Pick<TourneePlan, 'km' | 'duree_route_min' | '
  * + part du coût fixe du porteur au prorata de son métrage.
  * Gain à l'affréter = pénalité − prix de l'affrètement.
  */
-export function scoresSortie(t: TourneePlan, depot: LatLng, p: ParamsTransport) {
+export function scoresSortie(t: TourneePlan, depart: Depart, p: ParamsTransport) {
+  const depot = depart.pt
   const pts = [depot, ...t.arrets.map(pt), depot]
   return t.arrets.map((a, i) => {
     const prev = pts[i]
     const next = pts[i + 2]
     const kmEvites = routeKm(prev, pt(a), p) + routeKm(pt(a), next, p) - routeKm(prev, next, p)
     const partFixe = (a.metrage / p.plancher_longueur_m) * p.cout_tournee_fixe
-    const cout = kmEvites * p.cout_tournee_km + partFixe
-    const prix = prixAffretement(a, depot, p)
-    return { index: i, kmEvites: round(kmEvites, 1), cout: round(cout, 0), prix, gain: round(cout - prix, 0) }
+    const partSemi = a.metrage * depart.cout_approche_m
+    const cout = kmEvites * p.cout_tournee_km + partFixe + partSemi
+    // Coût réellement évité si le client sort : détour + sa place dans le semi
+    // d'approche (la tournée entière s'il est seul).
+    const marginal = t.arrets.length === 1 ? t.cout_estime : kmEvites * p.cout_tournee_km + partSemi
+    const prix = prixAffretement(a, depart.fms, p)
+    return { index: i, kmEvites: round(kmEvites, 1), partSemi: round(partSemi, 0), cout: round(cout, 0), marginal: round(marginal, 0), prix, gain: round(cout - prix, 0) }
   })
 }
 
@@ -432,8 +493,8 @@ export function scoresSortie(t: TourneePlan, depot: LatLng, p: ParamsTransport) 
  * volume, le plus contraignant) si la charge dépasse — rapportée au prix de
  * son affrètement. On sort celui dont le rapport pénalité / prix est le plus fort.
  */
-export function choisirSortie(t: TourneePlan, depot: LatLng, p: ParamsTransport) {
-  const sc = scoresSortie(t, depot, p)
+export function choisirSortie(t: TourneePlan, depart: Depart, p: ParamsTransport) {
+  const sc = scoresSortie(t, depart, p)
   const depKm = t.km > p.km_max || t.duree_route_min > p.duree_route_max_min
   const depCharge = t.metrage > p.plancher_longueur_m || t.poids_kg > p.charge_utile_kg || t.volume_m3 > p.volume_utile_m3
   let best = sc[0]
@@ -442,6 +503,7 @@ export function choisirSortie(t: TourneePlan, depot: LatLng, p: ParamsTransport)
     const a = t.arrets[s.index]
     let pen = 0
     if (depKm) pen += s.kmEvites * p.cout_tournee_km
+    pen += s.partSemi
     if (depCharge) pen += Math.max(a.metrage / p.plancher_longueur_m, a.poids_kg / p.charge_utile_kg, a.volume_m3 / p.volume_utile_m3) * p.cout_tournee_fixe
     if (!depKm && !depCharge) pen = s.cout
     const ratio = pen / Math.max(1, s.prix)
@@ -475,13 +537,15 @@ function balayage(arrets: ArretPlan[], depot: LatLng, k: number): ArretPlan[][] 
  *      (pénalité dans la tournée − prix d'affrètement) est le plus élevé.
  *   Un BL qui dépasse à lui seul la capacité d'un porteur part en affrètement.
  */
-export function proposerGroupe(cle: string, groupe: string, date: string, bls: BlTransport[], depot: LatLng, p: ParamsTransport): GroupePlan {
+export function proposerGroupe(cle: string, groupe: string, date: string, bls: BlTransport[], depart: Depart, p: ParamsTransport): GroupePlan {
+  const depot = depart.pt
+  const cam = depart.cout_approche_m
   const arrets = bls.map((b) => versArret(b, p))
   const nonGeo = arrets.filter((a) => a.lat == null || a.lng == null)
   const geo = arrets.filter((a) => a.lat != null && a.lng != null)
   const affretements: ArretPlan[] = []
   const horsGabarit = geo.filter((a) => a.metrage > p.plancher_longueur_m || a.poids_kg > p.charge_utile_kg || a.volume_m3 > p.volume_utile_m3)
-  horsGabarit.forEach((a) => affretements.push({ ...a, prix_affretement: prixAffretement(a, depot, p), raison_affretement: 'Dépasse à lui seul la capacité d’un porteur' }))
+  horsGabarit.forEach((a) => affretements.push({ ...a, prix_affretement: prixAffretement(a, depart.fms, p), raison_affretement: 'Dépasse à lui seul la capacité d’un porteur' }))
   const candidats = geo.filter((a) => !horsGabarit.includes(a))
 
   const totalMetrage = candidats.reduce((s, a) => s + a.metrage, 0)
@@ -490,26 +554,46 @@ export function proposerGroupe(cle: string, groupe: string, date: string, bls: B
 
   const tournees: TourneePlan[] = []
   paquets.forEach((paquet, idx) => {
-    let t = evaluer({ cle: `${cle}#${idx + 1}`, groupe, date_livraison: date, arrets: ordonner(paquet, depot) }, depot, p)
+    let t = evaluer({ cle: `${cle}#${idx + 1}`, groupe, date_livraison: date, arrets: ordonner(paquet, depot) }, depot, p, cam)
     let garde = 0
     while (t.alertes.length && t.arrets.length > 0 && garde < 200) {
       garde += 1
-      const pire = choisirSortie(t, depot, p)
+      const pire = choisirSortie(t, depart, p)
       const a = t.arrets[pire.index]
       affretements.push({
         ...a,
         prix_affretement: pire.prix,
         cout_dans_tournee: pire.cout,
         gain_affretement: pire.gain,
-        raison_affretement: `Pénalise la tournée de ${fmtNb(pire.cout)} € (${fmtNb(pire.kmEvites)} km + ${fmtNb(a.metrage, 2)} m) pour ${fmtNb(pire.prix)} € d’affrètement — ${t.alertes.join(', ')}`,
+        raison_affretement: `Pénalise la tournée de ${fmtNb(pire.cout)} € (${fmtNb(pire.kmEvites)} km + ${fmtNb(a.metrage, 2)} m${depart.relais ? ` dont ${fmtNb(pire.partSemi)} € de semi` : ''}) pour ${fmtNb(pire.prix)} € d’affrètement depuis FMS — ${t.alertes.join(', ')}`,
       })
       const reste = t.arrets.filter((_, i) => i !== pire.index)
-      t = evaluer({ ...t, arrets: ordonner(reste, depot) }, depot, p)
+      t = evaluer({ ...t, arrets: ordonner(reste, depot) }, depot, p, cam)
+    }
+    // Départ relais (GTA / GTB) : un client part en affrètement direct depuis
+    // FMS dès que c'est moins cher que de l'intégrer à la tournée du relais
+    // (détour + sa place dans le semi d'approche).
+    while (depart.relais && t.arrets.length > 0 && garde < 400) {
+      garde += 1
+      const sc = scoresSortie(t, depart, p)
+      const best = sc.reduce((b, x) => (x.marginal - x.prix > b.marginal - b.prix ? x : b), sc[0])
+      if (!best || best.marginal - best.prix <= 0) break
+      const a = t.arrets[best.index]
+      affretements.push({
+        ...a,
+        prix_affretement: best.prix,
+        cout_dans_tournee: best.marginal,
+        gain_affretement: round(best.marginal - best.prix, 0),
+        raison_affretement: t.arrets.length === 1
+          ? `Seul client de la tournée ${depart.libelle} : ${fmtNb(best.marginal)} € (porteur + semi) contre ${fmtNb(best.prix)} € d’affrètement depuis FMS`
+          : `Intégré au départ de ${depart.libelle} : ${fmtNb(best.marginal)} € (détour ${fmtNb(best.kmEvites)} km + ${fmtNb(best.partSemi)} € de semi) contre ${fmtNb(best.prix)} € d’affrètement depuis FMS`,
+      })
+      t = evaluer({ ...t, arrets: ordonner(t.arrets.filter((_, i) => i !== best.index), depot) }, depot, p, cam)
     }
     if (t.arrets.length) tournees.push(t)
   })
 
-  return { cle, groupe, date_livraison: date, tournees, affretements, non_geocodes: nonGeo }
+  return { cle, groupe, depart, date_livraison: date, tournees, affretements, non_geocodes: nonGeo }
 }
 
 export type RegroupementCle = 'tag' | 'agence' | 'departement' | 'aucun'
