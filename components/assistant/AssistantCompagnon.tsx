@@ -65,6 +65,7 @@ const SUGGESTIONS = [
   'CA facturé du mois en cours par agence, comparé au même mois l’an dernier',
   'Quelles références sont en rupture avec des commandes clients ouvertes ?',
   'Où en sont les containers CONT Hitachi attendus ?',
+  'Évolution de nos ventes R/R en 2026 par rapport à 2025, comparée au marché français',
   'Liste des devis de plus de 10 000 € créés cette semaine non transformés',
   'Explique-moi la règle de calcul de l’encours client',
 ]
@@ -472,6 +473,10 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
               majDernier((m) => ({ ...m, contenu: m.contenu + String(evt.d || '') }))
               if (lire) voix.ajouterTexte(String(evt.d || ''))
               break
+            case 'sources':
+              // liens des pages internet utilisées : affichés, pas lus à voix haute
+              majDernier((m) => ({ ...m, contenu: m.contenu + String(evt.d || '') }))
+              break
             case 'outil_debut':
               majDernier((m) => ({
                 ...m,
@@ -686,7 +691,7 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
                   <div className="ast-accueil">
                     <div className="ast-accueil-titre">Bonjour, que voulez-vous savoir ?</div>
                     <div className="ast-accueil-texte">
-                      Je lis les données du compagnon (SAGE, BLG, stocks, commandes, CA…) et la mémoire des règles CEGECLIM. Je vous montre les requêtes que je lance et vous pouvez exporter chaque résultat en Excel.
+                      Je lis les données du compagnon (SAGE, BLG, stocks, commandes, CA…) et la mémoire des règles CEGECLIM, et je cherche sur internet les données du marché. Je vous montre les requêtes que je lance et vous pouvez exporter chaque résultat en Excel.
                     </div>
                     <div className="ast-suggestions">
                       {SUGGESTIONS.map((s) => (
@@ -730,7 +735,7 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
                       ) : m.enCours ? (
                         <div className="ast-attente">
                           <div className="ast-points"><span /><span /><span /></div>
-                          <span>{m.etapes.length ? 'Je consulte les données…' : 'Je réfléchis…'}</span>
+                          <span>{m.etapes.some((e) => e.enCours && e.nom.startsWith('web_')) ? 'Je cherche sur internet…' : m.etapes.length ? 'Je consulte les données…' : 'Je réfléchis…'}</span>
                         </div>
                       ) : null}
                       {m.erreur && <div className="ast-erreur">⚠ {m.erreur}</div>}

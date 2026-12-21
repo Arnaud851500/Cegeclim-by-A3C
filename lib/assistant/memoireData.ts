@@ -3,7 +3,7 @@
 
 export type FicheMemoire = { slug: string; titre: string; description: string; aliases: string[]; contenu: string }
 
-export const MEMOIRE_EMPREINTE = "fa2a7135b6d6b72b"
+export const MEMOIRE_EMPREINTE = "cf339ddcdd28e93b"
 
 export const MEMOIRE_FICHES: FicheMemoire[] = [
   {
@@ -53,7 +53,7 @@ export const MEMOIRE_FICHES: FicheMemoire[] = [
       "mémoire compagnon",
       "API Claude compagnon"
     ],
-    "contenu": "- Assistant Claude dans le compagnon via l'API Anthropic, d'abord en écrit, la voix ensuite ; même pertinence que les conversations d'Arnaud avec Claude\n- Mémoire collective = ces fiches (table assistant_memoire), exportées de la mémoire Claude d'Arnaud en ne gardant que les sujets CEGECLIM ; mises à jour tant qu'Arnaud continue de travailler directement avec Claude\n- Accès depuis l'écran d'accueil, réservé dans un premier temps à Arnaud\n- 18/12/2026 : les appels IA « texte » des routes historiques (atelier-ai, résumé vocal, voice-report, atelier-ai-db, actualités, contrôle des pièces CEE, Quand puis-je livrer photo, transferts, tarifs, inventaire) passent par lib/ai/claudeCompat.ts (fetchIA) : API Claude dès que ANTHROPIC_API_KEY est posée sur Vercel, OpenAI sinon ; OpenAI reste pour la retranscription (audio/transcriptions) et la synthèse vocale (audio/speech)\n- Modèles : assistant = ASSISTANT_MODEL (défaut claude-opus-5-5) ; routes migrées = CLAUDE_COMPAT_MODEL (défaut claude-sonnet-5-5)\n- Mise à jour de la mémoire : fiches assistant/memoire/*.md du dépôt, puis node scripts/build-assistant-memoire.mjs et push ; synchronisation automatique de la table assistant_memoire au premier appel"
+    "contenu": "- Assistant Claude dans le compagnon via l'API Anthropic, d'abord en écrit, la voix ensuite ; même pertinence que les conversations d'Arnaud avec Claude\n- Mémoire collective = ces fiches (table assistant_memoire), exportées de la mémoire Claude d'Arnaud en ne gardant que les sujets CEGECLIM ; mises à jour tant qu'Arnaud continue de travailler directement avec Claude\n- Accès depuis l'écran d'accueil, réservé dans un premier temps à Arnaud\n- 18/12/2026 : les appels IA « texte » des routes historiques (atelier-ai, résumé vocal, voice-report, atelier-ai-db, actualités, contrôle des pièces CEE, Quand puis-je livrer photo, transferts, tarifs, inventaire) passent par lib/ai/claudeCompat.ts (fetchIA) : API Claude dès que ANTHROPIC_API_KEY est posée sur Vercel, OpenAI sinon ; OpenAI reste pour la retranscription (audio/transcriptions) et la synthèse vocale (audio/speech)\n- Modèles : assistant = ASSISTANT_MODEL (défaut claude-opus-5-5) ; routes migrées = CLAUDE_COMPAT_MODEL (défaut claude-sonnet-5-5)\n- Mise à jour de la mémoire : fiches assistant/memoire/*.md du dépôt, puis node scripts/build-assistant-memoire.mjs et push ; synchronisation automatique de la table assistant_memoire au premier appel\n- 21/12/2026 : l'assistant cherche aussi sur internet (web_search / web_fetch de l'API Claude, 10 $ les 1 000 recherches) pour comparer CEGECLIM au marché ; sources affichées sous la réponse ; aucune donnée interne dans les recherches ; coupure par ASSISTANT_WEB=0 sur Vercel"
   },
   {
     "slug": "calcul-besoin-appro",

@@ -8,10 +8,14 @@
 //          {t:'texte', d}                         morceau de réponse
 //          {t:'outil_debut', id, nom, titre, sql} outil lancé (requête, mémoire…)
 //          {t:'outil_fin', id, resume, erreur, tableau?}
+//          {t:'sources', d}                       liste des sources internet (ajoutée au texte, non lue à voix haute)
 //          {t:'fin', duree_ms, tokens_entree, tokens_sortie, cout_usd, modele}
 //          {t:'erreur', message}
 //        Boucle d'outils côté serveur (API Anthropic, modèle ASSISTANT_MODEL,
 //        défaut claude-opus-5-5). Données Supabase en lecture seule.
+//        21/12/2026 : recherche internet (web_search / web_fetch, exécutés par
+//        l'API Claude) pour les questions de marché ; sources citées sous la
+//        réponse. Coupure possible : variable ASSISTANT_WEB=0 sur Vercel.
 //
 // Sécurité : jeton de session Supabase (Authorization: Bearer, contrôlé aussi
 // par proxy.ts) + liste ASSISTANT_COMPTES_AUTORISES ; clé ANTHROPIC_API_KEY
@@ -23,7 +27,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { supabaseAdmin } from '@/lib/supabaseAdmin'
 import { peutUtiliserAssistant } from '@/lib/assistant/acces'
 import { journaliserIA } from '@/lib/ai/usage'
-import { OUTILS, executerOutil, promptSysteme, sommaireMemoire, synchroniserMemoire, schemaTablesCles, type ResultatOutil } from '@/lib/assistant/serveur'
+import { OUTILS, executerOutil, promptSysteme, sommaireMemoire, synchroniserMemoire, schemaTablesCles, outilsWeb, listeSources, COUT_RECHERCHE_WEB, type ResultatOutil, type SourceWeb } from '@/lib/assistant/serveur'
 
 export const runtime = 'nodejs'
 export const maxDuration = 300
@@ -201,7 +205,7 @@ export async function POST(req: NextRequest) {
         await synchroniserMemoire(supabaseAdmin, email).catch(() => null)
         const sommaire = await sommaireMemoire(supabaseAdmin)
         const schema = await schemaTablesCles(supabaseAdmin)
-        const systeme = promptSysteme(sommaire, email, schema, leger)
+        let avecWeb = process.env.ASSISTANT_WEB !== '0'
 
         // messages alternés user / assistant (deux messages de même rôle sont fusionnés)
         const messages: Anthropic.MessageParam[] = []
@@ -215,9 +219,11 @@ export async function POST(req: NextRequest) {
 
         // Cache de prompt glissant : un point de cache sur le dernier bloc du dernier message,
         // pour que chaque tour d'outils ne repaie pas tout le début de l'échange.
-        const avecCache = (liste: Anthropic.MessageParam[]): Anthropic.MessageParam[] =>
-          liste.map((m, i) => {
-            if (i !== liste.length - 1) return m
+        const avecCache = (liste: Anthropic.MessageParam[]): Anthropic.MessageParam[] => {
+          const dernierUtilisateur = liste.map((x) => x.role).lastIndexOf('user')
+          return liste.map((m, i) => {
+            // dernier message utilisateur : une réponse en pause (pause_turn) doit être renvoyée telle quelle
+            if (i !== dernierUtilisateur) return m
             const blocs: Anthropic.ContentBlockParam[] = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : [...m.content]
             const d = blocs.length - 1
             if (d >= 0 && (blocs[d].type === 'text' || blocs[d].type === 'tool_result')) {
@@ -225,13 +231,48 @@ export async function POST(req: NextRequest) {
             }
             return { ...m, content: blocs } as Anthropic.MessageParam
           })
+        }
+
+        // Internet : recherches en cours (le résultat peut arriver au tour suivant) et sources de la réponse
+        const appelsWeb = new Map<string, { nom: string; titre: string }>()
+        const pagesLues: SourceWeb[] = []
+        let citations: SourceWeb[] = []
+        const suivreWeb = (bloc: Anthropic.ContentBlock) => {
+          if (bloc.type === 'text') {
+            for (const c of bloc.citations || []) if (c.type === 'web_search_result_location') citations.push({ url: c.url, titre: c.title || '' })
+          } else if (bloc.type === 'server_tool_use') {
+            // texte écrit avant une recherche : provisoire, comme avant un outil interne
+            envoyer({ t: 'tour' })
+            texteFinal = ''
+            citations = []
+            const entree = (bloc.input || {}) as Record<string, unknown>
+            const titre = bloc.name === 'web_search' ? `Recherche internet : ${entree.query || ''}` : `Lecture de ${entree.url || 'page'}`
+            appelsWeb.set(bloc.id, { nom: bloc.name, titre })
+            envoyer({ t: 'outil_debut', id: bloc.id, nom: bloc.name, titre })
+          } else if (bloc.type === 'web_search_tool_result' || bloc.type === 'web_fetch_tool_result') {
+            const contenu = bloc.content
+            let resume = ''
+            let erreur = false
+            if (Array.isArray(contenu)) resume = `${contenu.length} résultat(s)`
+            else if (contenu.type === 'web_fetch_result') {
+              const titrePage = contenu.content.title || ''
+              pagesLues.push({ url: contenu.url, titre: titrePage })
+              resume = titrePage || contenu.url
+            } else {
+              resume = `indisponible (${contenu.error_code})`
+              erreur = true
+            }
+            envoyer({ t: 'outil_fin', id: bloc.tool_use_id, resume, erreur, final: false })
+            journalOutils.push({ ...appelsWeb.get(bloc.tool_use_id), resume, erreur, final: false })
+          }
+        }
 
         for (let tour = 0; tour < TOURS_OUTILS_MAX; tour++) {
           const stream = client.messages.stream({
             model: modele,
             max_tokens: 16000,
             system: [
-              { type: 'text', text: systeme, cache_control: { type: 'ephemeral' } },
+              { type: 'text', text: promptSysteme(sommaire, email, schema, leger, avecWeb), cache_control: { type: 'ephemeral' } },
               ...(corps?.oral
                 ? [
                     {
@@ -242,7 +283,7 @@ export async function POST(req: NextRequest) {
                   ]
                 : []),
             ],
-            tools: OUTILS,
+            tools: avecWeb ? [...OUTILS, ...outilsWeb(leger)] : OUTILS,
             ...(leger ? {} : { thinking: { type: 'adaptive' as const } }),
             messages: avecCache(messages),
           })
@@ -250,11 +291,25 @@ export async function POST(req: NextRequest) {
           // un texte écrit avant un tour d'outils est provisoire et effacé à l'écran.
           envoyer({ t: 'tour' })
           texteFinal = ''
+          citations = []
+          stream.on('contentBlock', suivreWeb)
           stream.on('text', (delta: string) => {
             texteFinal += delta
             envoyer({ t: 'texte', d: delta })
           })
-          const reponse = await stream.finalMessage()
+          let reponse: Anthropic.Message
+          try {
+            reponse = await stream.finalMessage()
+          } catch (e) {
+            // recherche internet désactivée dans la Console Anthropic : l'assistant continue sans elle
+            if (avecWeb && tour === 0 && e instanceof Anthropic.BadRequestError && /web[ _]?(search|fetch)/i.test(e.message)) {
+              console.warn('[assistant] recherche internet refusée par l’API, reprise sans :', e.message)
+              avecWeb = false
+              tour--
+              continue
+            }
+            throw e
+          }
           const u = reponse.usage
           const entree = u?.input_tokens || 0
           const lecture = u?.cache_read_input_tokens || 0
@@ -266,11 +321,22 @@ export async function POST(req: NextRequest) {
           tokensSortie += sortie
           const t = TARIFS[modele]
           if (t) coutUsd += (entree * t[0] + sortie * t[1] + lecture * t[2] + ecriture * t[3]) / 1e6
+          coutUsd += (u?.server_tool_use?.web_search_requests || 0) * COUT_RECHERCHE_WEB
 
           const appels = reponse.content.filter((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use')
           messages.push({ role: 'assistant', content: reponse.content })
+          const limiteAtteinte = () => {
+            if (tour !== TOURS_OUTILS_MAX - 1) return
+            const fin = "\n\n_(J'ai atteint le nombre maximum d'étapes pour cette question : reformulez ou précisez pour que je poursuive.)_"
+            texteFinal += fin
+            envoyer({ t: 'texte', d: fin })
+          }
+          // recherche internet longue mise en pause par l'API : on renvoie la réponse telle quelle pour qu'elle reprenne
+          if (reponse.stop_reason === 'pause_turn') {
+            limiteAtteinte()
+            continue
+          }
           if (reponse.stop_reason !== 'tool_use' || appels.length === 0) break
-
 
           const titreOutil = (nom: string, entree: Record<string, unknown>) =>
             nom === 'requete_sql' || nom === 'graphique'
@@ -327,12 +393,13 @@ export async function POST(req: NextRequest) {
             return { type: 'tool_result', tool_use_id: appel.id, content: r.pourModele, is_error: r.estErreur || undefined }
           })
           messages.push({ role: 'user', content: resultats })
+          limiteAtteinte()
+        }
 
-          if (tour === TOURS_OUTILS_MAX - 1) {
-            const fin = "\n\n_(J'ai atteint le nombre maximum d'étapes pour cette question : reformulez ou précisez pour que je poursuive.)_"
-            texteFinal += fin
-            envoyer({ t: 'texte', d: fin })
-          }
+        const sources = texteFinal.trim() ? listeSources([...citations, ...pagesLues]) : ''
+        if (sources) {
+          texteFinal += sources
+          envoyer({ t: 'sources', d: sources })
         }
 
         const duree = Date.now() - debut
