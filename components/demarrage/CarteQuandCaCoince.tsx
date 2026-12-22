@@ -13,6 +13,11 @@
  * demarrage_carte_telephones ; les éditeurs (demarrage_carte_peut_modifier :
  * Arnaud V., Laure V., Marie-Laure B., Emilie M.) les modifient via
  * « Modifier les numéros » ou en cliquant sur un numéro de la carte.
+ * ÉVOLUTION (22/12/2026) : proposition B retenue par Arnaud — polices droites
+ * (Space Grotesk / IBM Plex Sans, plus d'écriture manuscrite), un encadré par
+ * agence, marches sans numéros. Référent ET téléphone saisis par agence
+ * (demarrage_carte_referents) via « Modifier les référents » ou un clic sur
+ * l'encadré d'une agence.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -22,32 +27,36 @@ import { supabase } from '@/lib/supabaseClient'
 import {
   CARTE_HAUTEUR,
   CARTE_LARGEUR,
-  INTERLOCUTEURS,
+  AGENCES_CARTE,
   LIEN_TICKET,
+  ORDRE_ANNUAIRE,
   construireCarteQuandCaCoince,
-  type TelephonesCarte,
+  type ReferentsCarte,
   soulignerInterlocuteurs,
 } from '@/lib/demarrageCarte'
 
 const MARRON = '#8A4B14'
 
-export default function CarteQuandCaCoince({ classePolice }: { classePolice: string }) {
+/** Référent de la carte d'origine, quand rien n'est saisi pour l'agence. */
+const REFERENT_CARTE = Object.fromEntries(AGENCES_CARTE.map((a) => [a.c, a.r]))
+
+export default function CarteQuandCaCoince() {
   const { rights } = useAccess()
   const svgRef = useRef<SVGSVGElement>(null)
   const cadreRef = useRef<HTMLDivElement>(null)
-  const [tels, setTels] = useState<TelephonesCarte>({})
+  const [refs, setRefs] = useState<ReferentsCarte>({})
   const [editeur, setEditeur] = useState(false)
-  const [saisie, setSaisie] = useState<TelephonesCarte | null>(null)
+  const [saisie, setSaisie] = useState<ReferentsCarte | null>(null)
   const [focus, setFocus] = useState<string | null>(null)
   const [enregistrement, setEnregistrement] = useState(false)
   const [erreur, setErreur] = useState<string | null>(null)
-  const contenu = useMemo(() => construireCarteQuandCaCoince(tels), [tels])
+  const contenu = useMemo(() => construireCarteQuandCaCoince(refs), [refs])
 
   const charger = useCallback(async () => {
-    const { data } = await supabase.from('demarrage_carte_telephones').select('interlocuteur, telephone')
-    const t: TelephonesCarte = {}
-    for (const l of (data ?? []) as Array<{ interlocuteur: string; telephone: string }>) t[l.interlocuteur] = l.telephone
-    setTels(t)
+    const { data } = await supabase.from('demarrage_carte_referents').select('agence, referent, telephone')
+    const t: ReferentsCarte = {}
+    for (const l of (data ?? []) as Array<{ agence: string; referent: string; telephone: string }>) t[l.agence] = { referent: l.referent, telephone: l.telephone }
+    setRefs(t)
   }, [])
 
   useEffect(() => {
@@ -66,28 +75,34 @@ export default function CarteQuandCaCoince({ classePolice }: { classePolice: str
     (nom: string | null) => {
       setErreur(null)
       setFocus(nom)
-      setSaisie({ ...tels })
+      // Chaque agence part de sa valeur enregistrée, sinon du prénom de la carte.
+      setSaisie(
+        Object.fromEntries(
+          ORDRE_ANNUAIRE.map((c) => [c, { referent: refs[c]?.referent || REFERENT_CARTE[c] || '', telephone: refs[c]?.telephone ?? '' }]),
+        ),
+      )
     },
-    [tels],
+    [refs],
   )
 
-  // Clic sur un numéro de la carte (éditeurs) : saisie de cet interlocuteur.
+  // Clic sur l'encadré d'une agence (éditeurs) : saisie de cette agence.
   const clicCarte = (e: React.MouseEvent) => {
     if (!editeur) return
-    const g = (e.target as Element).closest('[data-tel]')
-    if (g) ouvrirSaisie(g.getAttribute('data-tel'))
+    const g = (e.target as Element).closest('[data-agence]')
+    if (g) ouvrirSaisie(g.getAttribute('data-agence'))
   }
 
   const enregistrer = async () => {
     if (!saisie) return
     setEnregistrement(true)
     setErreur(null)
-    const lignes = INTERLOCUTEURS.filter((i) => (saisie[i.nom] ?? '').trim() !== (tels[i.nom] ?? '').trim()).map((i) => ({
-      interlocuteur: i.nom,
-      telephone: (saisie[i.nom] ?? '').trim(),
-    }))
+    const lignes = ORDRE_ANNUAIRE.map((c) => ({
+      agence: c,
+      referent: (saisie[c]?.referent ?? '').trim(),
+      telephone: (saisie[c]?.telephone ?? '').trim(),
+    })).filter((l) => l.referent !== (refs[l.agence]?.referent ?? '').trim() || l.telephone !== (refs[l.agence]?.telephone ?? '').trim())
     if (lignes.length) {
-      const { error } = await supabase.from('demarrage_carte_telephones').upsert(lignes, { onConflict: 'interlocuteur' })
+      const { error } = await supabase.from('demarrage_carte_referents').upsert(lignes, { onConflict: 'agence' })
       if (error) {
         setErreur(error.message)
         setEnregistrement(false)
@@ -128,13 +143,14 @@ export default function CarteQuandCaCoince({ classePolice }: { classePolice: str
   const support = Boolean(rights.can_demarrage_blg)
 
   return (
-    <div className={`${classePolice} qcc min-h-screen bg-[#F5F3EC] text-[#1F2326] print:bg-white`}>
+    <div className={`qcc min-h-screen bg-[#F5F3EC] text-[#1F2326] print:bg-white`}>
       <style>{`
         .qcc{--qcc-land:#ffffff;--qcc-pan:#f3f2ec;--qcc-ink:#1f2326;--qcc-mut:#596067;--qcc-line:#d8d7d0;--qcc-proj:#2b5d7d;--qcc-blg:#d69500;--qcc-blgt:#8a5d00;--qcc-red:#c8283f;--qcc-sea:#7d9fb5}
-        .qcc svg .qcc-h{font-family:var(--font-caveat),'Caveat',cursive}
-        .qcc svg .qcc-n{font-family:var(--font-display),system-ui,sans-serif}
+        .qcc svg .qcc-h{font-family:var(--font-body),system-ui,sans-serif}
+        .qcc svg .qcc-t{font-family:var(--font-display),system-ui,sans-serif}
+        .qcc svg .qcc-n{font-family:var(--font-mono),ui-monospace,monospace}
         .qcc-edit svg .qcc-tel{cursor:pointer}
-        .qcc-edit svg .qcc-tel:hover text{fill:var(--qcc-proj)}
+        .qcc-edit svg .qcc-tel:hover rect:first-child{stroke:var(--qcc-proj);stroke-width:3px}
         .qcc svg text{paint-order:stroke;stroke:var(--qcc-land);stroke-width:5px;stroke-linejoin:round}
         .qcc svg a:hover text{opacity:.8}
         @page { size: A4 landscape; margin: 5mm; }
@@ -167,7 +183,7 @@ export default function CarteQuandCaCoince({ classePolice }: { classePolice: str
             )}
             {editeur && (
               <button type="button" onClick={() => ouvrirSaisie(null)} className="rounded-full border border-[#2B5D7D] px-4 py-2 text-[#2B5D7D]">
-                Modifier les numéros
+                Modifier les référents
               </button>
             )}
             <button type="button" onClick={() => window.print()} className="rounded-full border border-[#1F2326] px-4 py-2">
@@ -183,7 +199,7 @@ export default function CarteQuandCaCoince({ classePolice }: { classePolice: str
             ref={svgRef}
             viewBox={`0 0 ${CARTE_LARGEUR} ${CARTE_HAUTEUR}`}
             role="img"
-            aria-label="Carte de la Nouvelle-Aquitaine avec les agences et leur interlocuteur support démarrage, annuaire « Qui appeler ? » et les quatre marches de résolution"
+            aria-label="Carte de la Nouvelle-Aquitaine avec les agences et leur référent support démarrage, annuaire « Qui appeler ? » et les quatre marches de résolution"
             preserveAspectRatio="xMidYMid meet"
             className="block h-full w-full"
             dangerouslySetInnerHTML={{ __html: contenu }}
@@ -193,32 +209,43 @@ export default function CarteQuandCaCoince({ classePolice }: { classePolice: str
 
       {saisie && (
         <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => !enregistrement && setSaisie(null)}>
-          <div className="max-h-[90vh] w-full max-w-xl overflow-auto rounded-xl bg-white p-6 shadow-xl" onClick={(e) => e.stopPropagation()}>
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-auto rounded-xl bg-white p-6 shadow-xl" onClick={(e) => e.stopPropagation()}>
             <h2 className="text-xl font-semibold" style={{ fontFamily: 'var(--font-display), sans-serif' }}>
-              Numéros « Qui appeler ? »
+              Référents « Qui appeler ? »
             </h2>
             <p className="mt-1 text-sm text-[#596067]">
-              Un numéro par interlocuteur support démarrage : il s’affiche sur toutes ses agences. Ligne professionnelle uniquement ; laisser vide pour
-              afficher « Tél. __ ».
+              Pour chaque agence : le nom du référent support démarrage et son téléphone (ligne professionnelle uniquement). Téléphone vide = « à
+              compléter » sur la carte.
             </p>
-            <div className="mt-4 space-y-3">
-              {INTERLOCUTEURS.map((i) => (
-                <label key={i.nom} className="grid grid-cols-[1fr_12rem] items-center gap-3">
-                  <span>
-                    <span className="text-base font-semibold">{i.nom}</span>
-                    <span className="block text-xs text-[#596067]">{i.agences.join(', ')}</span>
-                  </span>
+            <div className="mt-4 grid grid-cols-[7.5rem_1fr_11rem] items-center gap-x-3 gap-y-2">
+              <span className="text-xs font-semibold uppercase tracking-wide text-[#596067]">Agence</span>
+              <span className="text-xs font-semibold uppercase tracking-wide text-[#596067]">Référent</span>
+              <span className="text-xs font-semibold uppercase tracking-wide text-[#596067]">Téléphone</span>
+              {ORDRE_ANNUAIRE.map((c) => (
+                <div key={c} className="contents">
+                  <span className="text-base font-semibold">{c}</span>
+                  <input
+                    type="text"
+                    autoFocus={focus === c}
+                    value={saisie[c]?.referent ?? ''}
+                    onChange={(e) => setSaisie({ ...saisie, [c]: { referent: e.target.value, telephone: saisie[c]?.telephone ?? '' } })}
+                    onKeyDown={(e) => e.key === 'Enter' && void enregistrer()}
+                    placeholder="Prénom Nom"
+                    maxLength={60}
+                    aria-label={`Référent ${c}`}
+                    className="rounded-lg border border-[#D8D7D0] px-3 py-2 text-base focus:border-[#2B5D7D] focus:outline-none"
+                  />
                   <input
                     type="tel"
-                    autoFocus={focus === i.nom}
-                    value={saisie[i.nom] ?? ''}
-                    onChange={(e) => setSaisie({ ...saisie, [i.nom]: e.target.value })}
+                    value={saisie[c]?.telephone ?? ''}
+                    onChange={(e) => setSaisie({ ...saisie, [c]: { referent: saisie[c]?.referent ?? '', telephone: e.target.value } })}
                     onKeyDown={(e) => e.key === 'Enter' && void enregistrer()}
                     placeholder="05 00 00 00 00"
                     maxLength={30}
+                    aria-label={`Téléphone ${c}`}
                     className="rounded-lg border border-[#D8D7D0] px-3 py-2 text-base tabular-nums focus:border-[#2B5D7D] focus:outline-none"
                   />
-                </label>
+                </div>
               ))}
             </div>
             {erreur && <p className="mt-3 text-sm text-[#C8283F]">Enregistrement impossible : {erreur}</p>}
