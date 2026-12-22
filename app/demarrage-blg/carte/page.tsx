@@ -5,10 +5,9 @@
  * la création de ticket, les tickets et le monitoring.
  */
 
-import { Caveat } from 'next/font/google'
+import { fontCaveat as caveat } from '@/lib/polices'
 import CarteQuandCaCoince from '@/components/demarrage/CarteQuandCaCoince'
 
-const caveat = Caveat({ subsets: ['latin'], weight: ['500', '700'], variable: '--font-caveat' })
 
 export default function CarteDemarragePage() {
   return <CarteQuandCaCoince classePolice={caveat.variable} />

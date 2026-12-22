@@ -23,7 +23,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react'
-import { Space_Grotesk, IBM_Plex_Sans, IBM_Plex_Mono } from 'next/font/google'
+import { fontDisplay as display, fontBody as body, fontMono as mono } from '@/lib/polices'
 import { supabase } from '@/lib/supabaseClient'
 
 import {
@@ -54,9 +54,6 @@ import {
   appliquerCaProjeteAuRolling,
 } from '../../focus_mensuel2/page'
 
-const display = Space_Grotesk({ subsets: ['latin'], weight: ['500', '700'], variable: '--font-display' })
-const body = IBM_Plex_Sans({ subsets: ['latin'], weight: ['400', '500', '600'], variable: '--font-body' })
-const mono = IBM_Plex_Mono({ subsets: ['latin'], weight: ['400', '500', '600'], variable: '--font-mono' })
 
 const SECTIONS = [
   { key: 'vue', label: "Vue d'ensemble" },

@@ -3,7 +3,7 @@
 // marqué 'use client'). Toute la logique interactive (auth, menu, alertes,
 // hooks...) vit dans ClientRootShell, rendu comme simple enfant ci-dessous.
 import type { Metadata, Viewport } from 'next'
-import { Space_Grotesk, IBM_Plex_Sans, IBM_Plex_Mono, IBM_Plex_Serif } from 'next/font/google'
+import { fontDisplay, fontBody, fontMono, fontReading } from '@/lib/polices'
 import './globals.css'
 // 13/10/2026 : variables du thème clair / sombre + animations du bandeau
 import './theme.css'
@@ -32,11 +32,7 @@ export const viewport: Viewport = {
   maximumScale: 1,
 }
 
-const fontDisplay = Space_Grotesk({ subsets: ['latin'], weight: ['500', '700'], variable: '--font-display' })
-const fontBody = IBM_Plex_Sans({ subsets: ['latin'], weight: ['400', '500', '600'], variable: '--font-body' })
-const fontMono = IBM_Plex_Mono({ subsets: ['latin'], weight: ['400', '500', '600'], variable: '--font-mono' })
-// 13/10/2026 : police de lecture du fil d'actualité (components/actualites/ActualiteContent.tsx)
-const fontReading = IBM_Plex_Serif({ subsets: ['latin'], weight: ['400', '600'], style: ['normal', 'italic'], variable: '--font-reading' })
+// 22/12/2026 : polices hébergées dans le projet (lib/polices), plus téléchargées chez Google au build.
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
