@@ -91,7 +91,6 @@ export default function AccueilPage() {
 
 
   const blocs = useMemo(() => getVisibleBlocs(rights), [rights])
-  const nbEcrans = blocs.reduce((sum, bloc) => sum + bloc.pages.length, 0)
 
   // Espace disponible pour la grille (sous le bandeau, l'en-tête et le raccourci)
   const gridRef = useRef<HTMLDivElement | null>(null)
@@ -141,11 +140,6 @@ export default function AccueilPage() {
     const taille: Taille = rowH >= 215 && colW >= 260 ? 'grand' : rowH >= 150 ? 'moyen' : 'compact'
     return { cols, rows, rowH, taille }
   }, [tuiles.length, zone])
-
-  const displayName =
-    String(rights.display_name || '').trim() ||
-    String(email || '').split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) ||
-    ''
 
   const goTo = useCallback(
     (page: NavPage) => {
@@ -206,12 +200,8 @@ export default function AccueilPage() {
         @media (prefers-reduced-motion: reduce) { .cgcBloc { transition: none; } .cgcBloc:hover { transform: none; } }
       `}</style>
 
-      <div style={styles.hero}>
-        <h1 style={styles.title}>Bonjour{displayName ? `, ${displayName}` : ''}.</h1>
-        <div style={styles.lead}>
-          {nbEcrans} écran{nbEcrans > 1 ? 's' : ''} dans {blocs.length} bloc{blocs.length > 1 ? 's' : ''} — choisissez un bloc ; le bouton MENU du bandeau vous ramène ici.
-        </div>
-      </div>
+      {/* (22/12/2026) « Bonjour, … » et le nombre d'écrans sont passés dans le
+          bandeau du haut (ClientRootShell) pour rendre la hauteur à la grille. */}
 
       <AssistantCompagnon email={email} />
 

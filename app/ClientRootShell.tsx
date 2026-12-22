@@ -761,6 +761,14 @@ function AppShell({ children }: { children: React.ReactNode }) {
    * Retombe sur "Suivi commercial & prospect" pour les pages qui ne sont pas
    * dans l'arborescence (accueil, fiches, etc.) -- ou sur "Pilotage des aides
    * financières" pour un profil financement seul. */
+  /** (22/12/2026) Salutation affichée dans le bandeau (PC : à la place du
+   * titre « Accueil » ; mobile : dans la barre du haut), au lieu d'une ligne
+   * « Bonjour, … » qui prenait de la hauteur sur l'accueil. */
+  const nomSalutation =
+    String(rights.display_name || '').trim() ||
+    String(email || '').split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+  const nbEcransVisibles = visibleBlocs.reduce((sum, bloc) => sum + bloc.pages.length, 0)
+
   function getCurrentPageTitle(): string {
     if (isAccueilPage) return isFinancementOnly ? 'Pilotage des aides financières' : 'Accueil'
     if (activeEntry) return pageTitleFor(activeEntry.page)
@@ -2034,6 +2042,7 @@ const lastAppliedScopeSignatureRef = useRef<string | null>(null)
             onLogout={handleLogout}
             showNouveautes={hasSession && !isFinancementOnly}
             showTaskAlerts={hasSession && !isFinancementOnly}
+            salutation={hasSession && !isFinancementOnly ? nomSalutation : ''}
           />
         ) : (
           <header
@@ -2061,7 +2070,19 @@ const lastAppliedScopeSignatureRef = useRef<string | null>(null)
                 </div>
               </div>
 
-              <div style={styles.center}>{getCurrentPageTitle()}</div>
+              {isAccueilPage && !isFinancementOnly ? (
+                <div
+                  style={styles.centerAccueil}
+                  title="Choisissez un bloc ; le bouton MENU du bandeau vous ramène ici."
+                >
+                  <div style={styles.center}>Bonjour{nomSalutation ? `, ${nomSalutation}` : ''}</div>
+                  <div style={styles.centerSousTitre}>
+                    {nbEcransVisibles} écran{nbEcransVisibles > 1 ? 's' : ''} · {visibleBlocs.length} bloc{visibleBlocs.length > 1 ? 's' : ''}
+                  </div>
+                </div>
+              ) : (
+                <div style={styles.center}>{getCurrentPageTitle()}</div>
+              )}
 
               <div style={styles.right}>
                 {!isFinancementOnly && hasSession && <BlgLinkButton />}
@@ -2656,6 +2677,25 @@ const styles: Record<string, React.CSSProperties> = themed({
     lineHeight: 1.2,
     marginTop: 1,
     color: '#ffffff',
+  },
+
+  centerAccueil: {
+    marginLeft: 'auto',
+    marginRight: 'auto',
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    lineHeight: 1.1,
+    cursor: 'default',
+  },
+
+  centerSousTitre: {
+    marginTop: 3,
+    fontFamily: 'var(--font-mono)',
+    fontSize: 10.5,
+    letterSpacing: '0.08em',
+    color: 'rgba(255,255,255,0.5)',
+    whiteSpace: 'nowrap',
   },
 
   center: {

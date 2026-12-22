@@ -20,15 +20,22 @@ const LOGO_CEGECLIM =
  *
  * ÉVOLUTION (2026-10-15) : sous la barre, bandeau violet « une tâche vous a
  * été affectée » (components/TaskAssignmentBanner.tsx), reste collé en haut.
+ *
+ * ÉVOLUTION (22/12/2026) : « Bonjour, … » affiché dans la barre (sous un
+ * petit « Le compagnon CEGECLIM ») au lieu d'un titre en tête de l'accueil
+ * mobile, pour gagner de la hauteur.
  */
 export default function MobileBrandBar({
   onLogout,
   showNouveautes = false,
   showTaskAlerts = false,
+  salutation = '',
 }: {
   onLogout: () => void
   showNouveautes?: boolean
   showTaskAlerts?: boolean
+  /** Nom affiché après « Bonjour, » ; vide = libellé « Le compagnon CEGECLIM » seul. */
+  salutation?: string
 }) {
   return (
     <div style={{ position: 'sticky', top: 0, zIndex: 40 }}>
@@ -59,19 +66,49 @@ export default function MobileBrandBar({
             flexShrink: 0,
           }}
         />
-        <span
-          style={{
-            fontFamily: 'var(--font-display)',
-            fontWeight: 700,
-            fontSize: 14.5,
-            color: '#fff',
-            whiteSpace: 'nowrap',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-          }}
-        >
-          Le compagnon CEGECLIM
-        </span>
+        {salutation ? (
+          <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0, lineHeight: 1.15 }}>
+            <span
+              style={{
+                fontFamily: 'var(--font-mono)',
+                fontSize: 9.5,
+                letterSpacing: '0.14em',
+                textTransform: 'uppercase',
+                color: 'rgba(255,255,255,0.45)',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              Le compagnon CEGECLIM
+            </span>
+            <span
+              style={{
+                fontFamily: 'var(--font-display)',
+                fontWeight: 700,
+                fontSize: 15.5,
+                color: '#fff',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              Bonjour, {salutation}
+            </span>
+          </span>
+        ) : (
+          <span
+            style={{
+              fontFamily: 'var(--font-display)',
+              fontWeight: 700,
+              fontSize: 14.5,
+              color: '#fff',
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+            }}
+          >
+            Le compagnon CEGECLIM
+          </span>
+        )}
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>

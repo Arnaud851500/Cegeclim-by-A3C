@@ -272,22 +272,10 @@ export default function MobileHome({
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', padding: `28px ${MARGE_ECRAN}px`, gap: 14 }}>
-      <div style={{ marginBottom: 10, padding: '0 4px' }}>
-        <div
-          style={{
-            fontSize: 11.5,
-            letterSpacing: '0.2em',
-            textTransform: 'uppercase',
-            color: 'rgba(255,255,255,0.4)',
-            fontFamily: 'var(--font-mono)',
-          }}
-        >
-          CEGECLIM
-        </div>
-        <div style={{ fontFamily: 'var(--font-display)', fontSize: 25, fontWeight: 700, marginTop: 4 }}>
-          Bonjour{nomAffiche ? `, ${nomAffiche}` : ''}
-        </div>
-        <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 10 }}>
+      {/* (22/12/2026) « Bonjour, … » est passé dans la barre du haut
+          (MobileBrandBar) : ne reste ici que la synchro et la voix. */}
+      <div style={{ marginBottom: 4, padding: '0 4px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <LastSyncBadge />
           <button
             type="button"
