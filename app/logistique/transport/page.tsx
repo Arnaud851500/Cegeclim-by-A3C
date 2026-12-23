@@ -84,6 +84,9 @@ type TourneeDb = {
   transport_tournee_arrets: ArretDb[]
 }
 
+/** Valeur du filtre « Date planifiée » pour les BL sans date. */
+const A_PLANIFIER = 'À planifier'
+
 const COULEURS = ['#2F6FB0', '#7A5EA8', '#3D8B5F', '#B4761A', '#A5482A', '#1F7A8C', '#8B5E3C', '#5E5A44']
 
 /** « bl298884 », « BL 298884 » et « 298884 » désignent le même BL. */
@@ -233,6 +236,7 @@ function OrganisationTransport() {
   const [organisation, setOrganisation] = useState<'non' | 'oui' | 'tous'>('non')
   const [tagsSel, setTagsSel] = useState<string[]>([])
   const [agencesSel, setAgencesSel] = useState<string[]>([])
+  const [datesSel, setDatesSel] = useState<string[]>([])
   const [adresseDiff, setAdresseDiff] = useState<'tous' | 'oui' | 'non'>('tous')
   const [recherche, setRecherche] = useState('')
   const [tri, setTri] = useState<{ k: string; dir: 1 | -1 }>({ k: 'date_planifiee', dir: 1 })
@@ -359,6 +363,8 @@ function OrganisationTransport() {
       statuts: compte((r) => [r.statut_libelle]),
       tags: compte((r) => (r.tags?.length ? r.tags : ['Sans tag'])),
       agences: compte((r) => [r.agence || 'Sans agence']),
+      // Triées sur la date ISO, « À planifier » en tête, puis affichées en jj/mm/aaaa.
+      dates: compte((r) => [r.date_planifiee || '']).map((o) => ({ ...o, v: o.v ? fmtDate(o.v) : A_PLANIFIER })),
     }
   }, [rows])
 
@@ -375,6 +381,7 @@ function OrganisationTransport() {
       if (agencesSel.length && !agencesSel.includes(r.agence || 'Sans agence')) return false
       if (adresseDiff === 'oui' && !r.adresse_differente) return false
       if (adresseDiff === 'non' && r.adresse_differente) return false
+      if (datesSel.length && !datesSel.includes(r.date_planifiee ? fmtDate(r.date_planifiee) : A_PLANIFIER)) return false
       const dateFiltre = r[livBase]
       if (livDu && (!dateFiltre || dateFiltre < livDu)) return false
       if (livAu && (!dateFiltre || dateFiltre > livAu)) return false
@@ -400,7 +407,7 @@ function OrganisationTransport() {
       const c = typeof va === 'number' && typeof vb === 'number' ? va - vb : String(va).localeCompare(String(vb), 'fr', { numeric: true })
       return c * tri.dir
     })
-  }, [rowsGeo, organisation, statutsSel, tagsSel, agencesSel, adresseDiff, livDu, livAu, livBase, recherche, tri, params, listeBl])
+  }, [rowsGeo, organisation, statutsSel, tagsSel, agencesSel, datesSel, adresseDiff, livDu, livAu, livBase, recherche, tri, params, listeBl])
 
   useEffect(() => { setNbAffiches(300) }, [filtres.length])
 
@@ -948,6 +955,7 @@ function OrganisationTransport() {
             </label>
             <label className="text-[11px] text-[#6B6656]">du<br /><input type="date" value={livDu} onChange={(e) => setLivDu(e.target.value)} className="rounded border border-[#D6D1C3] px-2 py-1 text-[12px]" /></label>
             <label className="text-[11px] text-[#6B6656]">au<br /><input type="date" value={livAu} onChange={(e) => setLivAu(e.target.value)} className="rounded border border-[#D6D1C3] px-2 py-1 text-[12px]" /></label>
+            <MultiChoix label="Date planifiée" options={options.dates} valeurs={datesSel} onChange={setDatesSel} />
             <MultiChoix label="Statut" options={options.statuts} valeurs={statutsSel} onChange={setStatutsSel} />
             <MultiChoix label="Tags" options={options.tags} valeurs={tagsSel} onChange={setTagsSel} />
             <MultiChoix label="Agence" options={options.agences} valeurs={agencesSel} onChange={setAgencesSel} />
