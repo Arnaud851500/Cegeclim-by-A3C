@@ -46,6 +46,7 @@ export const LIGHT_READY_PATHS: string[] = [
 /** Écrans passés au clair sans leurs sous-écrans (chemin exact). */
 export const LIGHT_READY_EXACT_PATHS: string[] = [
   '/stock', // Stock articles (14/10/2026) — /stock/groupes, /stock/reconstruction… restent sombres
+  '/stock/bis', // Stock articles bis, alimenté par BLG (23/12/2026)
 ]
 
 export function isLightReadyPath(pathname: string | null | undefined) {

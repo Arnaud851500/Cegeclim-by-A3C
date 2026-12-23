@@ -58,6 +58,7 @@ import { ThemeProvider, ThemeToggle, useTheme } from '@/components/ThemeContext'
 import { isLightReadyPath, tc, themed } from '@/lib/theme'
 import NewsTicker from '@/components/actualites/NewsTicker'
 import BlgLinkButton from '@/components/BlgLinkButton'
+import SourceBlgBadge from '@/components/SourceBlgBadge'
 import TaskAssignmentBanner from '@/components/TaskAssignmentBanner'
 import HotlineAssignmentBanner from '@/components/HotlineAssignmentBanner'
 // ÉVOLUTION (2026-09-15 soir) : Centre d'alertes.
@@ -2081,7 +2082,12 @@ const lastAppliedScopeSignatureRef = useRef<string | null>(null)
                   </div>
                 </div>
               ) : (
-                <div style={styles.center}>{getCurrentPageTitle()}</div>
+                <div style={{ ...styles.center, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
+                  {getCurrentPageTitle()}
+                  {hasSession && activeEntry?.page.domaines && (
+                    <SourceBlgBadge key={pathname} domaines={activeEntry.page.domaines} />
+                  )}
+                </div>
               )}
 
               <div style={styles.right}>

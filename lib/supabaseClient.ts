@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
+import { domainesBis } from '@/lib/sourcesBlg'
 
 console.log('URL =', process.env.NEXT_PUBLIC_SUPABASE_URL)
 console.log('KEY =', process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)
@@ -88,8 +89,22 @@ const stockageSession = {
   },
 }
 
+// ============================================================================
+// Pages « bis » alimentées par BLG (23/12/2026) : la page bis lit les mêmes vues
+// et fonctions que l'écran d'origine, avec « source-bis=<domaines> » ajouté à
+// l'en-tête x-client-info (déjà envoyé par supabase-js, donc déjà accepté par
+// l'API). Côté base : interne.source_domaine() (migration 20261223e).
+// ============================================================================
+function fetchAvecSourceBis(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const domaines = domainesBis(window.location.pathname)
+  if (domaines.length === 0) return fetch(input, init)
+  const headers = new Headers(init?.headers)
+  headers.set('x-client-info', `${headers.get('x-client-info') ?? 'supabase-js-web'} source-bis=${domaines.join(',')}`)
+  return fetch(input, { ...init, headers })
+}
+
 export const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-  typeof window !== 'undefined' ? { auth: { storage: stockageSession } } : undefined,
+  typeof window !== 'undefined' ? { auth: { storage: stockageSession }, global: { fetch: fetchAvecSourceBis } } : undefined,
 )

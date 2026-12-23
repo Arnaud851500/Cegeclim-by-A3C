@@ -128,12 +128,16 @@
 // ÉVOLUTION (2026-12-15) : « Bridge CA hors stat » (/bridge-ca) ajouté au bloc Mon activité — droit
 // calculé can_bridge_ca (liste nominative ecrans_reserves 'bridge_ca' : Laetitia C. et Arnaud).
 // Migration 20261215b_bridge_ca_hors_stat.sql.
+// ÉVOLUTION (2026-12-23) : « Stocks bis (données BLG) » (/stock/bis, can_projetblg) dans le bloc
+// Projet BLG : bascule de SAGE vers BLG, chaque écran est d'abord proposé en version bis.
+// Migrations 20261223e_source_blg_domaine_stock.sql et 20261223f_ecran_stocks_source_blg.sql.
 // Le bloc « Mes alertes » de l'accueil n'est pas ici : il n'a pas de page, il
 // ouvre le Centre d'alertes (components/AlertsContext.tsx + ClientRootShell).
 
 // ============================================================================
 
 import type { AccessRights } from '@/components/AccessContext'
+import type { DomaineDonnees } from '@/lib/sourcesBlg'
 
 export type MenuAccessKey = Exclude<
   keyof AccessRights,
@@ -171,6 +175,9 @@ export type NavPage = {
   /** (21/12/2026) Sous-chapitre dans le bloc : un intertitre est affiché
    * devant la première page de chaque sous-chapitre (ex. « Général »). */
   section?: string
+  /** (23/12/2026) Domaines de données lus par l'écran, une fois celui-ci
+   * rebranché sur les vues SAGE / BLG : pilote le logo BLG du bandeau. */
+  domaines?: DomaineDonnees[]
 }
 
 export type NavBloc = {
@@ -297,7 +304,7 @@ export const NAV_BLOCS: NavBloc[] = [
     pages: [
       { section: 'Général', label: 'Quand puis-je livrer ?', path: '/quand-livrer', activeLabel: 'Quand puis-je livrer ?', accessKey: 'can_stocks', description: 'Avant de créer la commande : date de livraison au plus tôt d’un devis (par bloc) ou d’une liste d’articles collée / photographiée, référence limitante, articles en sommeil, écarts de tarif et de PR.' },
       { section: 'Général', label: 'Portefeuille de livraisons (clients)', path: '/portefeuille-livraison', activeLabel: 'Portefeuille de livraisons (clients)', accessKey: 'can_stocks', description: 'CDC à livrer, contrôle des frais de port, couverture stock.' },
-      { section: 'Général', label: 'Stocks', path: '/stock', accessKey: 'can_stocks', description: 'Consultation des stocks (FMS et Agences), stocks prévisionnels et visu des dates de disponibilité .' },
+      { section: 'Général', label: 'Stocks', path: '/stock', domaines: ['stock', 'cdc_bl', 'cdf', 'referentiels'], accessKey: 'can_stocks', description: 'Consultation des stocks (FMS et Agences), stocks prévisionnels et visu des dates de disponibilité .' },
       { section: 'Général', label: 'Références en pénurie', path: '/stock/penurie', activeLabel: 'Références en pénurie', accessKey: 'can_appro', description: 'Prochaine date de dispo pour une nouvelle commande client (stock, CDC, CDF, délai d’appro) — vue commandes clients et vue appro.' },
       { section: 'Général', label: 'Allocation AirH2O 600 / 800', path: '/stock/allocation-airh2o', activeLabel: 'Allocation AirH2O 600 / 800', accessKey: 'can_stocks', description: 'Groupes AirH2O 600 / 800 T3,5 à 6 : dispo, arrivages, CDC et BL par agence, reste à attribuer et allocations par agence (vue complète réservée ; droit de profil « Allocation AirH2O » = vue de son agence, en lecture).' },
       { section: 'Général', label: 'Analyse Stock Depot', path: '/stock/analyse-agence', accessKey: 'can_stocks', description: 'Analyse stock Dépot, proposition MIN / MAX ' },
@@ -357,6 +364,7 @@ export const NAV_BLOCS: NavBloc[] = [
     gradient: ['#54459F', '#352B6B'],
     iconBg: 'rgba(255,255,255,0.18)',
     pages: [
+      { label: 'Stocks bis (données BLG)', path: '/stock/bis', activeLabel: 'Stocks bis — données BLG', domaines: ['stock', 'cdc_bl', 'cdf', 'referentiels'], accessKey: 'can_projetblg', description: 'Écran Stocks avec les quantités en stock de BLG, à comparer à l’écran actuel avant la bascule. Commandes clients et fournisseurs encore issues de SAGE.' },
       { label: 'Articles SAGE – BLG', path: '/controle-sage-blg/articles', activeLabel: 'Contrôle cohérence Articles SAGE-BLG', accessKey: 'can_projetblg', description: 'Contrôle de cohérence des articles entre SAGE et BLG.' },
       { label: 'Clients SAGE – BLG', path: '/controle-sage-blg/clients', activeLabel: 'Contrôle cohérence Client SAGE-BLG', accessKey: 'can_projetblg', description: 'Contrôle de cohérence des tiers, contacts et adresses de livraison.' },
       { label: 'Fournisseurs SAGE – BLG', path: '/controle-sage-blg/fournisseur-sage-blg', activeLabel: 'Contrôle cohérence Fournisseur SAGE-BLG', accessKey: 'can_projetblg', description: 'Contrôle de cohérence fournisseurs et articles entre SAGE et BLG.' },
