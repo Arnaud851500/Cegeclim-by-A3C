@@ -131,6 +131,7 @@
 // ÉVOLUTION (2026-12-23) : « Stocks bis (données BLG) » (/stock/bis, can_projetblg) dans le bloc
 // Projet BLG : bascule de SAGE vers BLG, chaque écran est d'abord proposé en version bis.
 // Migrations 20261223e_source_blg_domaine_stock.sql et 20261223f_ecran_stocks_source_blg.sql.
+// Puis « Quand puis-je livrer ? bis » (/quand-livrer/bis) : 20261223g_quand_livrer_source_blg.sql.
 // Le bloc « Mes alertes » de l'accueil n'est pas ici : il n'a pas de page, il
 // ouvre le Centre d'alertes (components/AlertsContext.tsx + ClientRootShell).
 
@@ -302,7 +303,7 @@ export const NAV_BLOCS: NavBloc[] = [
     gradient: ['#8B8767', '#5E5A44'],
     iconBg: 'rgba(255,255,255,0.18)',
     pages: [
-      { section: 'Général', label: 'Quand puis-je livrer ?', path: '/quand-livrer', activeLabel: 'Quand puis-je livrer ?', accessKey: 'can_stocks', description: 'Avant de créer la commande : date de livraison au plus tôt d’un devis (par bloc) ou d’une liste d’articles collée / photographiée, référence limitante, articles en sommeil, écarts de tarif et de PR.' },
+      { section: 'Général', label: 'Quand puis-je livrer ?', path: '/quand-livrer', domaines: ['stock', 'cdc_bl', 'cdf', 'devis', 'referentiels'], activeLabel: 'Quand puis-je livrer ?', accessKey: 'can_stocks', description: 'Avant de créer la commande : date de livraison au plus tôt d’un devis (par bloc) ou d’une liste d’articles collée / photographiée, référence limitante, articles en sommeil, écarts de tarif et de PR.' },
       { section: 'Général', label: 'Portefeuille de livraisons (clients)', path: '/portefeuille-livraison', activeLabel: 'Portefeuille de livraisons (clients)', accessKey: 'can_stocks', description: 'CDC à livrer, contrôle des frais de port, couverture stock.' },
       { section: 'Général', label: 'Stocks', path: '/stock', domaines: ['stock', 'cdc_bl', 'cdf', 'referentiels'], accessKey: 'can_stocks', description: 'Consultation des stocks (FMS et Agences), stocks prévisionnels et visu des dates de disponibilité .' },
       { section: 'Général', label: 'Références en pénurie', path: '/stock/penurie', activeLabel: 'Références en pénurie', accessKey: 'can_appro', description: 'Prochaine date de dispo pour une nouvelle commande client (stock, CDC, CDF, délai d’appro) — vue commandes clients et vue appro.' },
@@ -365,6 +366,7 @@ export const NAV_BLOCS: NavBloc[] = [
     iconBg: 'rgba(255,255,255,0.18)',
     pages: [
       { label: 'Stocks bis (données BLG)', path: '/stock/bis', activeLabel: 'Stocks bis — données BLG', domaines: ['stock', 'cdc_bl', 'cdf', 'referentiels'], accessKey: 'can_projetblg', description: 'Écran Stocks avec les quantités en stock de BLG, à comparer à l’écran actuel avant la bascule. Commandes clients et fournisseurs encore issues de SAGE.' },
+      { label: 'Quand puis-je livrer ? bis (données BLG)', path: '/quand-livrer/bis', activeLabel: 'Quand puis-je livrer ? bis — données BLG', domaines: ['stock', 'cdc_bl', 'cdf', 'devis', 'referentiels'], accessKey: 'can_projetblg', description: 'Même contrôle avec les quantités en stock de BLG, à comparer à l’écran actuel avant la bascule. Devis, commandes clients et fournisseurs encore issus de SAGE.' },
       { label: 'Articles SAGE – BLG', path: '/controle-sage-blg/articles', activeLabel: 'Contrôle cohérence Articles SAGE-BLG', accessKey: 'can_projetblg', description: 'Contrôle de cohérence des articles entre SAGE et BLG.' },
       { label: 'Clients SAGE – BLG', path: '/controle-sage-blg/clients', activeLabel: 'Contrôle cohérence Client SAGE-BLG', accessKey: 'can_projetblg', description: 'Contrôle de cohérence des tiers, contacts et adresses de livraison.' },
       { label: 'Fournisseurs SAGE – BLG', path: '/controle-sage-blg/fournisseur-sage-blg', activeLabel: 'Contrôle cohérence Fournisseur SAGE-BLG', accessKey: 'can_projetblg', description: 'Contrôle de cohérence fournisseurs et articles entre SAGE et BLG.' },

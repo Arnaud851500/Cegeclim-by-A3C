@@ -205,6 +205,9 @@ export type QuandLivrerProps = {
   onDevisChange?: (numero: string | null) => void
   /** Ouvre l'écran de projection du stock d'une référence (PC). Sans cette prop, la référence n'est pas cliquable. */
   onOuvrirArticle?: (ref: string) => void
+  /** (23/12/2026) Page bis alimentée par BLG : contrôle gardé à part, pour ne
+   * jamais restaurer des résultats BLG sur l'écran SAGE (ni l'inverse). */
+  bis?: boolean
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -458,7 +461,9 @@ const RANG: Record<Couleur, number> = { neutre: 0, vert: 1, orange: 2, rouge: 3 
 // Composant
 // ─────────────────────────────────────────────────────────────────────────
 
-export default function QuandLivrer({ compact = false, initialDevis, initialListe, initialMode, onDevisChange, onOuvrirArticle }: QuandLivrerProps) {
+export default function QuandLivrer({ compact = false, initialDevis, initialListe, initialMode, onDevisChange, onOuvrirArticle, bis = false }: QuandLivrerProps) {
+  const cleEtat = bis ? `${CLE_ETAT}:bis` : CLE_ETAT
+  const cleRetour = bis ? `${CLE_RETOUR}:bis` : CLE_RETOUR
   const aujourdhui = useMemo(() => aujourdhuiIso(), [])
 
   const [mode, setMode] = useState<Mode>(initialMode ?? (initialListe ? 'liste' : 'devis'))
@@ -620,9 +625,9 @@ export default function QuandLivrer({ compact = false, initialDevis, initialList
     if (initFait.current) return
     initFait.current = true
     try {
-      const retour = window.sessionStorage.getItem(CLE_RETOUR) === '1'
-      window.sessionStorage.removeItem(CLE_RETOUR)
-      const brut = retour ? window.sessionStorage.getItem(CLE_ETAT) : null
+      const retour = window.sessionStorage.getItem(cleRetour) === '1'
+      window.sessionStorage.removeItem(cleRetour)
+      const brut = retour ? window.sessionStorage.getItem(cleEtat) : null
       const e = brut ? (JSON.parse(brut) as EtatSauve) : null
       const memeDevis = !initialDevis || (e?.devis?.entete.numero || '') === initialDevis.trim().toUpperCase()
       if (e && e.v === 1 && Date.now() - e.ts < ETAT_DUREE_MS && e.lignes.length && memeDevis) {
@@ -641,7 +646,7 @@ export default function QuandLivrer({ compact = false, initialDevis, initialList
     } catch { /* stockage indisponible : contrôle normal */ }
     if (initialDevis) void chargerDevis(initialDevis)
     else if (initialListe) void controlerListe()
-  }, [initialDevis, initialListe, chargerDevis, controlerListe])
+  }, [initialDevis, initialListe, chargerDevis, controlerListe, cleEtat, cleRetour])
 
   // État gardé pour le retour depuis l'écran de projection du stock
   useEffect(() => {
@@ -651,16 +656,16 @@ export default function QuandLivrer({ compact = false, initialDevis, initialList
         v: 1, ts: Date.now(), mode, texte, recherche, devis, lignes,
         decochees: Array.from(decochees), dispo: Array.from(dispo.entries()), dateCible, dateCibleSource,
       }
-      window.sessionStorage.setItem(CLE_ETAT, JSON.stringify(e))
+      window.sessionStorage.setItem(cleEtat, JSON.stringify(e))
     } catch { /* stockage plein ou indisponible */ }
-  }, [mode, texte, recherche, devis, lignes, decochees, dispo, dateCible, dateCibleSource])
+  }, [mode, texte, recherche, devis, lignes, decochees, dispo, dateCible, dateCibleSource, cleEtat])
 
   const ouvrirArticle = useCallback((ref: string) => {
     if (!onOuvrirArticle) return
     // Sur mobile (compact), l'écran reste monté dans la pile : rien à restaurer au retour.
-    if (!compact) { try { window.sessionStorage.setItem(CLE_RETOUR, '1') } catch { /* sans retour mémorisé */ } }
+    if (!compact) { try { window.sessionStorage.setItem(cleRetour, '1') } catch { /* sans retour mémorisé */ } }
     onOuvrirArticle(ref)
-  }, [onOuvrirArticle, compact])
+  }, [onOuvrirArticle, compact, cleRetour])
 
   // ── Photo / image d'une commande ───────────────────────────────────────
   // ── Captures / photos en attente, lues ensemble sur validation ─────────

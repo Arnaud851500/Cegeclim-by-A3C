@@ -18,6 +18,7 @@ export type SourceDomaine = {
 /** Pages bis : domaines lus dans BLG quel que soit le réglage général. */
 const PAGES_BIS: Record<string, DomaineDonnees[]> = {
   '/stock/bis': ['stock'],
+  '/quand-livrer/bis': ['stock'],
 }
 
 export function domainesBis(pathname: string): DomaineDonnees[] {
