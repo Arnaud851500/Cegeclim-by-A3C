@@ -942,7 +942,7 @@ function OrganisationTransport() {
   }, [groupes])
 
   if (peutOrganiser === false) {
-    return <main className="min-h-screen bg-[#F4F3F0] p-6 text-[13px] text-[#3E3B2E]">Écran réservé à l’organisation du transport (droits Super-utilisateur, Appro ou Administrateur).</main>
+    return <main className="min-h-screen bg-[#F4F3F0] p-6 text-[13px] text-[#3E3B2E]">Écran réservé à l’organisation du transport (droit « Organisation du transport » à demander à un administrateur).</main>
   }
 
   const ongletBtn = (k: Onglet, label: string, n?: number) => (

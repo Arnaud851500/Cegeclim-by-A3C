@@ -27,6 +27,8 @@ export type AccessRights = {
   can_projetblg: boolean
   /** (2026-12-08) Bloc « Démarrage BLG » : récap, fiche « Qui appeler ? », monitoring, support des tickets. */
   can_demarrage_blg: boolean
+  /** (2026-12-23) Écran « Organisation du transport » (contrôlé aussi côté base : transport_peut_organiser). */
+  can_transport: boolean
   can_paiement: boolean
   /** (2026-11-02) Hotline technique : console + tickets ; expert = niveaux 2/3, éditeur, statistiques. */
   can_hotline: boolean
@@ -126,6 +128,7 @@ type AccessProfileRow = {
   can_superuser?: boolean | null
   can_projetblg?: boolean | null
   can_demarrage_blg?: boolean | null
+  can_transport?: boolean | null
   can_paiement?: boolean | null
   can_hotline?: boolean | null
   can_hotline_expert?: boolean | null
@@ -202,6 +205,7 @@ export const defaultRights: AccessRights = {
   can_superuser: false,
   can_projetblg: false,
   can_demarrage_blg: false,
+  can_transport: false,
   can_paiement: false,
   can_hotline: false,
   can_hotline_expert: false,
@@ -280,6 +284,8 @@ const PAGE_ACCESS_CHECKS: Array<[string, keyof AccessRights]> = [
   ['/controle-sage-blg', 'can_projetblg'],
   // 08/12/2026 : écrans de démarrage BLG (droit dédié) ; /demarrage-blg (tickets) reste ouvert à tous
   ['/demarrage-blg/monitoring', 'can_demarrage_blg'],
+  // 23/12/2026 : organisation du transport (droit dédié)
+  ['/logistique/transport', 'can_transport'],
   ['/Import', 'can_autorisation'],
   ['/documents', 'can_documents'],
   ['/stock/penurie', 'can_appro'],
@@ -345,6 +351,7 @@ export function getFirstAllowedPath(rights: AccessRights) {
   if (rights.can_appro) return '/stock/calcul-besoin'
   if (rights.can_projetblg) return '/controle-sage-blg/rapprochement-sage-blg'
   if (rights.can_demarrage_blg) return '/demarrage-blg/monitoring'
+  if (rights.can_transport) return '/logistique/transport'
   if (rights.can_paiement) return '/retards-paiement'
   if (rights.can_financement) return '/financement'
   if (rights.can_suivi_agences) return '/suivi-agences'
@@ -377,6 +384,7 @@ const PROFILE_FLAG_KEYS = [
   'can_superuser',
   'can_projetblg',
   'can_demarrage_blg',
+  'can_transport',
   'can_paiement',
   'can_hotline',
   'can_hotline_expert',

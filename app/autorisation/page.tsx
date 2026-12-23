@@ -28,6 +28,7 @@ type PermissionKey =
   | 'can_superuser'
   | 'can_projetblg'
   | 'can_demarrage_blg'
+  | 'can_transport'
   | 'can_paiement'
   | 'can_hotline'
   | 'can_hotline_expert'
@@ -167,6 +168,7 @@ const PERMISSION_GROUPS: Array<{
     items: [
       { key: 'can_stocks', label: 'Stocks (consultation)', description: 'Portefeuille de commandes, stocks, équivalences et allocation AirH2O, analyse stock dépôt.' },
       { key: 'can_appro', label: 'Appro & pénuries', description: 'Calcul de besoin, portefeuille CDF, projection, pénuries, reconstitution, dispo par groupe, substitutions de stock.' },
+      { key: 'can_transport', label: 'Organisation du transport', description: 'BL au départ de FMS : dates planifiées, tags, tournées, affrètements, transporteurs et rendez-vous (consultation et saisie).' },
       { key: 'can_allocation_airh2o', label: 'Allocation AirH2O – vue agence', description: 'Allocations de l’agence rattachée à la personne (périmètre agences, sinon agence objectif, sinon agence de ses collaborateurs), en lecture, sans les colonnes de stock. Accordé aussi automatiquement par le droit Activité commerciale (can_dashboard).' },
     ],
   },
@@ -300,6 +302,7 @@ const EMPTY_PROFILE: AccessProfile = {
   can_superuser: false,
   can_projetblg: false,
   can_demarrage_blg: false,
+  can_transport: false,
   can_paiement: false,
   can_hotline: false,
   can_hotline_expert: false,
