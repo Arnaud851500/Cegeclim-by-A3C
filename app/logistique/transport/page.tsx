@@ -34,11 +34,17 @@
  *   depuis FMS en semi complet). Pour un relais, un client part en affrètement
  *   direct depuis FMS quand c'est moins cher que son détour + sa place dans le semi.
  *
+ * 23/12/2026 : clic sur un BL → détail en fenêtre flottante (lignes d'articles,
+ *   liens BLG Prod), ↗ → BL dans BLG Prod ; sélection en masse : liste de n° de
+ *   BL collée, Maj + clic pour une plage. Tag et tournées ne portent que sur les
+ *   BL cochés ET affichés (un BL masqué par un filtre n'est jamais modifié).
+ *
  * SQL : supabase/migrations/20261203_organisation_transport.sql,
- *       supabase/migrations/20261221_transport_tags_departs.sql
+ *       supabase/migrations/20261221_transport_tags_departs.sql,
+ *       supabase/migrations/20261223_transport_detail_bl.sql
  */
 
-import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { supabase } from '@/lib/supabaseClient'
 import {
@@ -50,6 +56,7 @@ import {
 
 /** Tags proposés pour la saisie manuelle (21/12/2026) ; les tags paramétrés s'y ajoutent. */
 const TAGS_TRANSPORT = ['GTA', 'GTB', 'GEZE']
+import DetailBl, { lienBlProd } from '@/components/transport/DetailBl'
 import type { CoucheCarte } from '@/components/transport/CarteTournees'
 
 const Carte = dynamic(() => import('@/components/transport/CarteTournees'), { ssr: false, loading: () => <div className="h-[420px] rounded-lg bg-[#EDEAE1]" /> })
@@ -73,6 +80,15 @@ type TourneeDb = {
 }
 
 const COULEURS = ['#2F6FB0', '#7A5EA8', '#3D8B5F', '#B4761A', '#A5482A', '#1F7A8C', '#8B5E3C', '#5E5A44']
+
+/** « bl298884 », « BL 298884 » et « 298884 » désignent le même BL. */
+const cleBl = (ref: string) => ref.toUpperCase().replace(/^BL[\s-]*/, '').trim()
+
+/** N° de BL contenus dans un texte collé (Excel, mail…), sans doublon ; CDC, poids, codes postaux et téléphones sont ignorés. */
+function lireListeBl(texte: string): string[] {
+  const refs = texte.toUpperCase().replace(/\bBL[\s-]+(?=\d)/g, 'BL').split(/[\s,;|/]+/).filter((x) => /^(BL[A-Z]?\d{4,}|\d{6,8})(-\d+)?$/.test(x)).map(cleBl)
+  return Array.from(new Set(refs))
+}
 
 function joursOuvresPlus(n: number) {
   const d = new Date()
@@ -182,6 +198,13 @@ function OrganisationTransport() {
   const [tri, setTri] = useState<{ k: string; dir: 1 | -1 }>({ k: 'date_cible', dir: 1 })
   const [selection, setSelection] = useState<Set<number>>(new Set())
   const [nbAffiches, setNbAffiches] = useState(300)
+  // 23/12/2026 : détail d'un BL, liens BLG Prod, sélection par liste ou par plage
+  const [detailId, setDetailId] = useState<number | null>(null)
+  const [documents, setDocuments] = useState<Record<string, string>>({})
+  const [saisieListe, setSaisieListe] = useState<string | null>(null)
+  const [listeBl, setListeBl] = useState<string[] | null>(null)
+  const dernierCoche = useRef<number | null>(null)
+  const fermerDetail = useCallback(() => setDetailId(null), [])
 
   // Propositions
   const [geo, setGeo] = useState<Map<number, LatLng>>(new Map())
@@ -237,8 +260,20 @@ function OrganisationTransport() {
     if (error) { setErreur(error.message); return }
     const res = data as { rows: BlTransport[]; depot_libelle: string | null; depot_adresse: string | null; synchro_blg: string | null; tags_bl_synchronises: boolean }
     setRows(res.rows || [])
-    const tm = await supabase.from('transport_bl_tags_manuels').select('movement_id, tag')
-    if (!tm.error) setTagsManuels(new Map(((tm.data || []) as { movement_id: number; tag: string }[]).map((x) => [x.movement_id, x.tag])))
+    // Lecture par pages de 1 000 (limite de l'API) : les tags se posent désormais en masse.
+    const tm: { movement_id: number; tag: string }[] = []
+    let tmComplet = false
+    for (let de = 0; !tmComplet; de += 1000) {
+      const lot = await supabase.from('transport_bl_tags_manuels').select('movement_id, tag').order('movement_id').range(de, de + 999)
+      if (lot.error) { setErreur(`Tags : ${lot.error.message}`); break }
+      tm.push(...((lot.data || []) as { movement_id: number; tag: string }[]))
+      tmComplet = (lot.data || []).length < 1000
+    }
+    if (tmComplet) setTagsManuels(new Map(tm.map((x) => [x.movement_id, x.tag])))
+    // Liens BLG Prod : facultatifs, la liste reste utilisable sans eux.
+    void supabase.rpc('get_transport_bl_liens', { p_ids: (res.rows || []).map((x) => x.movement_id) }).then(({ data: liens, error: e }) => {
+      if (!e && liens) setDocuments(liens as Record<string, string>)
+    })
     setMeta({ depot_libelle: res.depot_libelle, depot_adresse: res.depot_adresse, synchro_blg: res.synchro_blg, tags_bl_synchronises: res.tags_bl_synchronises })
     setSelection(new Set())
     setDepotPt(null)
@@ -284,7 +319,10 @@ function OrganisationTransport() {
 
   const filtres = useMemo(() => {
     const s = recherche.trim().toLowerCase()
+    const voulus = listeBl ? new Set(listeBl) : null
     const liste = rowsGeo.filter((r) => {
+      // Liste de BL collée : elle remplace les autres filtres.
+      if (voulus) return voulus.has(cleBl(r.bl_reference))
       if (organisation === 'non' && r.tournee_code) return false
       if (organisation === 'oui' && !r.tournee_code) return false
       if (statutsSel.length && !statutsSel.includes(r.statut_libelle)) return false
@@ -316,9 +354,45 @@ function OrganisationTransport() {
       const c = typeof va === 'number' && typeof vb === 'number' ? va - vb : String(va).localeCompare(String(vb), 'fr', { numeric: true })
       return c * tri.dir
     })
-  }, [rowsGeo, organisation, statutsSel, tagsSel, agencesSel, adresseDiff, livDu, livAu, recherche, tri, params])
+  }, [rowsGeo, organisation, statutsSel, tagsSel, agencesSel, adresseDiff, livDu, livAu, recherche, tri, params, listeBl])
 
   useEffect(() => { setNbAffiches(300) }, [filtres.length])
+
+  // Seuls les BL cochés ET affichés comptent (tag, tournées, compteurs).
+  const selVisible = useMemo(() => filtres.filter((r) => selection.has(r.movement_id)), [filtres, selection])
+  const detailBl = useMemo(() => rows.find((r) => r.movement_id === detailId) || null, [rows, detailId])
+  const listeAbsents = useMemo(() => {
+    if (!listeBl) return []
+    const charges = new Set(rowsBlg.map((r) => cleBl(r.bl_reference)))
+    return listeBl.filter((x) => !charges.has(x))
+  }, [listeBl, rowsBlg])
+
+  // Les BL de la liste collée sont cochés d'office, y compris après un rechargement BLG.
+  useEffect(() => {
+    if (!listeBl) return
+    const voulus = new Set(listeBl)
+    setSelection(new Set(rowsBlg.filter((r) => voulus.has(cleBl(r.bl_reference))).map((r) => r.movement_id)))
+  }, [listeBl, rowsBlg])
+
+  /** Coche / décoche un BL ; avec Maj, toute la plage depuis le dernier BL cliqué. */
+  function cocher(id: number, coche: boolean, plage: boolean) {
+    const j = filtres.findIndex((r) => r.movement_id === id)
+    const i = plage ? filtres.findIndex((r) => r.movement_id === dernierCoche.current) : -1
+    const cibles = i >= 0 ? filtres.slice(Math.min(i, j), Math.max(i, j) + 1).map((r) => r.movement_id) : [id]
+    dernierCoche.current = id
+    setSelection((s) => {
+      const n = new Set(s)
+      cibles.forEach((x) => (coche ? n.add(x) : n.delete(x)))
+      return n
+    })
+  }
+
+  function validerListe() {
+    const refs = lireListeBl(saisieListe || '')
+    if (!refs.length) { setMessage('Aucun n° de BL reconnu dans la liste collée.'); return }
+    setListeBl(refs)
+    setSaisieListe(null)
+  }
 
   const kpis = useMemo(() => {
     let poids = 0, volume = 0, metrage = 0, sansDate = 0, organises = 0, nonGeo = 0
@@ -358,7 +432,7 @@ function OrganisationTransport() {
 
   // ---------------------------------------------------------- Propositions
   async function proposer() {
-    const base = (selection.size ? filtres.filter((r) => selection.has(r.movement_id)) : filtres).filter((r) => !r.tournee_code)
+    const base = (selVisible.length ? selVisible : filtres).filter((r) => !r.tournee_code)
     if (!base.length) { setMessage('Aucun BL non organisé dans la sélection.'); return }
     setCalculEnCours('Géocodage des adresses…')
     setErreur(null)
@@ -622,13 +696,20 @@ function OrganisationTransport() {
 
   // ------------------------------------------------- Tags transport manuels
   async function appliquerTag(tag: string | null) {
-    const ids = Array.from(selection)
+    const ids = selVisible.map((r) => r.movement_id)
     if (!ids.length) return
     setErreur(null)
-    const { error } = tag
-      ? await supabase.from('transport_bl_tags_manuels').upsert(ids.map((movement_id) => ({ movement_id, tag, maj_le: new Date().toISOString() })), { onConflict: 'movement_id' })
-      : await supabase.from('transport_bl_tags_manuels').delete().in('movement_id', ids)
-    if (error) { setErreur(`Tags : ${error.message}`); return }
+    // Par lots de 200 : au-delà, la requête de suppression dépasse la longueur d'URL admise.
+    for (let i = 0; i < ids.length; i += 200) {
+      const lot = ids.slice(i, i + 200)
+      const { error } = tag
+        ? await supabase.from('transport_bl_tags_manuels').upsert(lot.map((movement_id) => ({ movement_id, tag, maj_le: new Date().toISOString() })), { onConflict: 'movement_id' })
+        : await supabase.from('transport_bl_tags_manuels').delete().in('movement_id', lot)
+      if (error) {
+        setErreur(`Tags : ${error.message}${i ? ` — ${i} BL sur ${ids.length} traités, rechargez BLG avant de recommencer` : ''}`)
+        return
+      }
+    }
     setTagsManuels((m) => {
       const n = new Map(m)
       ids.forEach((id) => (tag ? n.set(id, tag) : n.delete(id)))
@@ -784,6 +865,8 @@ function OrganisationTransport() {
       {message && <div className="mb-2 rounded border border-[#CFD9C3] bg-[#EEF4E8] px-3 py-2 text-[12px] text-[#3D6B21]">{message} <button className="ml-2 underline" onClick={() => setMessage(null)}>fermer</button></div>}
       {calculEnCours && <div className="fixed bottom-4 right-4 z-50 rounded bg-[#0B1220] px-4 py-2 text-[12px] text-[#F5F3EC] shadow-lg">⏳ {calculEnCours}</div>}
 
+      {detailBl && <DetailBl bl={detailBl} params={params} onClose={fermerDetail} />}
+
       {/* ============================================================ BL */}
       {onglet === 'bl' && (
         <section className="rounded-lg bg-white p-3 shadow-sm">
@@ -810,7 +893,32 @@ function OrganisationTransport() {
               <option value="tous">Toutes adresses</option><option value="oui">Adresse ≠ client</option><option value="non">Adresse du client</option>
             </select>
             <input value={recherche} onChange={(e) => setRecherche(e.target.value)} placeholder="BL, CDC, client, ville, commentaire…" className="w-56 rounded border border-[#D6D1C3] px-2 py-1 text-[12px]" />
+            <button onClick={() => setSaisieListe((v) => (v === null ? '' : null))} className="rounded border border-[#5A3F86] px-2 py-1 text-[12px] font-semibold text-[#5A3F86]">Coller une liste de BL</button>
           </div>
+
+          {saisieListe !== null && (
+            <div className="mt-2 rounded border border-[#E3DFD3] bg-[#FAF9F5] p-3 text-[12px]">
+              <label htmlFor="liste-bl" className="font-semibold">N° de BL à sélectionner</label>
+              <span className="ml-2 text-[#6B6656]">Copiés depuis Excel ou un mail, un par ligne ou séparés par des espaces ou virgules, avec ou sans « BL ».</span>
+              <textarea id="liste-bl" autoFocus rows={5} value={saisieListe} onChange={(e) => setSaisieListe(e.target.value)} placeholder={'BL298884\nBL298886'} className="mt-1 block w-full max-w-xl rounded border border-[#D6D1C3] bg-white px-2 py-1 font-mono text-[12px]" />
+              <div className="mt-2 flex gap-2">
+                <button onClick={validerListe} disabled={!lireListeBl(saisieListe).length} className="rounded bg-[#5A3F86] px-2.5 py-1 font-semibold text-white disabled:opacity-40">Sélectionner {lireListeBl(saisieListe).length} BL</button>
+                <button onClick={() => setSaisieListe(null)} className="rounded border border-[#D6D1C3] bg-white px-2.5 py-1">Annuler</button>
+              </div>
+            </div>
+          )}
+          {listeBl && (
+            <div className="mt-2 flex flex-wrap items-center gap-2 rounded bg-[#F3EFFA] px-3 py-1.5 text-[12px] text-[#3F2B63]">
+              <span><b>Liste collée :</b> {listeBl.length - listeAbsents.length} BL trouvé(s) sur {listeBl.length}, les autres filtres sont suspendus.</span>
+              {listeAbsents.length > 0 && !chargementEnCours && (
+                <span className="text-[#8B3A1C]">
+                  Non trouvés : {listeAbsents.slice(0, 15).map((x) => `BL${x}`).join(', ')}{listeAbsents.length > 15 ? ` et ${listeAbsents.length - 15} autres` : ''} (autre dépôt, hors période de création{inclureLivres ? '' : ' ou déjà livrés'}).
+                </span>
+              )}
+              {listeAbsents.length > 0 && !inclureLivres && <button onClick={() => setInclureLivres(true)} className="underline">Chercher aussi dans les BL livrés</button>}
+              <button onClick={() => { setListeBl(null); setSelection(new Set()) }} className="ml-auto underline">Quitter la liste</button>
+            </div>
+          )}
 
           {meta && !meta.tags_bl_synchronises && (
             <div className="mt-2 rounded bg-[#FFF6E5] px-3 py-1.5 text-[11.5px] text-[#7A5410]">
@@ -826,16 +934,16 @@ function OrganisationTransport() {
           {peutOrganiser && (
             <div className="mt-2 flex flex-wrap items-center gap-2 rounded border border-[#E3DFD3] bg-[#FAF9F5] px-3 py-1.5 text-[12px]">
               <b>Tag transport</b>
-              <span className="text-[#6B6656]">{selection.size ? `${selection.size} BL sélectionné(s)` : 'cochez des BL pour leur donner un tag'}</span>
+              <span className="text-[#6B6656]">{selVisible.length ? `${selVisible.length} BL sélectionné(s)` : 'cochez des BL ou collez une liste pour leur donner un tag'}</span>
               <select value={tagAAppliquer} onChange={(e) => setTagAAppliquer(e.target.value)} className="rounded border border-[#D6D1C3] px-2 py-1 text-[12px]">
                 {Array.from(new Set([...TAGS_TRANSPORT, ...departs.map((d) => d.tag)])).map((t) => {
                   const dp = departs.find((d) => d.tag === t && d.actif)
                   return <option key={t} value={t}>{t}{dp ? ` — départ ${dp.libelle}` : ''}</option>
                 })}
               </select>
-              <button disabled={!selection.size} onClick={() => void appliquerTag(tagAAppliquer)} className="rounded bg-[#5A3F86] px-2.5 py-1 font-semibold text-white disabled:opacity-40">Appliquer le tag</button>
-              <button disabled={!selection.size} onClick={() => void appliquerTag(null)} className="rounded border border-[#D6D1C3] px-2.5 py-1 disabled:opacity-40">Retirer le tag saisi</button>
-              <span className="text-[11px] text-[#8A8474]">Le tag saisi remplace celui de BLG pour le transport (badge pointillé). Astuce : filtrez « Tags : Sans tag » puis cochez tout.</span>
+              <button disabled={!selVisible.length} onClick={() => void appliquerTag(tagAAppliquer)} className="rounded bg-[#5A3F86] px-2.5 py-1 font-semibold text-white disabled:opacity-40">Appliquer le tag</button>
+              <button disabled={!selVisible.length} onClick={() => void appliquerTag(null)} className="rounded border border-[#D6D1C3] px-2.5 py-1 disabled:opacity-40">Retirer le tag saisi</button>
+              <span className="text-[11px] text-[#8A8474]">Le tag saisi remplace celui de BLG pour le transport (badge pointillé). Astuce : Maj + clic coche toute une plage de BL.</span>
             </div>
           )}
 
@@ -855,7 +963,7 @@ function OrganisationTransport() {
               </label>
               <label className="text-[11px] text-[#6B6656]">Date pour les BL sans date<br /><input type="date" value={dateDefaut} onChange={(e) => setDateDefaut(e.target.value)} className="rounded border border-[#D6D1C3] px-2 py-1 text-[12px]" /></label>
               <button onClick={() => void proposer()} disabled={!!calculEnCours} className="rounded bg-[#7A5EA8] px-3 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50">
-                🚚 Proposer des tournées {selection.size ? `(${selection.size} sélectionnés)` : `(${filtres.filter((r) => !r.tournee_code).length} BL filtrés)`}
+                🚚 Proposer des tournées {selVisible.length ? `(${selVisible.length} sélectionnés)` : `(${filtres.filter((r) => !r.tournee_code).length} BL filtrés)`}
               </button>
               <button onClick={() => void exporterListe()} className="rounded border border-[#D6D1C3] px-3 py-1.5 text-[12px]">⤓ Excel</button>
             </div>
@@ -865,7 +973,7 @@ function OrganisationTransport() {
             <table className="w-full border-collapse text-[11.5px]">
               <thead>
                 <tr>
-                  <th className="sticky top-0 z-10 bg-[#F4F3F0] px-2"><input type="checkbox" checked={selection.size > 0 && selection.size === filtres.length} onChange={(e) => setSelection(e.target.checked ? new Set(filtres.map((r) => r.movement_id)) : new Set())} /></th>
+                  <th className="sticky top-0 z-10 bg-[#F4F3F0] px-2"><input type="checkbox" aria-label="Tout sélectionner" title="Sélectionner tous les BL filtrés" checked={filtres.length > 0 && selVisible.length === filtres.length} onChange={(e) => setSelection(e.target.checked ? new Set(filtres.map((r) => r.movement_id)) : new Set())} /></th>
                   <Th k="bl_reference">BL</Th><Th k="statut_libelle">Statut</Th><Th k="created_at">Créé le</Th><Th k="date_cible">Livraison demandée</Th>
                   <Th k="date_transport_planifiee">Planifiée</Th><Th k="date_enlevement">Enlèvement</Th><Th k="transporteur_blg">Transporteur</Th>
                   <Th k="numero_client">Client</Th><Th k="agence">Agence</Th><Th k="ville">Adresse de livraison</Th>
@@ -883,8 +991,11 @@ function OrganisationTransport() {
                   const st = r.tournee_statut ? STATUTS_TOURNEE[r.tournee_statut] : null
                   return (
                     <tr key={r.movement_id} className={`border-t border-[#F0EDE4] align-top hover:bg-[#FAF8F2] ${selection.has(r.movement_id) ? 'bg-[#F3EFFA]' : ''}`}>
-                      <td className="px-2 py-1"><input type="checkbox" checked={selection.has(r.movement_id)} onChange={(e) => setSelection((s) => { const n = new Set(s); if (e.target.checked) n.add(r.movement_id); else n.delete(r.movement_id); return n })} /></td>
-                      <td className="whitespace-nowrap px-2 py-1 font-semibold">{r.bl_reference}{r.emetteur && r.emetteur !== meta?.depot_libelle ? <div className="text-[10px] font-normal text-[#8A8474]">{r.emetteur}</div> : null}</td>
+                      <td className="px-2 py-1"><input type="checkbox" checked={selection.has(r.movement_id)} aria-label={`Sélectionner ${r.bl_reference}`} onChange={(e) => cocher(r.movement_id, e.target.checked, (e.nativeEvent as MouseEvent).shiftKey === true)} /></td>
+                      <td className="whitespace-nowrap px-2 py-1 font-semibold">
+                        <button onClick={() => setDetailId(r.movement_id)} title="Voir le détail du BL" className="font-semibold text-[#2F6FB0] hover:underline">{r.bl_reference}</button>
+                        {documents[r.movement_id] && <a href={lienBlProd(documents[r.movement_id])} target="_blank" rel="noopener noreferrer" title="Ouvrir le BL dans BLG Prod" aria-label={`Ouvrir ${r.bl_reference} dans BLG Prod`} className="ml-1 px-1 text-[#2F6FB0]">↗</a>}
+                        {r.emetteur && r.emetteur !== meta?.depot_libelle ? <div className="text-[10px] font-normal text-[#8A8474]">{r.emetteur}</div> : null}</td>
                       <td className="px-2 py-1"><Badge bg={r.statut_couleur || (r.a_organiser ? '#DCE7F5' : '#E7E4D8')} fg={r.statut_couleur ? '#fff' : '#1D4E89'}>{r.statut_libelle}</Badge></td>
                       <td className="whitespace-nowrap px-2 py-1">{fmtDate(r.created_at)}</td>
                       <td className="whitespace-nowrap px-2 py-1" title={`BL : ${fmtDate(r.date_livraison_prevue_bl) || '—'} · forcée : ${fmtDate(r.date_forcee) || '—'} · ligne CDC : ${fmtDate(r.date_ligne_requise) || '—'} · CDC : ${fmtDate(r.date_cdc_requise) || '—'}`}>
@@ -979,7 +1090,7 @@ function OrganisationTransport() {
                         {t.arrets.map((a, i) => (
                           <tr key={a.movement_id} className="border-t border-[#F0EDE4] align-top">
                             <td className="px-1 font-bold">{i + 1}</td>
-                            <td className="whitespace-nowrap">{a.bl.bl_reference}<div className="text-[10px] text-[#8A8474]">{a.bl.cdc_refs}</div></td>
+                            <td className="whitespace-nowrap"><button onClick={() => setDetailId(a.movement_id)} title="Voir le détail du BL" className="text-[#2F6FB0] hover:underline">{a.bl.bl_reference}</button><div className="text-[10px] text-[#8A8474]">{a.bl.cdc_refs}</div></td>
                             <td>{a.bl.livraison_nom || a.bl.client_nom}<div className="text-[10px] text-[#8A8474]">{a.bl.numero_client} · {a.bl.agence}</div></td>
                             <td className="max-w-[240px]">{a.bl.code_postal} {a.bl.ville}{a.bl.adresse_differente ? ' ≠' : ''}<div className="truncate text-[10px] text-[#8A8474]" title={a.bl.adresse || ''}>{a.bl.adresse_rue}</div></td>
                             <td className="text-right">{fmtNb(a.km_depuis_prec)}<div className="text-[10px] text-[#8A8474]">{fmtDuree(a.min_depuis_prec)}</div></td>
@@ -1014,7 +1125,7 @@ function OrganisationTransport() {
                     <tbody>
                       {g.affretements.map((a, i) => (
                         <tr key={a.movement_id} className="border-t border-[#F3DDD2] align-top">
-                          <td className="whitespace-nowrap py-1">{a.bl.bl_reference}</td>
+                          <td className="whitespace-nowrap py-1"><button onClick={() => setDetailId(a.movement_id)} title="Voir le détail du BL" className="text-[#2F6FB0] hover:underline">{a.bl.bl_reference}</button></td>
                           <td>{a.bl.livraison_nom || a.bl.client_nom}<div className="text-[10px] text-[#8A8474]">{a.bl.code_postal} {a.bl.ville}</div></td>
                           <td className="whitespace-nowrap">{fmtNb(a.metrage, 2)} m · {fmtNb(a.poids_kg)} kg</td>
                           <td className="whitespace-nowrap font-semibold">{fmtNb(a.prix_affretement ?? prixAffretement(a, g.depart.fms, params))} €</td>
