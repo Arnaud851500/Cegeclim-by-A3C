@@ -52,7 +52,7 @@ export default function SourceBlgBadge({ domaines }: { domaines: DomaineDonnees[
   return (
     <span
       title={titre}
-      style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '3px 8px', borderRadius: 999, background: '#ffffff', border: '1px solid rgba(27,33,80,0.18)' }}
+      style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0, gap: 6, padding: '3px 8px', borderRadius: 999, background: '#ffffff', border: '1px solid rgba(27,33,80,0.18)' }}
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src="/blg-logo.png" alt={mixte ? 'Données BLG et SAGE' : 'Données BLG'} style={{ height: 16, width: 'auto', display: 'block' }} />
