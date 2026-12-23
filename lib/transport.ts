@@ -31,6 +31,11 @@ export type BlTransport = {
   demi_journee: string | null
   date_enlevement: string | null
   date_cible: string | null
+  /** 23/12/2026 : date qui organise les tournées — saisie du compagnon, sinon « Date livraison prévue » du BL BLG. */
+  date_planifiee?: string | null
+  date_planifiee_saisie?: boolean
+  /** Date demandée par le client : ligne de CDC, sinon CDC, sinon date forcée du BL. */
+  date_demandee?: string | null
   transporteur_blg: string | null
   numero_client: string | null
   client_nom: string | null

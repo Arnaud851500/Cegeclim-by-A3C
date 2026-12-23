@@ -38,10 +38,15 @@
  *   liens BLG Prod), ↗ → BL dans BLG Prod ; sélection en masse : liste de n° de
  *   BL collée, Maj + clic pour une plage. Tag et tournées ne portent que sur les
  *   BL cochés ET affichés (un BL masqué par un filtre n'est jamais modifié).
+ *   Les tournées s'organisent sur la DATE PLANIFIÉE (« Date livraison prévue » du
+ *   BL BLG, delivery_date_expected), plus sur la date demandée par le client.
+ *   Elle se saisit en masse dans le compagnon (absente des BL repris de SAGE) ;
+ *   la saisie prime sur BLG mais n'est pas écrite dans BLG.
  *
  * SQL : supabase/migrations/20261203_organisation_transport.sql,
  *       supabase/migrations/20261221_transport_tags_departs.sql,
- *       supabase/migrations/20261223_transport_detail_bl.sql
+ *       supabase/migrations/20261223_transport_detail_bl.sql,
+ *       supabase/migrations/20261223b_transport_dates_planifiees.sql
  */
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -84,10 +89,41 @@ const COULEURS = ['#2F6FB0', '#7A5EA8', '#3D8B5F', '#B4761A', '#A5482A', '#1F7A8
 /** « bl298884 », « BL 298884 » et « 298884 » désignent le même BL. */
 const cleBl = (ref: string) => ref.toUpperCase().replace(/^BL[\s-]*/, '').trim()
 
-/** N° de BL contenus dans un texte collé (Excel, mail…), sans doublon ; CDC, poids, codes postaux et téléphones sont ignorés. */
-function lireListeBl(texte: string): string[] {
-  const refs = texte.toUpperCase().replace(/\bBL[\s-]+(?=\d)/g, 'BL').split(/[\s,;|/]+/).filter((x) => /^(BL[A-Z]?\d{4,}|\d{6,8})(-\d+)?$/.test(x)).map(cleBl)
+/** « BL » n'est réaffiché que devant les n° repris de SAGE (298884, F041834), pas devant VTE1463-1. */
+const refBl = (cle: string) => (/^F?\d{5,}/.test(cle) ? `BL${cle}` : cle)
+
+/**
+ * N° de BL contenus dans un texte collé (Excel, mail…), sans doublon : BL298884,
+ * 298884, VTE1463-1, et tout n° déjà chargé à l'écran (0677-1, B0218…).
+ * CDC, poids, codes postaux et téléphones sont ignorés.
+ */
+function lireListeBl(texte: string, connus: Set<string>): string[] {
+  const refs = texte.toUpperCase().replace(/\bBL[\s-]+(?=\d)/g, 'BL').split(/[\s,;|/]+/)
+    .filter((x) => connus.has(cleBl(x)) || /^(BL[A-Z]?\d{4,}|\d{6,8}|VTE\d+-\d+[A-Z]?)(-\d+)?$/.test(x)).map(cleBl)
   return Array.from(new Set(refs))
+}
+
+/** Lecture complète d'une table de saisies par pages de 1 000 (limite de l'API). */
+async function lireSaisies<T>(table: string, colonnes: string): Promise<{ lignes: T[]; erreur: string | null }> {
+  const lignes: T[] = []
+  for (let de = 0; ; de += 1000) {
+    const { data, error } = await supabase.from(table).select(colonnes).order('movement_id').range(de, de + 999)
+    if (error) return { lignes, erreur: error.message }
+    lignes.push(...((data || []) as T[]))
+    if ((data || []).length < 1000) return { lignes, erreur: null }
+  }
+}
+
+/** Écrit (ou supprime si ligne = null) les saisies des BL, par lots de 200 : au-delà, l'URL de suppression est trop longue. */
+async function ecrireSaisies(table: string, ids: number[], ligne: Record<string, string> | null): Promise<string | null> {
+  for (let i = 0; i < ids.length; i += 200) {
+    const lot = ids.slice(i, i + 200)
+    const { error } = ligne
+      ? await supabase.from(table).upsert(lot.map((movement_id) => ({ movement_id, ...ligne, maj_le: new Date().toISOString() })), { onConflict: 'movement_id' })
+      : await supabase.from(table).delete().in('movement_id', lot)
+    if (error) return `${error.message}${i ? ` — ${i} BL sur ${ids.length} traités, rechargez BLG avant de recommencer` : ''}`
+  }
+  return null
 }
 
 function joursOuvresPlus(n: number) {
@@ -178,6 +214,9 @@ function OrganisationTransport() {
   const [rowsBlg, setRows] = useState<BlTransport[]>([])
   // 21/12/2026 : tags transport saisis dans le compagnon (remplacent les tags BLG) et départs par tag
   const [tagsManuels, setTagsManuels] = useState<Map<number, string>>(new Map())
+  // 23/12/2026 : dates planifiées saisies dans le compagnon (priment sur la date de livraison prévue de BLG)
+  const [datesManuelles, setDatesManuelles] = useState<Map<number, string>>(new Map())
+  const [dateAAppliquer, setDateAAppliquer] = useState(() => joursOuvresPlus(1))
   const [departs, setDeparts] = useState<TagDepartRow[]>([])
   const [departsGeo, setDepartsGeo] = useState<Map<string, LatLng>>(new Map())
   const [tagAAppliquer, setTagAAppliquer] = useState('GTA')
@@ -189,13 +228,14 @@ function OrganisationTransport() {
   // Filtres écran
   const [livDu, setLivDu] = useState('')
   const [livAu, setLivAu] = useState('')
+  const [livBase, setLivBase] = useState<'date_planifiee' | 'date_demandee'>('date_planifiee')
   const [statutsSel, setStatutsSel] = useState<string[]>([])
   const [organisation, setOrganisation] = useState<'non' | 'oui' | 'tous'>('non')
   const [tagsSel, setTagsSel] = useState<string[]>([])
   const [agencesSel, setAgencesSel] = useState<string[]>([])
   const [adresseDiff, setAdresseDiff] = useState<'tous' | 'oui' | 'non'>('tous')
   const [recherche, setRecherche] = useState('')
-  const [tri, setTri] = useState<{ k: string; dir: 1 | -1 }>({ k: 'date_cible', dir: 1 })
+  const [tri, setTri] = useState<{ k: string; dir: 1 | -1 }>({ k: 'date_planifiee', dir: 1 })
   const [selection, setSelection] = useState<Set<number>>(new Set())
   const [nbAffiches, setNbAffiches] = useState(300)
   // 23/12/2026 : détail d'un BL, liens BLG Prod, sélection par liste ou par plage
@@ -260,16 +300,14 @@ function OrganisationTransport() {
     if (error) { setErreur(error.message); return }
     const res = data as { rows: BlTransport[]; depot_libelle: string | null; depot_adresse: string | null; synchro_blg: string | null; tags_bl_synchronises: boolean }
     setRows(res.rows || [])
-    // Lecture par pages de 1 000 (limite de l'API) : les tags se posent désormais en masse.
-    const tm: { movement_id: number; tag: string }[] = []
-    let tmComplet = false
-    for (let de = 0; !tmComplet; de += 1000) {
-      const lot = await supabase.from('transport_bl_tags_manuels').select('movement_id, tag').order('movement_id').range(de, de + 999)
-      if (lot.error) { setErreur(`Tags : ${lot.error.message}`); break }
-      tm.push(...((lot.data || []) as { movement_id: number; tag: string }[]))
-      tmComplet = (lot.data || []).length < 1000
-    }
-    if (tmComplet) setTagsManuels(new Map(tm.map((x) => [x.movement_id, x.tag])))
+    const [tm, dp] = await Promise.all([
+      lireSaisies<{ movement_id: number; tag: string }>('transport_bl_tags_manuels', 'movement_id, tag'),
+      lireSaisies<{ movement_id: number; date_planifiee: string }>('transport_bl_dates_planifiees', 'movement_id, date_planifiee'),
+    ])
+    if (tm.erreur) setErreur(`Tags : ${tm.erreur}`)
+    else setTagsManuels(new Map(tm.lignes.map((x) => [x.movement_id, x.tag])))
+    if (dp.erreur) setErreur(`Dates planifiées : ${dp.erreur}`)
+    else setDatesManuelles(new Map(dp.lignes.map((x) => [x.movement_id, x.date_planifiee])))
     // Liens BLG Prod : facultatifs, la liste reste utilisable sans eux.
     void supabase.rpc('get_transport_bl_liens', { p_ids: (res.rows || []).map((x) => x.movement_id) }).then(({ data: liens, error: e }) => {
       if (!e && liens) setDocuments(liens as Record<string, string>)
@@ -292,11 +330,18 @@ function OrganisationTransport() {
   useEffect(() => { void chargerBl() }, [chargerBl])
   useEffect(() => { if (onglet === 'validees') void chargerValidees() }, [onglet, chargerValidees])
 
-  // Tag transport effectif : le tag saisi dans le compagnon remplace les tags BLG.
-  const rows = useMemo(() => rowsBlg.map((r) => {
+  // Saisies du compagnon : le tag remplace les tags BLG, la date planifiée remplace celle de BLG.
+  const rows = useMemo(() => rowsBlg.map((r): BlTransport => {
     const m = tagsManuels.get(r.movement_id)
-    return m ? { ...r, tags: [m], tags_blg: r.tags, tag_manuel: m } : r
-  }), [rowsBlg, tagsManuels])
+    const d = datesManuelles.get(r.movement_id)
+    return {
+      ...r,
+      ...(m ? { tags: [m], tags_blg: r.tags, tag_manuel: m } : {}),
+      date_planifiee: d || r.date_livraison_prevue_bl?.slice(0, 10) || null,
+      date_planifiee_saisie: !!d,
+      date_demandee: (r.date_ligne_requise || r.date_cdc_requise || r.date_forcee)?.slice(0, 10) || null,
+    }
+  }), [rowsBlg, tagsManuels, datesManuelles])
 
   // -------------------------------------------------------------- Filtres
   const rowsGeo = useMemo(() => rows.map((r) => {
@@ -330,8 +375,9 @@ function OrganisationTransport() {
       if (agencesSel.length && !agencesSel.includes(r.agence || 'Sans agence')) return false
       if (adresseDiff === 'oui' && !r.adresse_differente) return false
       if (adresseDiff === 'non' && r.adresse_differente) return false
-      if (livDu && (!r.date_cible || r.date_cible < livDu)) return false
-      if (livAu && (!r.date_cible || r.date_cible > livAu)) return false
+      const dateFiltre = r[livBase]
+      if (livDu && (!dateFiltre || dateFiltre < livDu)) return false
+      if (livAu && (!dateFiltre || dateFiltre > livAu)) return false
       if (s) {
         const txt = [r.bl_reference, r.cdc_refs, r.numero_client, r.client_nom, r.adresse, r.ville, r.code_postal, r.contact_nom, r.commentaire_interne, r.tournee_code].join(' ').toLowerCase()
         if (!txt.includes(s)) return false
@@ -354,18 +400,15 @@ function OrganisationTransport() {
       const c = typeof va === 'number' && typeof vb === 'number' ? va - vb : String(va).localeCompare(String(vb), 'fr', { numeric: true })
       return c * tri.dir
     })
-  }, [rowsGeo, organisation, statutsSel, tagsSel, agencesSel, adresseDiff, livDu, livAu, recherche, tri, params, listeBl])
+  }, [rowsGeo, organisation, statutsSel, tagsSel, agencesSel, adresseDiff, livDu, livAu, livBase, recherche, tri, params, listeBl])
 
   useEffect(() => { setNbAffiches(300) }, [filtres.length])
 
   // Seuls les BL cochés ET affichés comptent (tag, tournées, compteurs).
   const selVisible = useMemo(() => filtres.filter((r) => selection.has(r.movement_id)), [filtres, selection])
   const detailBl = useMemo(() => rows.find((r) => r.movement_id === detailId) || null, [rows, detailId])
-  const listeAbsents = useMemo(() => {
-    if (!listeBl) return []
-    const charges = new Set(rowsBlg.map((r) => cleBl(r.bl_reference)))
-    return listeBl.filter((x) => !charges.has(x))
-  }, [listeBl, rowsBlg])
+  const refsChargees = useMemo(() => new Set(rowsBlg.map((r) => cleBl(r.bl_reference))), [rowsBlg])
+  const listeAbsents = useMemo(() => (listeBl || []).filter((x) => !refsChargees.has(x)), [listeBl, refsChargees])
 
   // Les BL de la liste collée sont cochés d'office, y compris après un rechargement BLG.
   useEffect(() => {
@@ -388,7 +431,7 @@ function OrganisationTransport() {
   }
 
   function validerListe() {
-    const refs = lireListeBl(saisieListe || '')
+    const refs = lireListeBl(saisieListe || '', refsChargees)
     if (!refs.length) { setMessage('Aucun n° de BL reconnu dans la liste collée.'); return }
     setListeBl(refs)
     setSaisieListe(null)
@@ -400,7 +443,7 @@ function OrganisationTransport() {
       poids += Number(r.poids_kg) || 0
       volume += Number(r.volume_m3) || 0
       metrage += chargement(r, params).metrage
-      if (!r.date_cible) sansDate += 1
+      if (!r.date_planifiee) sansDate += 1
       if (r.tournee_code) organises += 1
       if (r.lat == null) nonGeo += 1
     })
@@ -464,7 +507,7 @@ function OrganisationTransport() {
       const fms = departDirect(d, libFms, adrFms)
       const parCle = new Map<string, { groupe: string; date: string; depart: Depart; bls: BlTransport[] }>()
       enrichis.forEach((r) => {
-        const date = (r.date_cible || dateDefaut).slice(0, 10)
+        const date = r.date_planifiee || dateDefaut
         const td = tagDepart(r.tags, departs)
         const dep = (td && parTag.get(td.tag)) || fms
         const groupe = cleGroupe(r, regroupement)
@@ -647,7 +690,7 @@ function OrganisationTransport() {
         dimensionnement: a.dimensionnement || null,
         contact_nom: a.bl.contact_nom,
         contact_tel: a.bl.contact_tel,
-        date_demandee: a.bl.date_cible,
+        date_demandee: a.bl.date_demandee ?? null,
         km_depuis_prec: a.km_depuis_prec ?? null,
         min_depuis_prec: a.min_depuis_prec ?? null,
       })),
@@ -699,23 +742,40 @@ function OrganisationTransport() {
     const ids = selVisible.map((r) => r.movement_id)
     if (!ids.length) return
     setErreur(null)
-    // Par lots de 200 : au-delà, la requête de suppression dépasse la longueur d'URL admise.
-    for (let i = 0; i < ids.length; i += 200) {
-      const lot = ids.slice(i, i + 200)
-      const { error } = tag
-        ? await supabase.from('transport_bl_tags_manuels').upsert(lot.map((movement_id) => ({ movement_id, tag, maj_le: new Date().toISOString() })), { onConflict: 'movement_id' })
-        : await supabase.from('transport_bl_tags_manuels').delete().in('movement_id', lot)
-      if (error) {
-        setErreur(`Tags : ${error.message}${i ? ` — ${i} BL sur ${ids.length} traités, rechargez BLG avant de recommencer` : ''}`)
-        return
-      }
-    }
+    const err = await ecrireSaisies('transport_bl_tags_manuels', ids, tag ? { tag } : null)
+    if (err) { setErreur(`Tags : ${err}`); return }
     setTagsManuels((m) => {
       const n = new Map(m)
       ids.forEach((id) => (tag ? n.set(id, tag) : n.delete(id)))
       return n
     })
     setMessage(tag ? `Tag ${tag} appliqué à ${ids.length} BL (remplace le tag BLG pour le transport).` : `Tag saisi retiré de ${ids.length} BL : retour aux tags BLG.`)
+  }
+
+  // ------------------------------------------------- Date planifiée saisie
+  async function appliquerDate(date: string | null) {
+    // Un BL déjà en tournée garde la date de sa tournée : il faut d'abord annuler celle-ci.
+    const ids = selVisible.filter((r) => !r.tournee_code).map((r) => r.movement_id)
+    const exclus = selVisible.length - ids.length
+    if (!ids.length) { setMessage('Les BL sélectionnés sont déjà dans une tournée validée : annulez la tournée pour changer leur date.'); return }
+    setErreur(null)
+    const err = await ecrireSaisies('transport_bl_dates_planifiees', ids, date ? { date_planifiee: date } : null)
+    if (err) { setErreur(`Dates planifiées : ${err}`); return }
+    setDatesManuelles((m) => {
+      const n = new Map(m)
+      ids.forEach((id) => (date ? n.set(id, date) : n.delete(id)))
+      return n
+    })
+    // Les propositions calculées avec l'ancienne date ne sont plus valables.
+    const touches = new Set(ids)
+    const restants = groupes.filter((g) => ![...g.tournees.flatMap((t) => t.arrets), ...g.affretements, ...g.non_geocodes].some((a) => touches.has(a.movement_id)))
+    const perimes = groupes.length - restants.length
+    if (perimes) setGroupes(restants)
+    setMessage([
+      date ? `${ids.length} BL planifié(s) au ${fmtDate(date)} dans le compagnon (BLG n’est pas modifié).` : `Date saisie retirée de ${ids.length} BL : retour à la date de BLG.`,
+      exclus ? `${exclus} BL déjà en tournée non modifié(s).` : '',
+      perimes ? `${perimes} groupe(s) de propositions retiré(s) : relancez « Proposer des tournées ».` : '',
+    ].filter(Boolean).join(' '))
   }
 
   // ------------------------------------------------------ Départs par tag
@@ -776,9 +836,9 @@ function OrganisationTransport() {
     const ws = wb.addWorksheet('BL à organiser')
     const cols: { h: string; f: (r: BlTransport) => unknown; w?: number }[] = [
       { h: 'BL', f: (r) => r.bl_reference, w: 12 }, { h: 'Statut', f: (r) => r.statut_libelle }, { h: 'Créé le', f: (r) => fmtDate(r.created_at) },
-      { h: 'Date livraison (cible)', f: (r) => fmtDate(r.date_cible) }, { h: 'Livraison prévue BL', f: (r) => fmtDate(r.date_livraison_prevue_bl) },
+      { h: 'Livraison planifiée', f: (r) => fmtDate(r.date_planifiee) }, { h: 'Livraison prévue BLG', f: (r) => fmtDate(r.date_livraison_prevue_bl) },
       { h: 'Livraison demandée ligne', f: (r) => fmtDate(r.date_ligne_requise) }, { h: 'Livraison demandée CDC', f: (r) => fmtDate(r.date_cdc_requise) },
-      { h: 'Transport planifié', f: (r) => `${fmtDate(r.date_transport_planifiee)} ${r.demi_journee || ''}`.trim() }, { h: 'Enlèvement', f: (r) => fmtDate(r.date_enlevement) },
+      { h: 'Date transport BLG', f: (r) => `${fmtDate(r.date_transport_planifiee)} ${r.demi_journee || ''}`.trim() }, { h: 'Enlèvement', f: (r) => fmtDate(r.date_enlevement) },
       { h: 'Transporteur BLG', f: (r) => r.transporteur_blg }, { h: 'N° client', f: (r) => r.numero_client }, { h: 'Client', f: (r) => r.client_nom, w: 28 },
       { h: 'Agence', f: (r) => r.agence }, { h: 'Adresse de livraison', f: (r) => r.adresse, w: 40 }, { h: 'CP', f: (r) => r.code_postal }, { h: 'Ville', f: (r) => r.ville },
       { h: 'Adresse différente du client', f: (r) => (r.adresse_differente ? 'Oui' : 'Non') }, { h: 'Poids (kg)', f: (r) => Number(r.poids_kg) }, { h: 'Volume (m³)', f: (r) => Number(r.volume_m3) },
@@ -881,7 +941,12 @@ function OrganisationTransport() {
             <label className="flex items-center gap-1 pb-1 text-[12px]"><input type="checkbox" checked={inclureLivres} onChange={(e) => setInclureLivres(e.target.checked)} /> inclure les statuts « déjà livrés »</label>
             <button onClick={() => void chargerBl()} className="rounded bg-[#0B1220] px-3 py-1.5 text-[12px] font-semibold text-white">{chargementEnCours ? 'Chargement…' : '↻ Recharger BLG'}</button>
             <span className="mx-2 h-8 w-px bg-[#EDEAE1]" />
-            <label className="text-[11px] text-[#6B6656]">Livraison du<br /><input type="date" value={livDu} onChange={(e) => setLivDu(e.target.value)} className="rounded border border-[#D6D1C3] px-2 py-1 text-[12px]" /></label>
+            <label className="text-[11px] text-[#6B6656]">Filtrer sur<br />
+              <select value={livBase} onChange={(e) => setLivBase(e.target.value as 'date_planifiee' | 'date_demandee')} className="rounded border border-[#D6D1C3] px-2 py-1 text-[12px]">
+                <option value="date_planifiee">Date planifiée</option><option value="date_demandee">Date demandée</option>
+              </select>
+            </label>
+            <label className="text-[11px] text-[#6B6656]">du<br /><input type="date" value={livDu} onChange={(e) => setLivDu(e.target.value)} className="rounded border border-[#D6D1C3] px-2 py-1 text-[12px]" /></label>
             <label className="text-[11px] text-[#6B6656]">au<br /><input type="date" value={livAu} onChange={(e) => setLivAu(e.target.value)} className="rounded border border-[#D6D1C3] px-2 py-1 text-[12px]" /></label>
             <MultiChoix label="Statut" options={options.statuts} valeurs={statutsSel} onChange={setStatutsSel} />
             <MultiChoix label="Tags" options={options.tags} valeurs={tagsSel} onChange={setTagsSel} />
@@ -902,7 +967,7 @@ function OrganisationTransport() {
               <span className="ml-2 text-[#6B6656]">Copiés depuis Excel ou un mail, un par ligne ou séparés par des espaces ou virgules, avec ou sans « BL ».</span>
               <textarea id="liste-bl" autoFocus rows={5} value={saisieListe} onChange={(e) => setSaisieListe(e.target.value)} placeholder={'BL298884\nBL298886'} className="mt-1 block w-full max-w-xl rounded border border-[#D6D1C3] bg-white px-2 py-1 font-mono text-[12px]" />
               <div className="mt-2 flex gap-2">
-                <button onClick={validerListe} disabled={!lireListeBl(saisieListe).length} className="rounded bg-[#5A3F86] px-2.5 py-1 font-semibold text-white disabled:opacity-40">Sélectionner {lireListeBl(saisieListe).length} BL</button>
+                <button onClick={validerListe} disabled={!lireListeBl(saisieListe, refsChargees).length} className="rounded bg-[#5A3F86] px-2.5 py-1 font-semibold text-white disabled:opacity-40">Sélectionner {lireListeBl(saisieListe, refsChargees).length} BL</button>
                 <button onClick={() => setSaisieListe(null)} className="rounded border border-[#D6D1C3] bg-white px-2.5 py-1">Annuler</button>
               </div>
             </div>
@@ -912,7 +977,7 @@ function OrganisationTransport() {
               <span><b>Liste collée :</b> {listeBl.length - listeAbsents.length} BL trouvé(s) sur {listeBl.length}, les autres filtres sont suspendus.</span>
               {listeAbsents.length > 0 && !chargementEnCours && (
                 <span className="text-[#8B3A1C]">
-                  Non trouvés : {listeAbsents.slice(0, 15).map((x) => `BL${x}`).join(', ')}{listeAbsents.length > 15 ? ` et ${listeAbsents.length - 15} autres` : ''} (autre dépôt, hors période de création{inclureLivres ? '' : ' ou déjà livrés'}).
+                  Non trouvés : {listeAbsents.slice(0, 15).map(refBl).join(', ')}{listeAbsents.length > 15 ? ` et ${listeAbsents.length - 15} autres` : ''} (autre dépôt, hors période de création{inclureLivres ? '' : ' ou déjà livrés'}).
                 </span>
               )}
               {listeAbsents.length > 0 && !inclureLivres && <button onClick={() => setInclureLivres(true)} className="underline">Chercher aussi dans les BL livrés</button>}
@@ -944,6 +1009,14 @@ function OrganisationTransport() {
               <button disabled={!selVisible.length} onClick={() => void appliquerTag(tagAAppliquer)} className="rounded bg-[#5A3F86] px-2.5 py-1 font-semibold text-white disabled:opacity-40">Appliquer le tag</button>
               <button disabled={!selVisible.length} onClick={() => void appliquerTag(null)} className="rounded border border-[#D6D1C3] px-2.5 py-1 disabled:opacity-40">Retirer le tag saisi</button>
               <span className="text-[11px] text-[#8A8474]">Le tag saisi remplace celui de BLG pour le transport (badge pointillé). Astuce : Maj + clic coche toute une plage de BL.</span>
+              <div className="flex w-full flex-wrap items-center gap-2 border-t border-[#EDEAE1] pt-1.5">
+                <label className="flex items-center gap-2"><b>Date de livraison planifiée</b>
+                  <input type="date" value={dateAAppliquer} onChange={(e) => setDateAAppliquer(e.target.value)} className="rounded border border-[#D6D1C3] px-2 py-1 text-[12px]" />
+                </label>
+                <button disabled={!selVisible.length || !dateAAppliquer} onClick={() => void appliquerDate(dateAAppliquer)} className="rounded bg-[#5A3F86] px-2.5 py-1 font-semibold text-white disabled:opacity-40">Planifier {selVisible.length || ''} BL</button>
+                <button disabled={!selVisible.some((r) => r.date_planifiee_saisie)} onClick={() => void appliquerDate(null)} className="rounded border border-[#D6D1C3] px-2.5 py-1 disabled:opacity-40">Retirer la date saisie</button>
+                <span className="text-[11px] text-[#6B6656]">Les tournées sont organisées sur cette date. Saisie dans le compagnon uniquement (✎) : BLG n’est pas modifié.</span>
+              </div>
             </div>
           )}
 
@@ -951,7 +1024,7 @@ function OrganisationTransport() {
             {[
               ['BL', fmtNb(kpis.nb)], ['Poids', `${fmtNb(kpis.poids)} kg`], ['Volume', `${fmtNb(kpis.volume, 1)} m³`],
               ['Métrage', `${fmtNb(kpis.metrage, 1)} m ≈ ${fmtNb(kpis.metrage / params.plancher_longueur_m, 1)} porteur(s)`],
-              ['Sans date de livraison', fmtNb(kpis.sansDate)], ['Déjà organisés', fmtNb(kpis.organises)],
+              ['Sans date planifiée', fmtNb(kpis.sansDate)], ['Déjà organisés', fmtNb(kpis.organises)],
             ].map(([l, v]) => (
               <div key={l} className="rounded-md border border-[#EDEAE1] bg-[#FAF9F5] px-3 py-1.5"><div className="text-[10.5px] text-[#8A8474]">{l}</div><div className="text-[14px] font-bold">{v}</div></div>
             ))}
@@ -961,7 +1034,7 @@ function OrganisationTransport() {
                   <option value="tag">Tag</option><option value="agence">Agence</option><option value="departement">Département</option><option value="aucun">Aucun (tous ensemble)</option>
                 </select>
               </label>
-              <label className="text-[11px] text-[#6B6656]">Date pour les BL sans date<br /><input type="date" value={dateDefaut} onChange={(e) => setDateDefaut(e.target.value)} className="rounded border border-[#D6D1C3] px-2 py-1 text-[12px]" /></label>
+              <label className="text-[11px] text-[#6B6656]">Date pour les BL non planifiés<br /><input type="date" value={dateDefaut} onChange={(e) => setDateDefaut(e.target.value)} className="rounded border border-[#D6D1C3] px-2 py-1 text-[12px]" /></label>
               <button onClick={() => void proposer()} disabled={!!calculEnCours} className="rounded bg-[#7A5EA8] px-3 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50">
                 🚚 Proposer des tournées {selVisible.length ? `(${selVisible.length} sélectionnés)` : `(${filtres.filter((r) => !r.tournee_code).length} BL filtrés)`}
               </button>
@@ -974,8 +1047,8 @@ function OrganisationTransport() {
               <thead>
                 <tr>
                   <th className="sticky top-0 z-10 bg-[#F4F3F0] px-2"><input type="checkbox" aria-label="Tout sélectionner" title="Sélectionner tous les BL filtrés" checked={filtres.length > 0 && selVisible.length === filtres.length} onChange={(e) => setSelection(e.target.checked ? new Set(filtres.map((r) => r.movement_id)) : new Set())} /></th>
-                  <Th k="bl_reference">BL</Th><Th k="statut_libelle">Statut</Th><Th k="created_at">Créé le</Th><Th k="date_cible">Livraison demandée</Th>
-                  <Th k="date_transport_planifiee">Planifiée</Th><Th k="date_enlevement">Enlèvement</Th><Th k="transporteur_blg">Transporteur</Th>
+                  <Th k="bl_reference">BL</Th><Th k="statut_libelle">Statut</Th><Th k="created_at">Créé le</Th><Th k="date_planifiee">Planifiée</Th>
+                  <Th k="date_demandee">Demandée</Th><Th k="date_enlevement">Enlèvement</Th><Th k="transporteur_blg">Transporteur</Th>
                   <Th k="numero_client">Client</Th><Th k="agence">Agence</Th><Th k="ville">Adresse de livraison</Th>
                   <Th k="poids_kg" right>Poids</Th><Th k="volume_m3" right>Volume</Th><Th k="metrage" right>Métrage</Th><Th k="nb_lignes" right>Lignes</Th>
                   <Th k="cdc_refs">CDC</Th><Th k="tags">Tags</Th><Th k="contact_nom">Contact</Th>
@@ -998,11 +1071,14 @@ function OrganisationTransport() {
                         {r.emetteur && r.emetteur !== meta?.depot_libelle ? <div className="text-[10px] font-normal text-[#8A8474]">{r.emetteur}</div> : null}</td>
                       <td className="px-2 py-1"><Badge bg={r.statut_couleur || (r.a_organiser ? '#DCE7F5' : '#E7E4D8')} fg={r.statut_couleur ? '#fff' : '#1D4E89'}>{r.statut_libelle}</Badge></td>
                       <td className="whitespace-nowrap px-2 py-1">{fmtDate(r.created_at)}</td>
-                      <td className="whitespace-nowrap px-2 py-1" title={`BL : ${fmtDate(r.date_livraison_prevue_bl) || '—'} · forcée : ${fmtDate(r.date_forcee) || '—'} · ligne CDC : ${fmtDate(r.date_ligne_requise) || '—'} · CDC : ${fmtDate(r.date_cdc_requise) || '—'}`}>
-                        {r.date_cible ? <b>{fmtDate(r.date_cible)}</b> : <span className="text-[#C1683C]">sans date</span>}
-                        {r.date_cdc_requise && r.date_cdc_requise.slice(0, 10) !== r.date_cible ? <div className="text-[10px] text-[#8A8474]">CDC {fmtDate(r.date_cdc_requise)}</div> : null}
+                      <td className="whitespace-nowrap px-2 py-1" title={r.date_planifiee_saisie ? `Saisie dans le compagnon — BLG : ${r.date_livraison_prevue_bl ? fmtDate(r.date_livraison_prevue_bl) : 'aucune date'}` : 'Date livraison prévue du BL dans BLG'}>
+                        {r.date_planifiee ? <b>{r.date_planifiee_saisie ? '✎ ' : ''}{fmtDate(r.date_planifiee)}</b> : <span className="text-[#C1683C]">à planifier</span>}
+                        {r.date_planifiee_saisie && r.date_livraison_prevue_bl && r.date_livraison_prevue_bl.slice(0, 10) !== r.date_planifiee ? <div className="text-[10px] text-[#8B3A1C]">BLG {fmtDate(r.date_livraison_prevue_bl)}</div> : null}
                       </td>
-                      <td className="whitespace-nowrap px-2 py-1">{fmtDate(r.date_transport_planifiee)}{r.demi_journee ? ` ${r.demi_journee}` : ''}</td>
+                      <td className="whitespace-nowrap px-2 py-1" title={`Ligne CDC : ${fmtDate(r.date_ligne_requise) || '—'} · CDC : ${fmtDate(r.date_cdc_requise) || '—'} · forcée : ${fmtDate(r.date_forcee) || '—'}`}>
+                        {fmtDate(r.date_demandee)}
+                        {r.date_cdc_requise && r.date_cdc_requise.slice(0, 10) !== r.date_demandee ? <div className="text-[10px] text-[#8A8474]">CDC {fmtDate(r.date_cdc_requise)}</div> : null}
+                      </td>
                       <td className="whitespace-nowrap px-2 py-1">{fmtDate(r.date_enlevement)}</td>
                       <td className="px-2 py-1">{r.transporteur_blg || <span className="text-[#B5AF9F]">—</span>}</td>
                       <td className="px-2 py-1"><div className="font-semibold">{r.numero_client}</div><div className="max-w-[180px] truncate" title={r.client_nom || ''}>{r.client_nom}</div></td>

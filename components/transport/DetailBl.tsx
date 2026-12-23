@@ -92,9 +92,9 @@ export default function DetailBl({ bl, params, onClose }: { bl: BlTransport; par
 
       <div className="overflow-auto p-3">
         <div className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4">
-          <Info label="Livraison demandée"><b>{bl.date_cible ? fmtDate(bl.date_cible) : 'sans date'}</b></Info>
+          <Info label={bl.date_planifiee_saisie ? 'Livraison planifiée (saisie compagnon)' : 'Livraison planifiée'}><b>{bl.date_planifiee ? fmtDate(bl.date_planifiee) : 'à planifier'}</b></Info>
+          <Info label="Livraison demandée">{fmtDate(bl.date_demandee)}</Info>
           <Info label="Créé le">{fmtDate(bl.created_at)}</Info>
-          <Info label="Transport planifié">{`${fmtDate(bl.date_transport_planifiee)} ${bl.demi_journee || ''}`.trim()}</Info>
           <Info label="Enlèvement">{fmtDate(bl.date_enlevement)}</Info>
           <div className="col-span-2">
             <Info label={`Adresse de livraison${bl.adresse_differente ? ' (≠ adresse client)' : ''}`}>
