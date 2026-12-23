@@ -56,7 +56,7 @@ import {
   BlTransport, GroupePlan, LatLng, ParamsTransport, PARAMS_DEFAUT, RegroupementCle, STATUTS_TOURNEE, TourneeExport, TourneePlan, ArretPlan,
   alertesTournee, chargement, cleGroupe, evaluer, exporterExcel, exporterPdf, fmtDate, fmtDuree, fmtHeure, fmtNb, isoJour, lireCommentaire,
   choisirSortie, ordonner, prixAffretement, proposerGroupe, round, scoresSortie,
-  coutTournee, departDirect, departRelais, tagDepart, type Depart, type TagDepartRow,
+  coutTournee, departDirect, departRelais, tagDepart, type Depart, type TagDepartRow, type SaisieRdv,
 } from '@/lib/transport'
 
 /** Tags proposés pour la saisie manuelle (21/12/2026) ; les tags paramétrés s'y ajoutent. */
@@ -165,13 +165,15 @@ function Jauge({ label, valeur, max, unite, dec = 0 }: { label: string; valeur: 
 
 function MultiChoix({ label, options, valeurs, onChange }: { label: string; options: { v: string; n?: number }[]; valeurs: string[]; onChange: (v: string[]) => void }) {
   const [ouvert, setOuvert] = useState(false)
+  // Près du bord droit, la liste s'ouvre vers la gauche au lieu de sortir de l'écran.
+  const [versGauche, setVersGauche] = useState(false)
   return (
     <div className="relative">
-      <button type="button" onClick={() => setOuvert((o) => !o)} className="rounded border border-[#D6D1C3] bg-white px-2 py-1 text-[12px] hover:bg-[#F7F5EF]">
+      <button type="button" onClick={(e) => { setVersGauche(e.currentTarget.getBoundingClientRect().left + 280 > document.documentElement.clientWidth); setOuvert((o) => !o) }} className="rounded border border-[#D6D1C3] bg-white px-2 py-1 text-[12px] hover:bg-[#F7F5EF]">
         {label}{valeurs.length ? ` (${valeurs.length})` : ''} ▾
       </button>
       {ouvert && (
-        <div className="absolute z-30 mt-1 max-h-72 w-64 overflow-auto rounded border border-[#D6D1C3] bg-white p-2 shadow-lg">
+        <div className={`absolute z-30 mt-1 max-h-72 w-64 ${versGauche ? 'right-0' : 'left-0'} overflow-auto rounded border border-[#D6D1C3] bg-white p-2 shadow-lg`}>
           <div className="mb-1 flex gap-2 text-[11px]">
             <button className="text-[#2F6FB0] underline" onClick={() => onChange(options.map((o) => o.v))}>Tout</button>
             <button className="text-[#2F6FB0] underline" onClick={() => onChange([])}>Aucun (= tous)</button>
@@ -733,6 +735,8 @@ function OrganisationTransport() {
     setCalculEnCours(null)
     if (error) { setErreur(error.message); return }
     const res = data as { id: string; code: string }
+    // La tournée qu'on vient de valider doit apparaître dans « Tournées validées », même à une date ancienne.
+    setValDu((v) => (v && g.date_livraison < v ? g.date_livraison : v))
     const exp: TourneeExport = {
       code: res.code, type, date_livraison: g.date_livraison, tag: g.groupe, transporteur: transporteurNom(payload.transporteur_id),
       ...charge, commentaire: payload.commentaire, depot_libelle: departLib, depot_adresse: departAdr,
@@ -763,11 +767,20 @@ function OrganisationTransport() {
     if (p.statut === 'annulee') void chargerBl()
   }
 
-  async function saisirRdv(a: ArretDb, champ: 'rdv_date' | 'rdv_heure_debut' | 'rdv_heure_fin' | 'rdv_commentaire', valeur: string) {
-    const v = { rdv_date: a.rdv_date, rdv_heure_debut: a.rdv_heure_debut, rdv_heure_fin: a.rdv_heure_fin, rdv_commentaire: a.rdv_commentaire, [champ]: valeur || null }
-    const { error } = await supabase.rpc('transport_saisir_rdv', { p_arret_id: a.id, p_date: v.rdv_date, p_debut: v.rdv_heure_debut, p_fin: v.rdv_heure_fin, p_commentaire: v.rdv_commentaire })
-    if (error) { setErreur(error.message); return }
-    await chargerValidees()
+  // Même principe que sur le portail transporteur : saisies rapides envoyées à la file.
+  const brouillonsRdv = useRef(new Map<string, SaisieRdv>())
+  const fileRdv = useRef<Promise<void>>(Promise.resolve())
+
+  function saisirRdv(a: ArretDb, champ: keyof SaisieRdv, valeur: string) {
+    const v: SaisieRdv = { ...(brouillonsRdv.current.get(a.id) ?? { rdv_date: a.rdv_date, rdv_heure_debut: a.rdv_heure_debut, rdv_heure_fin: a.rdv_heure_fin, rdv_commentaire: a.rdv_commentaire }), [champ]: valeur || null }
+    brouillonsRdv.current.set(a.id, v)
+    fileRdv.current = fileRdv.current.then(async () => {
+      const { error } = await supabase.rpc('transport_saisir_rdv', { p_arret_id: a.id, p_date: v.rdv_date, p_debut: v.rdv_heure_debut, p_fin: v.rdv_heure_fin, p_commentaire: v.rdv_commentaire })
+      if (error) { setErreur(error.message); return }
+      if (brouillonsRdv.current.get(a.id) !== v) return
+      await chargerValidees()
+      if (brouillonsRdv.current.get(a.id) === v) brouillonsRdv.current.delete(a.id)
+    }).catch((e) => setErreur(e instanceof Error ? e.message : String(e)))
   }
 
   // ------------------------------------------------- Tags transport manuels
@@ -1323,10 +1336,10 @@ function OrganisationTransport() {
                           <td className="max-w-[200px]">{a.consigne_livraison}</td>
                           <td className="whitespace-nowrap">{a.contact_nom}<div className="text-[10px]">{a.contact_tel}</div></td>
                           <td>{fmtDate(a.date_demandee)}</td>
-                          <td><input type="date" defaultValue={a.rdv_date || ''} onBlur={(e) => { if (e.target.value !== (a.rdv_date || '')) void saisirRdv(a, 'rdv_date', e.target.value) }} className="rounded border border-[#D6D1C3] px-1 text-[11.5px]" /></td>
-                          <td><input type="time" defaultValue={fmtHeure(a.rdv_heure_debut)} onBlur={(e) => { if (e.target.value !== fmtHeure(a.rdv_heure_debut)) void saisirRdv(a, 'rdv_heure_debut', e.target.value) }} className="rounded border border-[#D6D1C3] px-1 text-[11.5px]" /></td>
-                          <td><input type="time" defaultValue={fmtHeure(a.rdv_heure_fin)} onBlur={(e) => { if (e.target.value !== fmtHeure(a.rdv_heure_fin)) void saisirRdv(a, 'rdv_heure_fin', e.target.value) }} className="rounded border border-[#D6D1C3] px-1 text-[11.5px]" /></td>
-                          <td><input defaultValue={a.rdv_commentaire || ''} onBlur={(e) => { if (e.target.value !== (a.rdv_commentaire || '')) void saisirRdv(a, 'rdv_commentaire', e.target.value) }} className="w-40 rounded border border-[#D6D1C3] px-1 text-[11.5px]" />{a.rdv_saisi_par && <div className="text-[9.5px] text-[#8A8474]">par {a.rdv_saisi_par}</div>}</td>
+                          <td><input type="date" defaultValue={a.rdv_date || ''} onBlur={(e) => { if (e.target.value !== (a.rdv_date || '')) saisirRdv(a, 'rdv_date', e.target.value) }} className="rounded border border-[#D6D1C3] px-1 text-[11.5px]" /></td>
+                          <td><input type="time" defaultValue={fmtHeure(a.rdv_heure_debut)} onBlur={(e) => { if (e.target.value !== fmtHeure(a.rdv_heure_debut)) saisirRdv(a, 'rdv_heure_debut', e.target.value) }} className="rounded border border-[#D6D1C3] px-1 text-[11.5px]" /></td>
+                          <td><input type="time" defaultValue={fmtHeure(a.rdv_heure_fin)} onBlur={(e) => { if (e.target.value !== fmtHeure(a.rdv_heure_fin)) saisirRdv(a, 'rdv_heure_fin', e.target.value) }} className="rounded border border-[#D6D1C3] px-1 text-[11.5px]" /></td>
+                          <td><input defaultValue={a.rdv_commentaire || ''} onBlur={(e) => { if (e.target.value !== (a.rdv_commentaire || '')) saisirRdv(a, 'rdv_commentaire', e.target.value) }} className="w-40 rounded border border-[#D6D1C3] px-1 text-[11.5px]" />{a.rdv_saisi_par && <div className="text-[9.5px] text-[#8A8474]">par {a.rdv_saisi_par}</div>}</td>
                         </tr>
                       ))}
                     </tbody>

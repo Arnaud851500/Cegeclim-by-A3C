@@ -12,10 +12,10 @@
  * ?code=XXXX-XXXX-XXXX pré-remplit le code.
  */
 
-import React, { Suspense, useCallback, useEffect, useState } from 'react'
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { supabase } from '@/lib/supabaseClient'
-import { STATUTS_TOURNEE, exporterExcel, exporterPdf, fmtDate, fmtDuree, fmtHeure, fmtNb } from '@/lib/transport'
+import { STATUTS_TOURNEE, exporterExcel, exporterPdf, fmtDate, fmtDuree, fmtHeure, fmtNb, type SaisieRdv } from '@/lib/transport'
 
 type Arret = {
   id: string; ordre: number; bl_reference: string | null; client_nom: string | null; adresse: string | null; code_postal: string | null; ville: string | null
@@ -58,21 +58,31 @@ function Portail() {
     return () => clearTimeout(minuterie)
   }, [sp, charger])
 
-  async function rdv(a: Arret, champ: 'rdv_date' | 'rdv_heure_debut' | 'rdv_heure_fin' | 'rdv_commentaire', valeur: string) {
-    const v = { rdv_date: a.rdv_date, rdv_heure_debut: a.rdv_heure_debut, rdv_heure_fin: a.rdv_heure_fin, rdv_commentaire: a.rdv_commentaire, [champ]: valeur || null }
-    const { data, error } = await supabase.rpc('transport_portail_saisir_rdv', { p_code: code.trim(), p_arret_id: a.id, p_date: v.rdv_date, p_debut: v.rdv_heure_debut, p_fin: v.rdv_heure_fin, p_commentaire: v.rdv_commentaire })
-    const r = data as { ok: boolean; erreur?: string } | null
-    if (error || !r?.ok) { setMessage(error?.message || r?.erreur || 'Enregistrement impossible'); return }
-    setMessage('RDV enregistré.')
-    await charger(code)
+  // Saisies en cours par arrêt et file d'envoi : date puis heures tapées à la suite,
+  // sans attendre le serveur, ne doivent pas s'écraser (23/12/2026).
+  const brouillons = useRef(new Map<string, SaisieRdv>())
+  const fileRdv = useRef<Promise<void>>(Promise.resolve())
+
+  function rdv(a: Arret, champ: keyof SaisieRdv, valeur: string) {
+    const v: SaisieRdv = { ...(brouillons.current.get(a.id) ?? { rdv_date: a.rdv_date, rdv_heure_debut: a.rdv_heure_debut, rdv_heure_fin: a.rdv_heure_fin, rdv_commentaire: a.rdv_commentaire }), [champ]: valeur || null }
+    brouillons.current.set(a.id, v)
+    fileRdv.current = fileRdv.current.then(async () => {
+      const { data, error } = await supabase.rpc('transport_portail_saisir_rdv', { p_code: code.trim(), p_arret_id: a.id, p_date: v.rdv_date, p_debut: v.rdv_heure_debut, p_fin: v.rdv_heure_fin, p_commentaire: v.rdv_commentaire })
+      const r = data as { ok: boolean; erreur?: string } | null
+      if (error || !r?.ok) { setMessage(error?.message || r?.erreur || 'Enregistrement impossible'); return }
+      if (brouillons.current.get(a.id) !== v) return // une saisie plus récente suit
+      await charger(code)
+      if (brouillons.current.get(a.id) === v) brouillons.current.delete(a.id)
+      setMessage('RDV enregistré.')
+    }).catch((e) => setMessage(e instanceof Error ? e.message : String(e)))
   }
 
   async function repondre(t: Tournee, accepte: boolean) {
     const { data, error } = await supabase.rpc('transport_portail_repondre', { p_code: code.trim(), p_tournee_id: t.id, p_accepte: accepte, p_commentaire: commentaires[t.id] || null })
     const r = data as { ok: boolean; erreur?: string } | null
     if (error || !r?.ok) { setMessage(error?.message || r?.erreur || 'Enregistrement impossible'); return }
-    setMessage(accepte ? `Tournée ${t.code} acceptée.` : `Tournée ${t.code} refusée.`)
     await charger(code)
+    setMessage(accepte ? `Tournée ${t.code} acceptée.` : `Tournée ${t.code} refusée.`)
   }
 
   function exporter(t: Tournee, format: 'pdf' | 'xlsx') {
@@ -143,10 +153,10 @@ function Portail() {
                             <td className="whitespace-nowrap">{fmtNb(a.palettes, 2)} pal. · {fmtNb(a.metrage, 2)} m<div className="text-[10.5px] text-[#8A8474]">{fmtNb(a.poids_kg)} kg{a.dimensionnement ? ` · ${a.dimensionnement}` : ''}</div></td>
                             <td className="max-w-[200px]">{a.consigne_livraison}</td>
                             <td>{fmtDate(a.date_demandee)}</td>
-                            <td><input type="date" defaultValue={a.rdv_date || ''} onBlur={(e) => { if (e.target.value !== (a.rdv_date || '')) void rdv(a, 'rdv_date', e.target.value) }} className="rounded border border-[#D6D1C3] px-1" /></td>
-                            <td><input type="time" defaultValue={fmtHeure(a.rdv_heure_debut)} onBlur={(e) => { if (e.target.value !== fmtHeure(a.rdv_heure_debut)) void rdv(a, 'rdv_heure_debut', e.target.value) }} className="rounded border border-[#D6D1C3] px-1" /></td>
-                            <td><input type="time" defaultValue={fmtHeure(a.rdv_heure_fin)} onBlur={(e) => { if (e.target.value !== fmtHeure(a.rdv_heure_fin)) void rdv(a, 'rdv_heure_fin', e.target.value) }} className="rounded border border-[#D6D1C3] px-1" /></td>
-                            <td><input defaultValue={a.rdv_commentaire || ''} onBlur={(e) => { if (e.target.value !== (a.rdv_commentaire || '')) void rdv(a, 'rdv_commentaire', e.target.value) }} className="w-40 rounded border border-[#D6D1C3] px-1" /></td>
+                            <td><input type="date" defaultValue={a.rdv_date || ''} onBlur={(e) => { if (e.target.value !== (a.rdv_date || '')) rdv(a, 'rdv_date', e.target.value) }} className="rounded border border-[#D6D1C3] px-1" /></td>
+                            <td><input type="time" defaultValue={fmtHeure(a.rdv_heure_debut)} onBlur={(e) => { if (e.target.value !== fmtHeure(a.rdv_heure_debut)) rdv(a, 'rdv_heure_debut', e.target.value) }} className="rounded border border-[#D6D1C3] px-1" /></td>
+                            <td><input type="time" defaultValue={fmtHeure(a.rdv_heure_fin)} onBlur={(e) => { if (e.target.value !== fmtHeure(a.rdv_heure_fin)) rdv(a, 'rdv_heure_fin', e.target.value) }} className="rounded border border-[#D6D1C3] px-1" /></td>
+                            <td><input defaultValue={a.rdv_commentaire || ''} onBlur={(e) => { if (e.target.value !== (a.rdv_commentaire || '')) rdv(a, 'rdv_commentaire', e.target.value) }} className="w-40 rounded border border-[#D6D1C3] px-1" /></td>
                           </tr>
                         ))}
                       </tbody>

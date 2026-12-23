@@ -375,6 +375,9 @@ function pt(a: ArretPlan): LatLng {
   return { lat: a.lat as number, lng: a.lng as number }
 }
 
+/** RDV d'un arrêt, enregistré en bloc (les 4 champs à chaque envoi). */
+export type SaisieRdv = { rdv_date: string | null; rdv_heure_debut: string | null; rdv_heure_fin: string | null; rdv_commentaire: string | null }
+
 /** Ordre de passage : plus proche voisin depuis le dépôt puis amélioration 2-opt. */
 export function ordonner(arrets: ArretPlan[], depot: LatLng): ArretPlan[] {
   if (arrets.length <= 2) {
@@ -673,6 +676,8 @@ function titreType(t: string) {
 }
 
 export async function exporterPdf(t: TourneeExport) {
+  // La police du PDF n'a pas l'espace fine des milliers : « 2 318 » sortait « 2 /318 » (23/12/2026).
+  const nb = (v: number | null | undefined, dec = 0) => fmtNb(v, dec).replace(/[\u202f\u00a0]/g, ' ')
   const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' })
   const W = doc.internal.pageSize.getWidth()
@@ -692,7 +697,7 @@ export async function exporterPdf(t: TourneeExport) {
   const lignes = [
     `Transporteur : ${t.transporteur || 'à affecter'}`,
     `Enlèvement : ${t.depot_adresse || ''}`,
-    `${t.arrets.length} client(s) — ${fmtNb(t.km)} km — route ${fmtDuree(t.duree_route_min)} — ${fmtNb(t.metrage, 2)} m de plancher — ${fmtNb(t.palettes, 2)} pal. — ${fmtNb(t.poids_kg)} kg — ${fmtNb(t.volume_m3, 2)} m³`,
+    `${t.arrets.length} client(s) — ${nb(t.km)} km — route ${fmtDuree(t.duree_route_min)} — ${nb(t.metrage, 2)} m de plancher — ${nb(t.palettes, 2)} pal. — ${nb(t.poids_kg)} kg — ${nb(t.volume_m3, 2)} m³`,
   ]
   if (t.commentaire) lignes.push(`Commentaire : ${t.commentaire}`)
   lignes.forEach((l, i) => doc.text(l, 10, 30 + i * 5))
@@ -706,7 +711,7 @@ export async function exporterPdf(t: TourneeExport) {
       `${a.client_nom || ''}\n${a.numero_client || ''}`,
       `${a.adresse || ''}${a.adresse_differente ? '\n(adresse différente du client)' : ''}`,
       `${a.contact_nom || ''}\n${a.contact_tel || ''}`,
-      `${fmtNb(a.palettes, 2)} pal. · ${fmtNb(a.metrage, 2)} m\n${fmtNb(a.poids_kg)} kg · ${fmtNb(a.volume_m3, 2)} m³${a.dimensionnement ? `\n${a.dimensionnement}` : ''}`,
+      `${nb(a.palettes, 2)} pal. · ${nb(a.metrage, 2)} m\n${nb(a.poids_kg)} kg · ${nb(a.volume_m3, 2)} m³${a.dimensionnement ? `\n${a.dimensionnement}` : ''}`,
       a.consigne_livraison || '',
       fmtDate(a.date_demandee),
       a.rdv_date ? `${fmtDate(a.rdv_date)} ${fmtHeure(a.rdv_heure_debut)}${a.rdv_heure_fin ? `–${fmtHeure(a.rdv_heure_fin)}` : ''}` : '',
