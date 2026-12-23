@@ -84,6 +84,15 @@ type TourneeDb = {
   transport_tournee_arrets: ArretDb[]
 }
 
+/** Au-delà, une confirmation est demandée avant d'agir en masse (tag, date, tournées). */
+const SEUIL_CONFIRMATION = 50
+/** Maximum de BL par calcul de tournées. */
+const MAX_BL_TOURNEES = 200
+
+const ARRET = 'Calcul des tournées arrêté : rien n’a été enregistré.'
+
+const confirmerMasse = (nb: number, action: string) => nb <= SEUIL_CONFIRMATION || window.confirm(`Attention : ${nb} BL sélectionnés.\n\n${action} ?`)
+
 /** Valeur du filtre « Date planifiée » pour les BL sans date. */
 const A_PLANIFIER = 'À planifier'
 
@@ -248,6 +257,9 @@ function OrganisationTransport() {
   const [saisieListe, setSaisieListe] = useState<string | null>(null)
   const [listeBl, setListeBl] = useState<string[] | null>(null)
   const dernierCoche = useRef<number | null>(null)
+  // Arrêt demandé du calcul des tournées, testé entre deux étapes
+  const arretDemande = useRef(false)
+  const [arretPossible, setArretPossible] = useState(false)
   const fermerDetail = useCallback(() => setDetailId(null), [])
 
   // Propositions
@@ -462,6 +474,7 @@ function OrganisationTransport() {
     const manquants = liste.filter((r) => (r.lat == null || r.lng == null) && r.adresse && !geo.has(r.movement_id))
     const nouv = new Map(geo)
     for (let i = 0; i < manquants.length; i += 100) {
+      if (arretDemande.current) throw new Error(ARRET)
       const lot = manquants.slice(i, i + 100)
       const res = await fetch('/api/transport/geocode', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ adresses: lot.map((r) => ({ cle: String(r.movement_id), adresse: r.adresse, code_postal: r.code_postal })) }) })
       const json = await res.json().catch(() => null) as { resultats?: { cle: string; lat: number | null; lng: number | null }[]; erreurs?: string[]; error?: string } | null
@@ -482,8 +495,13 @@ function OrganisationTransport() {
 
   // ---------------------------------------------------------- Propositions
   async function proposer() {
-    const base = (selVisible.length ? selVisible : filtres).filter((r) => !r.tournee_code)
-    if (!base.length) { setMessage('Aucun BL non organisé dans la sélection.'); return }
+    // Jamais toute la liste par défaut : uniquement les BL cochés (23/12/2026, 3 000 BL lancés par erreur).
+    const base = selVisible.filter((r) => !r.tournee_code)
+    if (!base.length) { setMessage('Cochez d’abord les BL à organiser (non déjà en tournée).'); return }
+    if (base.length > MAX_BL_TOURNEES) { setErreur(`${base.length} BL sélectionnés : ${MAX_BL_TOURNEES} au maximum par calcul de tournées. Filtrez sur une date planifiée ou un tag.`); return }
+    if (!confirmerMasse(base.length, `Calculer les tournées de ces ${base.length} BL`)) return
+    arretDemande.current = false
+    setArretPossible(true)
     setCalculEnCours('Géocodage des adresses…')
     setErreur(null)
     try {
@@ -522,15 +540,23 @@ function OrganisationTransport() {
         if (!parCle.has(cle)) parCle.set(cle, { groupe, date, depart: dep, bls: [] })
         parCle.get(cle)!.bls.push(r)
       })
-      const res = Array.from(parCle.entries())
-        .sort((a, b) => a[1].date.localeCompare(b[1].date) || a[1].groupe.localeCompare(b[1].groupe, 'fr'))
-        .map(([cle, v]) => proposerGroupe(cle, v.groupe, v.date, v.bls, v.depart, params))
+      const aCalculer = Array.from(parCle.entries()).sort((a, b) => a[1].date.localeCompare(b[1].date) || a[1].groupe.localeCompare(b[1].groupe, 'fr'))
+      const res: GroupePlan[] = []
+      for (const [cle, v] of aCalculer) {
+        setCalculEnCours(`Tournées : groupe ${res.length + 1} sur ${aCalculer.length}…`)
+        // Rend la main au navigateur entre deux groupes (affichage, bouton Arrêter)
+        await new Promise((ok) => setTimeout(ok, 0))
+        if (arretDemande.current) throw new Error(ARRET)
+        res.push(proposerGroupe(cle, v.groupe, v.date, v.bls, v.depart, params))
+      }
       setGroupes(res)
       setOnglet('propositions')
       setMessage(`${res.length} groupe(s) tag × date, ${res.reduce((s, x) => s + x.tournees.length, 0)} tournée(s), ${res.reduce((s, x) => s + x.affretements.length, 0)} BL proposé(s) en affrètement (estimation : cliquez « Calculer l’itinéraire routier » sur chaque tournée).`)
     } catch (e) {
-      setErreur(e instanceof Error ? e.message : String(e))
+      if (arretDemande.current) setMessage(ARRET)
+      else setErreur(e instanceof Error ? e.message : String(e))
     } finally {
+      setArretPossible(false)
       setCalculEnCours(null)
     }
   }
@@ -748,6 +774,7 @@ function OrganisationTransport() {
   async function appliquerTag(tag: string | null) {
     const ids = selVisible.map((r) => r.movement_id)
     if (!ids.length) return
+    if (!confirmerMasse(ids.length, tag ? `Appliquer le tag ${tag} à ces ${ids.length} BL` : `Retirer le tag saisi de ces ${ids.length} BL`)) return
     setErreur(null)
     const err = await ecrireSaisies('transport_bl_tags_manuels', ids, tag ? { tag } : null)
     if (err) { setErreur(`Tags : ${err}`); return }
@@ -765,6 +792,7 @@ function OrganisationTransport() {
     const ids = selVisible.filter((r) => !r.tournee_code).map((r) => r.movement_id)
     const exclus = selVisible.length - ids.length
     if (!ids.length) { setMessage('Les BL sélectionnés sont déjà dans une tournée validée : annulez la tournée pour changer leur date.'); return }
+    if (!confirmerMasse(ids.length, date ? `Planifier ces ${ids.length} BL au ${fmtDate(date)}` : `Retirer la date saisie de ces ${ids.length} BL`)) return
     setErreur(null)
     const err = await ecrireSaisies('transport_bl_dates_planifiees', ids, date ? { date_planifiee: date } : null)
     if (err) { setErreur(`Dates planifiées : ${err}`); return }
@@ -930,7 +958,7 @@ function OrganisationTransport() {
 
       {erreur && <div className="mb-2 rounded border border-[#E8B9A3] bg-[#FBEDE6] px-3 py-2 text-[12px] text-[#8B3A1C]">{erreur} <button className="ml-2 underline" onClick={() => setErreur(null)}>fermer</button></div>}
       {message && <div className="mb-2 rounded border border-[#CFD9C3] bg-[#EEF4E8] px-3 py-2 text-[12px] text-[#3D6B21]">{message} <button className="ml-2 underline" onClick={() => setMessage(null)}>fermer</button></div>}
-      {calculEnCours && <div className="fixed bottom-4 right-4 z-50 rounded bg-[#0B1220] px-4 py-2 text-[12px] text-[#F5F3EC] shadow-lg">⏳ {calculEnCours}</div>}
+      {calculEnCours && <div className="fixed bottom-4 right-4 z-50 rounded bg-[#0B1220] px-4 py-2 text-[12px] text-[#F5F3EC] shadow-lg">⏳ {calculEnCours}{arretPossible && <button onClick={() => { arretDemande.current = true; setCalculEnCours('Arrêt en cours…') }} className="ml-3 rounded bg-white px-2 py-0.5 font-semibold text-[#0B1220]">Arrêter</button>}</div>}
 
       {detailBl && <DetailBl bl={detailBl} params={params} onClose={fermerDetail} />}
 
@@ -1043,8 +1071,8 @@ function OrganisationTransport() {
                 </select>
               </label>
               <label className="text-[11px] text-[#6B6656]">Date pour les BL non planifiés<br /><input type="date" value={dateDefaut} onChange={(e) => setDateDefaut(e.target.value)} className="rounded border border-[#D6D1C3] px-2 py-1 text-[12px]" /></label>
-              <button onClick={() => void proposer()} disabled={!!calculEnCours} className="rounded bg-[#7A5EA8] px-3 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50">
-                🚚 Proposer des tournées {selVisible.length ? `(${selVisible.length} sélectionnés)` : `(${filtres.filter((r) => !r.tournee_code).length} BL filtrés)`}
+              <button onClick={() => void proposer()} disabled={!!calculEnCours || !selVisible.length} title={selVisible.length ? undefined : 'Cochez d’abord les BL à organiser'} className="rounded bg-[#7A5EA8] px-3 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50">
+                🚚 Proposer des tournées {selVisible.length ? `(${selVisible.length} sélectionnés)` : '(cochez des BL)'}
               </button>
               <button onClick={() => void exporterListe()} className="rounded border border-[#D6D1C3] px-3 py-1.5 text-[12px]">⤓ Excel</button>
             </div>

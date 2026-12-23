@@ -394,26 +394,24 @@ export function ordonner(arrets: ArretPlan[], depot: LatLng): ArretPlan[] {
     ordre.push(a)
     cur = pt(a)
   }
-  // 2-opt sur le circuit dépôt → … → dépôt
-  const pts = (o: ArretPlan[]) => [depot, ...o.map(pt), depot]
-  const longueur = (o: ArretPlan[]) => {
-    const p2 = pts(o)
-    let s = 0
-    for (let i = 0; i < p2.length - 1; i += 1) s += haversineKm(p2[i], p2[i + 1])
-    return s
-  }
+  // 2-opt sur le circuit dépôt → … → dépôt. Retourner le tronçon i..k ne change que
+  // ses deux liaisons extrêmes : on ne compare qu'elles (23/12/2026, avant : tout le
+  // circuit recalculé à chaque essai, navigateur figé au-delà de ~100 BL).
+  const o = ordre
+  const lieu = (i: number) => (i < 0 || i >= o.length ? depot : pt(o[i]))
   let amelioration = true
-  let o = ordre
-  let best = longueur(o)
   let garde = 0
   while (amelioration && garde < 50) {
     amelioration = false
     garde += 1
     for (let i = 0; i < o.length - 1; i += 1) {
       for (let k = i + 1; k < o.length; k += 1) {
-        const cand = [...o.slice(0, i), ...o.slice(i, k + 1).reverse(), ...o.slice(k + 1)]
-        const l = longueur(cand)
-        if (l + 1e-6 < best) { o = cand; best = l; amelioration = true }
+        const avant = haversineKm(lieu(i - 1), lieu(i)) + haversineKm(lieu(k), lieu(k + 1))
+        const apres = haversineKm(lieu(i - 1), lieu(k)) + haversineKm(lieu(i), lieu(k + 1))
+        if (apres + 1e-6 < avant) {
+          o.splice(i, k - i + 1, ...o.slice(i, k + 1).reverse())
+          amelioration = true
+        }
       }
     }
   }
