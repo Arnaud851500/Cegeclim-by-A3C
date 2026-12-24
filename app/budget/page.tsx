@@ -16,6 +16,9 @@
  * ÉVOLUTION (11/12/2026) : section « Stock et couverture » (stock 01/01 importé par
  * référence ou saisi par famille, stock actuel SAGE, couvertures, couverture cible
  * fin N+1 qui fixe la variation de stock des achats). Migration 20261211d.
+ * ÉVOLUTION (24/12/2026) : évolution du marché modifiable par agence (vue agence).
+ * Vue entreprise : agences à valeur propre signalées sous le champ ; changer la valeur
+ * de l'entreprise demande alors si elle s'applique à toutes les agences ou non.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -35,6 +38,10 @@ import {
   saisirStockOuverture,
   stockOuverture,
   enregistrerScenario,
+  evolutionDe,
+  exceptionsEvolution,
+  fixerEvolutionAgence,
+  fixerEvolutionEntreprise,
   hypothesesParDefaut,
   mixAtterrissage,
   supprimerScenario,
@@ -85,6 +92,69 @@ function Champ({ value, onChange, step = 1, width = '5.2em', label, accent = fal
       className={`rounded-md border px-2 py-1 text-right text-[15px] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#00725F] ${accent ? 'border-2 border-[#00725F] bg-[#F1F8F4] font-semibold' : 'border-[#CFCAC0]'}`}
       style={{ width }}
     />
+  )
+}
+
+const pct = (v: number) => `${v > 0 ? '+' : ''}${v.toLocaleString('fr-FR', { maximumFractionDigits: 2 })} %`
+
+/**
+ * Champ d'évolution du marché. immediat : chaque frappe est appliquée. Sinon la valeur
+ * n'est transmise qu'à la validation (Entrée ou sortie du champ), car elle ouvre une question.
+ */
+function ChampEvolution({ value, onChange, immediat, label, accent = false, title }: { value: number; onChange: (v: number) => void; immediat: boolean; label: string; accent?: boolean; title?: string }) {
+  const [saisie, setSaisie] = useState<string | null>(null)
+  const lire = (s: string) => {
+    const x = parseFloat(s.replace(',', '.'))
+    return Number.isFinite(x) ? x : null
+  }
+  return (
+    <input
+      type="number"
+      aria-label={label}
+      title={title}
+      step={0.5}
+      value={saisie ?? String(value)}
+      onChange={(e) => {
+        setSaisie(e.target.value)
+        const v = lire(e.target.value)
+        if (immediat && v != null) onChange(v)
+      }}
+      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() } }}
+      onBlur={() => {
+        const v = saisie == null ? null : lire(saisie)
+        setSaisie(null)
+        if (!immediat && v != null && v !== value) onChange(v)
+      }}
+      className={`w-[5.2em] rounded-md border px-2 py-1 text-right text-[15px] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#00725F] ${accent ? 'border-2 border-[#C7782C] bg-[#FFF4DC] font-semibold' : 'border-[#CFCAC0]'}`}
+    />
+  )
+}
+
+/** Question posée quand on change la valeur de l'entreprise alors que des agences ont la leur. */
+function DialogueEvolution({ famille, ancienne, nouvelle, exceptions, onChoix, onAnnuler }: { famille: string; ancienne: number; nouvelle: number; exceptions: { agence: string; pct: number }[]; onChoix: (toutes: boolean) => void; onAnnuler: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const d = ref.current
+    if (d && !d.open) {
+      d.showModal()
+      // Pas de bouton actif d'office : la touche Entrée qui valide la saisie ne doit pas répondre à la question.
+      d.focus()
+    }
+  }, [])
+  return (
+    <dialog ref={ref} tabIndex={-1} aria-labelledby="titre-evolution" onCancel={(e) => { e.preventDefault(); onAnnuler() }} className="m-auto w-[min(34rem,calc(100vw-2rem))] rounded-2xl border border-[#E2DFD8] bg-white p-6 text-[#0D1F1A] shadow-xl outline-none backdrop:bg-black/50">
+      <h2 id="titre-evolution" className="text-[20px] font-bold">Évolution {famille} : {pct(ancienne)} → {pct(nouvelle)}</h2>
+      <p className="mt-2 text-[15px]">{exceptions.length > 1 ? 'Ces agences ont leur propre valeur' : 'Cette agence a sa propre valeur'} pour {famille} :</p>
+      <ul className="mt-1 max-h-48 list-disc overflow-y-auto pl-5 text-[15px]">
+        {exceptions.map((x) => <li key={x.agence}><b>{x.agence}</b> : {pct(x.pct)}</li>)}
+      </ul>
+      <p className="mt-3 text-[15px]">À quelles agences appliquer {pct(nouvelle)} ?</p>
+      <div className="mt-4 flex flex-col gap-2">
+        <button type="button" onClick={() => onChoix(false)} className="rounded-md bg-[#00725F] px-3 py-2 text-[15px] font-semibold text-white">Uniquement aux agences à {pct(ancienne)}</button>
+        <button type="button" onClick={() => onChoix(true)} className="rounded-md border border-[#00725F] px-3 py-2 text-[15px] font-semibold text-[#00725F]">À toutes les agences</button>
+        <button type="button" onClick={onAnnuler} className="rounded-md px-3 py-2 text-[15px] text-[#53665F]">Annuler, garder {pct(ancienne)}</button>
+      </div>
+    </dialog>
   )
 }
 
@@ -163,6 +233,8 @@ export default function BudgetPage() {
   const [agenceAjout, setAgenceAjout] = useState('')
   /** Périmètre affiché dans les tableaux : '' = entreprise, sinon une agence. */
   const [perimetre, setPerimetre] = useState('')
+  /** Changement de l'évolution entreprise en attente de réponse (des agences ont leur propre valeur). */
+  const [evolEnAttente, setEvolEnAttente] = useState<{ famille: string; nouvelle: number } | null>(null)
   const [clients, setClients] = useState<ClientData[]>([])
   const [recherche, setRecherche] = useState('')
   const [trouves, setTrouves] = useState<ClientData[]>([])
@@ -273,6 +345,13 @@ export default function BudgetPage() {
     setModifie(true)
   }
 
+  const changerEvolution = (famille: string, v: number) => {
+    if (!h) return
+    if (perimetre) maj((x) => fixerEvolutionAgence(x, perimetre, famille, v))
+    else if (exceptionsEvolution(h, famille).some((x) => x.pct !== v)) setEvolEnAttente({ famille, nouvelle: v })
+    else maj((x) => fixerEvolutionEntreprise(x, famille, v, false))
+  }
+
   // Couverture cible fin N+1 : variation de stock = stock cible (mois × coût des ventes N+1) − stock actuel.
   const achatsSansStock = useMemo(() => {
     if (!base || !h) return {} as Record<string, number>
@@ -347,8 +426,8 @@ export default function BudgetPage() {
     ]
     const t2 = [
       [perimetre ? `Agence ${perimetre}` : 'Entreprise'],
-      ['Famille', `Atterrissage ${anneeBase}`, 'Clients sortants', 'Évolution ISO %', 'Effet ISO', 'Développement agence', 'Excès de carnet', 'Résorption %', 'Boni portefeuille', 'Nouveaux départements', 'Transferts grands comptes Hitachi', `Budget ${anneeBudget}`, `Commandes ${anneeBudget} implicites`, 'Taux de marge', 'Taux de marge hors clients sortants', `Achats ${anneeBudget}`, 'Part Hitachi', `Achats Hitachi ${anneeBudget}`],
-      ...res.lignes.map((l) => [l.famille, r(l.atterrissage), r(-l.perte), h.evolution[l.famille] ?? 0, r(l.effetIso), r(l.agences), r(l.exces), resorptionEffective(l, h.resorption[l.famille] ?? 0), r(l.boni), r(l.depts), r(l.grandsComptes), r(l.budget), r(l.commandesN1), Math.round(l.tauxMarge * 1000) / 10, Math.round(l.tauxMargeHors * 1000) / 10, r(l.achats), Math.round(l.partHitachi * 100), r(l.achats * l.partHitachi)]),
+      ['Famille', `Atterrissage ${anneeBase}`, 'Clients sortants', 'Évolution ISO %', 'Évolution ISO moyenne %', 'Effet ISO', 'Développement agence', 'Excès de carnet', 'Résorption %', 'Boni portefeuille', 'Nouveaux départements', 'Transferts grands comptes Hitachi', `Budget ${anneeBudget}`, `Commandes ${anneeBudget} implicites`, 'Taux de marge', 'Taux de marge hors clients sortants', `Achats ${anneeBudget}`, 'Part Hitachi', `Achats Hitachi ${anneeBudget}`],
+      ...res.lignes.map((l) => [l.famille, r(l.atterrissage), r(-l.perte), evolutionDe(h, perimetre || null, l.famille), Math.round(l.evolutionReelle * 10000) / 100, r(l.effetIso), r(l.agences), r(l.exces), resorptionEffective(l, h.resorption[l.famille] ?? 0), r(l.boni), r(l.depts), r(l.grandsComptes), r(l.budget), r(l.commandesN1), Math.round(l.tauxMarge * 1000) / 10, Math.round(l.tauxMargeHors * 1000) / 10, r(l.achats), Math.round(l.partHitachi * 100), r(l.achats * l.partHitachi)]),
     ]
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(t2), `Budget ${anneeBudget}`)
@@ -356,7 +435,7 @@ export default function BudgetPage() {
     const ans = [3, 2, 1].map((d) => String(anneeBase - d))
     const t0 = [
       ['Famille', ...ans, `Atterrissage ${anneeBase}`, `Évolution ${anneeBase}/${anneeBase - 1} à période égale`, `Évolution ISO ${anneeBudget} retenue %`],
-      ...res.lignes.map((l) => [l.famille, ...ans.map((a) => r(l.historique[a] ?? 0)), r(l.atterrissage), Number.isFinite(l.evolPeriode) ? Math.round(l.evolPeriode * 1000) / 10 : '', h.evolution[l.famille] ?? 0]),
+      ...res.lignes.map((l) => [l.famille, ...ans.map((a) => r(l.historique[a] ?? 0)), r(l.atterrissage), Number.isFinite(l.evolPeriode) ? Math.round(l.evolPeriode * 1000) / 10 : '', Math.round(l.evolutionReelle * 10000) / 100]),
     ]
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(t0), 'Historique')
     if (parAgence) {
@@ -367,6 +446,15 @@ export default function BudgetPage() {
         ['Entreprise', r(parAgence.entreprise.atterrissage), r(parAgence.entreprise.varCarnet), r(-parAgence.entreprise.perte), r(parAgence.entreprise.effetIso), r(parAgence.entreprise.agences), r(parAgence.entreprise.boni), r(parAgence.entreprise.budget), ''],
       ]
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(t3), 'Par agence')
+      if (resEnt) {
+        const fams = resEnt.lignes.map((l) => l.famille)
+        const t5 = [
+          ['Évolution ISO %', ...fams],
+          ['Entreprise', ...fams.map((f) => evolutionDe(h, null, f))],
+          ...parAgence.lignes.map((a) => [a.agence, ...fams.map((f) => evolutionDe(h, a.agence, f))]),
+        ]
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(t5), 'Évolution par agence')
+      }
     }
     if (stock) {
       const c = (v: number) => (Number.isFinite(v) ? Math.round(v * 10) / 10 : '')
@@ -403,7 +491,7 @@ export default function BudgetPage() {
   const titrePerimetre = vueAgence ? `Agence ${perimetre}` : 'Entreprise'
   const bandeauVue = vueAgence ? (
     <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md bg-[#FFF4DC] px-3 py-1.5 text-[13px] text-[#6B4E12]">
-      Vue <b>{titrePerimetre}</b> · hypothèses communes à l’entreprise ; boni portefeuille réparti au prorata de l’excès de carnet de l’agence ; nouveaux départements et transferts grands comptes non répartis.
+      Vue <b>{titrePerimetre}</b> · l’évolution ISO modifiée ici ne vaut que pour cette agence ; les autres hypothèses sont communes à l’entreprise ; boni portefeuille réparti au prorata de l’excès de carnet de l’agence ; nouveaux départements et transferts grands comptes non répartis.
       <button onClick={() => setPerimetre('')} className="ml-auto rounded border border-[#D9B25A] px-2 py-0.5">Revenir à l’entreprise</button>
     </div>
   ) : null
@@ -419,6 +507,20 @@ export default function BudgetPage() {
 
   return (
     <div className="mx-auto w-full max-w-[1920px] space-y-6 p-4 text-[#0D1F1A] md:p-6 xl:px-10">
+      {evolEnAttente && (
+        <DialogueEvolution
+          famille={evolEnAttente.famille}
+          ancienne={evolutionDe(h, null, evolEnAttente.famille)}
+          nouvelle={evolEnAttente.nouvelle}
+          exceptions={exceptionsEvolution(h, evolEnAttente.famille)}
+          onAnnuler={() => setEvolEnAttente(null)}
+          onChoix={(toutes) => {
+            const { famille, nouvelle } = evolEnAttente
+            maj((x) => fixerEvolutionEntreprise(x, famille, nouvelle, toutes))
+            setEvolEnAttente(null)
+          }}
+        />
+      )}
       {/* En-tête : finding + pont */}
       <section className="rounded-2xl border p-5 md:p-7" style={{ background: pal.fond, color: pal.titre, borderColor: pal.fond === '#FFFFFF' ? '#E2DFD8' : pal.fond }}>
         <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
@@ -527,7 +629,7 @@ export default function BudgetPage() {
           <div className="rounded-r-lg border-l-4 bg-[#F2F6F3] p-4 text-[15px] leading-relaxed" style={{ borderColor: CORAIL }}>
             <h3 className="mb-1 text-[18px] font-bold">Le cas R/R</h3>
             <p>Carnet : <b>{M(rr.carnetDebut)}</b> au 01/01, <b>{M(rr.carnetFin)}</b> estimé au 31/12, soit <b>{sk(rr.varCarnet)} k€</b>. R/R a reçu {M(rr.commandesN)} de commandes pour {M(rr.atterrissage)} facturés.</p>
-            <p className="mt-2">Avec {pc(rr.evolution)} sur le CA et {rr.boniSaisi ? `${k(rr.boni)} k€ récupérés sur le carnet` : `${h.resorption['R/R'] ?? 0} % de résorption`}, le budget R/R est de {M(rr.budget)} : il suppose <b>{M(rr.commandesN1)} de commandes en {anneeBudget} ({pc(rr.commandesN1 / rr.commandesN - 1)})</b>.</p>
+            <p className="mt-2">Avec {pc(rr.evolutionReelle)} sur le CA et {rr.boniSaisi ? `${k(rr.boni)} k€ récupérés sur le carnet` : `${h.resorption['R/R'] ?? 0} % de résorption`}, le budget R/R est de {M(rr.budget)} : il suppose <b>{M(rr.commandesN1)} de commandes en {anneeBudget} ({pc(rr.commandesN1 / rr.commandesN - 1)})</b>.</p>
             <p className="mt-2">{rr.commandesN1 / rr.commandesN - 1 < -0.03 ? `Ce recul n’est cohérent que si une partie du carnet ${anneeBase} est de l’anticipation. Sinon, le budget R/R est prudent.` : `Le budget suppose des commandes au moins stables : vérifier que la demande ${anneeBase} n’était pas tirée par de l’anticipation.`}</p>
           </div>
         )}
@@ -557,7 +659,7 @@ export default function BudgetPage() {
                   {annees.slice(1).map((a, i) => { const v = evol(l.historique[a] ?? 0, l.historique[annees[i]] ?? 0); return <td key={a} className={td} style={{ color: couleurEvol(v) }}>{pc(v)}</td> })}
                   <td className={td} style={{ color: couleurEvol(l.evolAtterrissage) }}>{pc(l.evolAtterrissage)}</td>
                   <td className={`${td} font-semibold`} style={{ color: couleurEvol(l.evolPeriode) }}>{pc(l.evolPeriode)}</td>
-                  <td className={`${td} bg-[#F1F8F4] font-bold`}>{pc(l.evolution)}</td>
+                  <td className={`${td} bg-[#F1F8F4] font-bold`} title={l.evolutionReelle !== l.evolution ? `Moyenne : entreprise ${pc(l.evolution)}, certaines agences ont leur propre valeur` : undefined}>{pc(l.evolutionReelle)}</td>
                 </tr>
               ))}
             </tbody>
@@ -578,7 +680,7 @@ export default function BudgetPage() {
       <section className={carte}>
         <h2 className="text-[22px] font-bold tracking-tight">3. Construction {anneeBudget} par famille · {titrePerimetre}</h2>
         {bandeauVue}
-        <p className="mt-1 max-w-4xl text-[15px] text-[#3A4A44]">Évolution % : hypothèse à ISO périmètre et ISO marché, sur l’atterrissage. Résorption : part de l’excès de carnet facturée en {anneeBudget} ; carnet normal = carnet au 01/01 × (1 + évolution). Le boni peut aussi se saisir directement en k€ (cadre vert) : il prime alors sur le %, qui s’affiche en conséquence ; ↺ revient au calcul par le %.</p>
+        <p className="mt-1 max-w-4xl text-[15px] text-[#3A4A44]">Évolution % : hypothèse à ISO périmètre et ISO marché, sur l’atterrissage ; saisie en vue entreprise, elle vaut pour toutes les agences ; saisie en vue agence, pour cette agence seule. Résorption : part de l’excès de carnet facturée en {anneeBudget} ; carnet normal = carnet au 01/01 × (1 + évolution). Le boni peut aussi se saisir directement en k€ (cadre vert) : il prime alors sur le %, qui s’affiche en conséquence ; ↺ revient au calcul par le %.</p>
         <div className="mt-3 overflow-x-auto rounded-lg border border-[#E2DFD8]">
           <table className="w-full border-collapse text-[14px]">
             <thead><tr>
@@ -586,13 +688,44 @@ export default function BudgetPage() {
             </tr></thead>
             <tbody>
               {lignes.map((l) => {
+                const evolEnt = evolutionDe(h, null, l.famille)
+                const exceptions = exceptionsEvolution(h, l.famille)
+                const propre = vueAgence && exceptions.some((x) => x.agence === perimetre)
                 const oc = l.commandesN ? l.commandesN1 / l.commandesN - 1 : NaN
                 return (
                   <tr key={l.famille}>
                     <td className={td0}>{l.famille}</td><td className={td}>{k(l.atterrissage)}</td>
                     <td className={td} style={{ color: l.perte > 0 ? CORAIL : undefined }}>{l.perte ? sk(-l.perte) : '—'}</td>
                     <td className={td} style={{ color: couleurEvol(l.evolPeriode) }}>{pc(l.evolPeriode)}</td>
-                    <td className={td}><Champ label={`Évolution ${l.famille}`} value={h.evolution[l.famille] ?? 0} step={0.5} onChange={(v) => maj((x) => ({ ...x, evolution: { ...x.evolution, [l.famille]: v } }))} /></td>
+                    <td className={td}>
+                      <span className="inline-flex items-center gap-1">
+                        {propre && (
+                          <button
+                            onClick={() => maj((x) => fixerEvolutionAgence(x, perimetre, l.famille, null))}
+                            title={`Revenir à la valeur de l’entreprise (${pct(evolEnt)})`}
+                            aria-label={`Revenir à la valeur de l’entreprise pour ${l.famille}`}
+                            className="rounded px-1 text-[15px] text-[#00725F] hover:bg-[#E3F1EA]"
+                          >↺</button>
+                        )}
+                        <ChampEvolution
+                          key={perimetre}
+                          label={`Évolution ${l.famille}${vueAgence ? ` ${perimetre}` : ''}`}
+                          value={evolutionDe(h, perimetre || null, l.famille)}
+                          immediat={vueAgence || exceptions.length === 0}
+                          accent={propre}
+                          title={!vueAgence && exceptions.length ? 'Entrée pour valider' : undefined}
+                          onChange={(v) => changerEvolution(l.famille, v)}
+                        />
+                      </span>
+                      {propre && <div className="text-[11px] text-[#8A5A12]">entreprise : {pct(evolEnt)}</div>}
+                      {!vueAgence && exceptions.length > 0 && (
+                        <div className="text-[11px] leading-snug text-[#8A5A12]" title={exceptions.map((x) => `${x.agence} : ${pct(x.pct)}`).join('\n')}>
+                          {exceptions.slice(0, 2).map((x) => <div key={x.agence}>⚠ {x.agence} : {pct(x.pct)}</div>)}
+                          {exceptions.length > 2 && <div>+ {exceptions.length - 2} autre{exceptions.length > 3 ? 's' : ''} agence{exceptions.length > 3 ? 's' : ''}</div>}
+                          <div>moyenne : {pc(l.evolutionReelle)}</div>
+                        </div>
+                      )}
+                    </td>
                     <td className={td} style={{ color: l.effetIso < 0 ? CORAIL : undefined }}>{sk(l.effetIso)}</td><td className={td}>{sk(l.agences)}</td><td className={td} style={{ color: l.varCarnet < 0 ? CORAIL : undefined }}>{sk(l.varCarnet)}</td><td className={td}>{k(l.exces)}</td>
                     <td className={td}>
                       {vueAgence ? (l.exces > 0 ? `${Math.round((l.boni / l.exces) * 100)} %` : '—') : <Champ
@@ -645,7 +778,7 @@ export default function BudgetPage() {
       {parAgence && (
         <section className={carte}>
           <h2 className="text-[22px] font-bold tracking-tight">Budget {anneeBudget} par agence</h2>
-          <p className="mt-1 max-w-4xl text-[15px] text-[#3A4A44]">Mêmes hypothèses appliquées aux chiffres de chaque agence (facturé et marge par agence du collaborateur, expédié et carnet par agence du document). Cliquer une agence pour voir son détail par famille dans les tableaux.</p>
+          <p className="mt-1 max-w-4xl text-[15px] text-[#3A4A44]">Hypothèses de l’entreprise appliquées aux chiffres de chaque agence, sauf évolution de marché propre à l’agence, signalée sous son nom (facturé et marge par agence du collaborateur, expédié et carnet par agence du document). Cliquer une agence pour voir son détail par famille dans les tableaux.</p>
           <div className="mt-3 overflow-x-auto rounded-lg border border-[#E2DFD8]">
             <table className="w-full border-collapse text-[14px]">
               <thead><tr>
@@ -654,7 +787,13 @@ export default function BudgetPage() {
               <tbody>
                 {parAgence.lignes.map((a) => (
                   <tr key={a.agence} onClick={() => setPerimetre(a.agence === perimetre ? '' : a.agence)} className={`cursor-pointer hover:bg-[#F2F6F3] ${a.agence === perimetre ? 'bg-[#FFF4DC]' : ''}`}>
-                    <td className={`${td0} ${a.agence === perimetre ? 'bg-[#FFF4DC]' : ''} underline decoration-dotted underline-offset-2`}>{a.agence}</td>
+                    <td className={`${td0} ${a.agence === perimetre ? 'bg-[#FFF4DC]' : ''} underline decoration-dotted underline-offset-2`}>
+                      {a.agence}
+                      {(() => {
+                        const propres = resEnt.lignes.flatMap((l) => exceptionsEvolution(h, l.famille).filter((x) => x.agence === a.agence).map((x) => `${l.famille} ${pct(x.pct)}`))
+                        return propres.length ? <span className="mt-0.5 block text-[11px] font-normal text-[#8A5A12]">Marché propre : {propres.join(' · ')}</span> : null
+                      })()}
+                    </td>
                     <td className={td}>{k(a.atterrissage)}</td>
                     <td className={td} style={{ color: a.varCarnet < 0 ? CORAIL : undefined }}>{sk(a.varCarnet)}</td>
                     <td className={td} style={{ color: a.perte > 0 ? CORAIL : undefined }}>{a.perte ? sk(-a.perte) : '—'}</td>
@@ -933,6 +1072,7 @@ export default function BudgetPage() {
         <p>Facturé : indicateur factures mensuel {anneeBase} (hors statistique exclu). Expédié non facturé : BL ouverts nets des BR. Reste à sortir : PL et CDC à date de livraison ≤ 31/12, pondérés par les taux saisis.</p>
         <p>Le carnet au 01/01 ne voit pas les commandes annulées depuis : il est sans doute un peu sous-estimé, donc la hausse du carnet un peu surestimée. Les BL de fin {anneeBase - 1} facturés en janvier sont dans le CA {anneeBase}, comme les BL de fin {anneeBase} le sont ici : l’effet se compense à peu près.</p>
         <p>Développement agence : % appliqué à l’atterrissage {anneeBase} de l’agence (facturé par agence du collaborateur, expédié et carnet par agence du document), hors clients sortants. Vue agence : carnet au 01/01 réparti selon l’agence des lignes de facture, qui peut différer de celle du collaborateur. Les scénarios sont partagés entre les personnes qui ont accès à cet écran.</p>
+        <p>Évolution propre à une agence : elle ne modifie que cette agence et le total de l’entreprise. Le boni portefeuille des autres agences ne bouge pas ; un boni saisi en k€ garde son montant et sa répartition.</p>
         <p>Clients sortants : CA et marge facturés {anneeBase} du client par agence et famille. Le CA conservé (perte &lt; 100 %) garde sa propre marge dans le calcul des achats.</p>
       </section>
     </div>
