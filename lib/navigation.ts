@@ -134,7 +134,8 @@
 // Puis « Quand puis-je livrer ? bis » (/quand-livrer/bis) : 20261223g_quand_livrer_source_blg.sql.
 // ÉVOLUTION (2026-12-24) : « Références en pénurie bis » et « Contrôle des transferts bis » :
 // 20261224a_penurie_transferts_source_blg.sql. Puis « Analyse stock dépôt bis » et « Calcul de
-// besoin bis » : 20261224b_stock_agence_calcul_besoin_source_blg.sql.
+// besoin bis » : 20261224b_stock_agence_calcul_besoin_source_blg.sql. Puis « Portefeuille de
+// livraison bis » : 20261224c_portefeuille_cdc_source_blg.sql.
 // Le bloc « Mes alertes » de l'accueil n'est pas ici : il n'a pas de page, il
 // ouvre le Centre d'alertes (components/AlertsContext.tsx + ClientRootShell).
 
@@ -374,6 +375,7 @@ export const NAV_BLOCS: NavBloc[] = [
       { label: 'Contrôle des transferts bis (données BLG)', path: '/stock/controle-transferts/bis', activeLabel: 'Transferts bis (BLG)', domaines: ['stock', 'cdc_bl', 'cdf', 'referentiels'], accessKey: 'can_projetblg', description: 'Même contrôle avec les quantités en stock de BLG, à comparer à l’écran actuel avant la bascule. Commandes clients et fournisseurs encore issues de SAGE.' },
       { label: 'Analyse stock dépôt bis (données BLG)', path: '/stock/analyse-agence/bis', activeLabel: 'Stock dépôt bis (BLG)', domaines: ['stock', 'cdc_bl', 'cdf', 'factures', 'referentiels'], accessKey: 'can_projetblg', description: 'Même analyse avec les quantités en stock de BLG, à comparer à l’écran actuel avant la bascule. Ventes et commandes encore issues de SAGE.' },
       { label: 'Calcul de besoin bis (données BLG)', path: '/stock/calcul-besoin/bis', activeLabel: 'Calcul besoin bis (BLG)', domaines: ['stock', 'cdc_bl', 'cdf', 'factures', 'referentiels'], accessKey: 'can_projetblg', description: 'Même calcul avec les quantités en stock de BLG, à comparer à l’écran actuel avant la bascule. Ventes et commandes encore issues de SAGE.' },
+      { label: 'Portefeuille de livraisons bis (données BLG)', path: '/portefeuille-livraison/bis', activeLabel: 'Portefeuille bis (BLG)', domaines: ['cdc_bl', 'stock', 'cdf', 'referentiels'], accessKey: 'can_projetblg', description: 'Même portefeuille avec les commandes clients et le stock de BLG, à comparer à l’écran actuel avant la bascule. Arrivages fournisseurs encore issus de SAGE.' },
       { label: 'Articles SAGE – BLG', path: '/controle-sage-blg/articles', activeLabel: 'Contrôle cohérence Articles SAGE-BLG', accessKey: 'can_projetblg', description: 'Contrôle de cohérence des articles entre SAGE et BLG.' },
       { label: 'Clients SAGE – BLG', path: '/controle-sage-blg/clients', activeLabel: 'Contrôle cohérence Client SAGE-BLG', accessKey: 'can_projetblg', description: 'Contrôle de cohérence des tiers, contacts et adresses de livraison.' },
       { label: 'Fournisseurs SAGE – BLG', path: '/controle-sage-blg/fournisseur-sage-blg', activeLabel: 'Contrôle cohérence Fournisseur SAGE-BLG', accessKey: 'can_projetblg', description: 'Contrôle de cohérence fournisseurs et articles entre SAGE et BLG.' },
