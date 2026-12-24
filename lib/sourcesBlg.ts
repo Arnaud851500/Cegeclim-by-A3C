@@ -19,6 +19,8 @@ export type SourceDomaine = {
 const PAGES_BIS: Record<string, DomaineDonnees[]> = {
   '/stock/bis': ['stock'],
   '/quand-livrer/bis': ['stock'],
+  '/stock/penurie/bis': ['stock'],
+  '/stock/controle-transferts/bis': ['stock'],
 }
 
 export function domainesBis(pathname: string): DomaineDonnees[] {
