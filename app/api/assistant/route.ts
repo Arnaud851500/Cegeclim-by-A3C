@@ -16,6 +16,7 @@
 //        21/12/2026 : recherche internet (web_search / web_fetch, exécutés par
 //        l'API Claude) pour les questions de marché ; sources citées sous la
 //        réponse. Coupure possible : variable ASSISTANT_WEB=0 sur Vercel.
+//        24/12/2026 : consignes système figées pendant toute la question.
 //
 // Sécurité : jeton de session Supabase (Authorization: Bearer, contrôlé aussi
 // par proxy.ts) + liste ASSISTANT_COMPTES_AUTORISES ; clé ANTHROPIC_API_KEY
@@ -267,22 +268,28 @@ export async function POST(req: NextRequest) {
           }
         }
 
+        // 24/12/2026 : consignes figées pour toute la question. Elles contiennent l'heure à la minute près ;
+        // les reconstruire à chaque tour les changeait en cours de réponse, et l'API refuse alors
+        // les blocs de réflexion des tours précédents (400 « Invalid signature in thinking block »).
+        const consignes = (): Anthropic.TextBlockParam[] => [
+          { type: 'text', text: promptSysteme(sommaire, email, schema, leger, avecWeb), cache_control: { type: 'ephemeral' } },
+          ...(corps?.oral
+            ? [
+                {
+                  type: 'text' as const,
+                  text:
+                    "# Réponse lue à voix haute\nL'utilisateur écoute ta réponse (synthèse vocale) et pose ses questions à l'oral (transcription : des mots peuvent être mal reconnus, interprète au plus probable). Commence par la réponse en une ou deux phrases parlées, naturelles, sans symboles : arrondis les montants (« environ 408 000 euros »), dis les pourcentages en toutes lettres si besoin. Les tableaux et le détail viennent ensuite pour l'écran (ils ne sont pas lus). Reste concis : pas de longue introduction ni de récapitulatif final.",
+                },
+              ]
+            : []),
+        ]
+        let systeme = consignes()
+
         for (let tour = 0; tour < TOURS_OUTILS_MAX; tour++) {
           const stream = client.messages.stream({
             model: modele,
             max_tokens: 16000,
-            system: [
-              { type: 'text', text: promptSysteme(sommaire, email, schema, leger, avecWeb), cache_control: { type: 'ephemeral' } },
-              ...(corps?.oral
-                ? [
-                    {
-                      type: 'text' as const,
-                      text:
-                        "# Réponse lue à voix haute\nL'utilisateur écoute ta réponse (synthèse vocale) et pose ses questions à l'oral (transcription : des mots peuvent être mal reconnus, interprète au plus probable). Commence par la réponse en une ou deux phrases parlées, naturelles, sans symboles : arrondis les montants (« environ 408 000 euros »), dis les pourcentages en toutes lettres si besoin. Les tableaux et le détail viennent ensuite pour l'écran (ils ne sont pas lus). Reste concis : pas de longue introduction ni de récapitulatif final.",
-                    },
-                  ]
-                : []),
-            ],
+            system: systeme,
             tools: avecWeb ? [...OUTILS, ...outilsWeb(leger)] : OUTILS,
             ...(leger ? {} : { thinking: { type: 'adaptive' as const } }),
             messages: avecCache(messages),
@@ -305,6 +312,7 @@ export async function POST(req: NextRequest) {
             if (avecWeb && tour === 0 && e instanceof Anthropic.BadRequestError && /web[ _]?(search|fetch)/i.test(e.message)) {
               console.warn('[assistant] recherche internet refusée par l’API, reprise sans :', e.message)
               avecWeb = false
+              systeme = consignes() // aucun bloc de réflexion à ce stade (premier tour)
               tour--
               continue
             }
