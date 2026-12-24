@@ -30,6 +30,12 @@
 // prorata de l'excès de carnet des agences ; nouveaux départements et transferts
 // grands comptes restent « non répartis ». La somme des agences + non réparti
 // redonne le budget entreprise.
+//
+// ÉVOLUTION (24/12/2026) : évolution du marché propre à une agence (evolutionAgence).
+// Une agence sans valeur propre suit celle de l'entreprise. L'effet ISO de l'entreprise
+// est la somme des effets par agence. Une valeur propre ne déplace jamais les chiffres
+// des autres agences : la clé de répartition du boni portefeuille reste calculée avec
+// l'évolution de l'entreprise, et un boni saisi en k€ garde son montant et sa répartition.
 // ============================================================================
 
 import { supabase } from '@/lib/supabaseClient'
@@ -74,7 +80,10 @@ export type ClientData = {
 export type Hypotheses = {
   tauxPl: number
   tauxCdc: number
+  /** Évolution ISO du marché par famille (%), valeur de l'entreprise. */
   evolution: Record<string, number>
+  /** Évolutions propres à une agence (agence → famille → %) ; absente : valeur de l'entreprise. */
+  evolutionAgence: Record<string, Record<string, number>>
   resorption: Record<string, number>
   /** Boni portefeuille saisi en k€ : prioritaire sur le % de résorption quand il est renseigné. */
   boniK: Record<string, number>
@@ -99,7 +108,10 @@ export type LigneBudget = {
   carnetFin: number
   varCarnet: number
   commandesN: number
+  /** Hypothèse du périmètre : valeur de l'entreprise, ou celle de l'agence en vue agence. */
   evolution: number
+  /** Évolution réellement obtenue : moyenne pondérée quand des agences ont leur propre valeur. */
+  evolutionReelle: number
   effetIso: number
   agences: number
   /** CA perdu sur les clients sortants (positif = perte). */
@@ -154,6 +166,7 @@ export function hypothesesParDefaut(base: BaseBudget): Hypotheses {
     tauxPl: 90,
     tauxCdc: 50,
     evolution: Object.fromEntries(fams.map((f) => [f, 0])),
+    evolutionAgence: {},
     resorption: Object.fromEntries(fams.map((f) => [f, f === 'DIV' ? 0 : 100])),
     boniK: {},
     agences: base.agences.some((a) => a.agence === 'LAROCHELLE') ? [{ agence: 'LAROCHELLE', pct: 30 }] : [],
@@ -175,6 +188,7 @@ export function completerHypotheses(base: BaseBudget, saved: Partial<Hypotheses>
     tauxPl: saved.tauxPl ?? d.tauxPl,
     tauxCdc: saved.tauxCdc ?? d.tauxCdc,
     evolution: { ...d.evolution, ...(saved.evolution ?? {}) },
+    evolutionAgence: { ...(saved.evolutionAgence ?? {}) },
     resorption: { ...d.resorption, ...(saved.resorption ?? {}) },
     boniK: { ...(saved.boniK ?? {}) },
     agences: saved.agences ?? d.agences,
@@ -192,8 +206,51 @@ export function completerHypotheses(base: BaseBudget, saved: Partial<Hypotheses>
 
 const sortie = (f: BaseFamille, h: Hypotheses) => (f.pl * n(h.tauxPl)) / 100 + (f.cdc_fin * n(h.tauxCdc)) / 100
 const atterrissageDe = (f: BaseFamille, h: Hypotheses) => f.facture + f.expedie + sortie(f, h)
-const excesDe = (f: BaseFamille, h: Hypotheses) =>
-  Math.max(0, f.carnet - sortie(f, h) - f.carnet_debut * (1 + n(h.evolution[f.famille]) / 100))
+/** Excès de carnet au 31/12 pour une évolution donnée (en %). */
+const excesDe = (f: BaseFamille, h: Hypotheses, evolution: number) =>
+  Math.max(0, f.carnet - sortie(f, h) - f.carnet_debut * (1 + evolution / 100))
+
+/** Évolution du marché (%) d'une famille pour l'entreprise (agence = null) ou pour une agence. */
+export function evolutionDe(h: Hypotheses, agence: string | null, famille: string): number {
+  const propre = agence == null ? undefined : h.evolutionAgence?.[agence]?.[famille]
+  return n(propre ?? h.evolution[famille])
+}
+
+/** Agences dont l'évolution diffère de celle de l'entreprise pour cette famille. */
+export function exceptionsEvolution(h: Hypotheses, famille: string): { agence: string; pct: number }[] {
+  return Object.entries(h.evolutionAgence ?? {})
+    .filter(([, m]) => m[famille] != null && n(m[famille]) !== n(h.evolution[famille]))
+    .map(([agence, m]) => ({ agence, pct: n(m[famille]) }))
+    .sort((a, b) => a.agence.localeCompare(b.agence, 'fr'))
+}
+
+/** Retire les valeurs d'agence de la famille qui répondent au critère (et les agences devenues vides). */
+function retirerExceptions(h: Hypotheses, famille: string, retirer: (agence: string, pct: number) => boolean) {
+  return Object.fromEntries(
+    Object.entries(h.evolutionAgence ?? {})
+      .map(([ag, m]) => [ag, Object.fromEntries(Object.entries(m).filter(([f, v]) => f !== famille || !retirer(ag, n(v))))] as const)
+      .filter(([, m]) => Object.keys(m).length > 0),
+  )
+}
+
+/** Évolution propre à une agence ; null, ou la valeur de l'entreprise : l'agence suit à nouveau l'entreprise. */
+export function fixerEvolutionAgence(h: Hypotheses, agence: string, famille: string, pct: number | null): Hypotheses {
+  const evolutionAgence = retirerExceptions(h, famille, (ag) => ag === agence)
+  if (pct != null && pct !== n(h.evolution[famille])) evolutionAgence[agence] = { ...evolutionAgence[agence], [famille]: pct }
+  return { ...h, evolutionAgence }
+}
+
+/**
+ * Évolution de l'entreprise. toutes = true : s'impose à toutes les agences ; sinon les agences
+ * ayant une valeur différente la gardent (celles qui valaient déjà pct suivent l'entreprise).
+ */
+export function fixerEvolutionEntreprise(h: Hypotheses, famille: string, pct: number, toutes: boolean): Hypotheses {
+  return {
+    ...h,
+    evolution: { ...h.evolution, [famille]: pct },
+    evolutionAgence: retirerExceptions(h, famille, (_, v) => toutes || v === pct),
+  }
+}
 
 type Sortants = { perte: number; ca: number; marge: number; retenuCa: number; retenuMarge: number }
 
@@ -224,7 +281,6 @@ function calculerLignes(
   h: Hypotheses,
   clients: ClientData[],
   agence: string | null,
-  boniEntreprise: Map<string, number> | null,
 ): LigneBudget[] {
   const sortants = sortantsParFamille(h, clients, agence)
   const sortantsAg = new Map<string, Map<string, Sortants>>()
@@ -240,27 +296,39 @@ function calculerLignes(
       if (!r) return a
       return a + (atterrissageDe(r, h) - (sortantsDe(x.agence).get(fam)?.perte ?? 0)) * (n(x.pct) / 100)
     }, 0)
-  // Répartition du boni entreprise au prorata de l'excès de carnet des agences.
-  const excesTotal = new Map<string, number>()
-  if (agence != null) base.familles_agence.forEach((r) => excesTotal.set(r.famille, (excesTotal.get(r.famille) ?? 0) + excesDe(r, h)))
-
   return trierFamilles(familles).map((f) => {
-    const g = n(h.evolution[f.famille]) / 100
+    const evolEnt = evolutionDe(h, null, f.famille)
+    const evol = evolutionDe(h, agence, f.famille)
+    const g = evol / 100
+    const parAg = base.familles_agence.filter((r) => r.famille === f.famille)
+    // Vue entreprise : agences ayant leur propre évolution, et leur écart avec celle de l'entreprise.
+    const ecarts = agence != null ? [] : parAg
+      .map((r) => ({ r, dg: (evolutionDe(h, r.agence, f.famille) - evolEnt) / 100 }))
+      .filter((x) => x.dg !== 0)
     const so = sortie(f, h)
     const atterrissage = f.facture + f.expedie + so
     const carnetFin = f.carnet - so
     const varCarnet = carnetFin - f.carnet_debut
-    const carnetNormal = f.carnet_debut * (1 + g)
-    const exces = Math.max(0, carnetFin - carnetNormal)
+    const carnetNormal = f.carnet_debut * (1 + g) + ecarts.reduce((a, x) => a + x.r.carnet_debut * x.dg, 0)
+    // Clé de répartition entreprise → agences, à l'évolution de l'entreprise : elle ne bouge pas
+    // quand une agence prend sa propre valeur, donc les autres agences non plus.
+    const famEnt = base.familles.find((x) => x.famille === f.famille)
+    const excesEnt = famEnt ? excesDe(famEnt, h, evolEnt) : 0
+    const excesTotal = parAg.reduce((a, r) => a + excesDe(r, h, evolEnt), 0)
+    const cle = excesTotal > 0 ? excesEnt / excesTotal : 1
+    const exces = ecarts.length
+      ? cle * parAg.reduce((a, r) => a + excesDe(r, h, evolutionDe(h, r.agence, f.famille)), 0)
+      : excesDe(f, h, evol)
     const boniSaisi = h.boniK?.[f.famille] != null && Number.isFinite(h.boniK[f.famille])
-    let boni = boniSaisi ? n(h.boniK[f.famille]) * 1000 : (exces * n(h.resorption[f.famille])) / 100
-    if (agence != null && boniEntreprise) {
-      const tot = excesTotal.get(f.famille) ?? 0
-      boni = tot > 0 ? ((boniEntreprise.get(f.famille) ?? 0) * exces) / tot : 0
-    }
+    const boniMontant = boniSaisi ? n(h.boniK[f.famille]) * 1000 : 0
+    let boni: number
+    if (boniSaisi) boni = agence == null ? boniMontant : excesTotal > 0 ? (boniMontant * excesDe(f, h, evolEnt)) / excesTotal : 0
+    else boni = ((agence == null ? exces : exces * cle) * n(h.resorption[f.famille])) / 100
     const cs = sortants.get(f.famille) ?? { perte: 0, ca: 0, marge: 0, retenuCa: 0, retenuMarge: 0 }
     const perte = cs.perte
-    const effetIso = (atterrissage - perte) * g
+    const effetIso =
+      (atterrissage - perte) * g +
+      ecarts.reduce((a, x) => a + (atterrissageDe(x.r, h) - (sortantsDe(x.r.agence).get(f.famille)?.perte ?? 0)) * x.dg, 0)
     const agences = devAgence(f.famille)
     const depts = agence != null ? 0 : (n(h.depts.montantK) * 1000 * (n(h.depts.mois) / 12) * n(h.depts.mix[f.famille])) / 100
     const grandsComptes = agence != null ? 0 : (n(h.grandsComptes.montantK) * 1000 * n(h.grandsComptes.mix[f.famille])) / 100
@@ -283,6 +351,7 @@ function calculerLignes(
       varCarnet,
       commandesN: atterrissage + varCarnet,
       evolution: g,
+      evolutionReelle: ecarts.length && atterrissage - perte > 0 ? effetIso / (atterrissage - perte) : g,
       effetIso,
       agences,
       perte,
@@ -343,11 +412,8 @@ function totaliser(base: BaseBudget, lignes: LigneBudget[], familles: BaseFamill
  * En vue agence, la part Hitachi est celle de l'agence quand elle existe.
  */
 export function calculerBudget(base: BaseBudget, h: Hypotheses, clients: ClientData[] = [], agence: string | null = null) {
-  const lignesEnt = calculerLignes(base, base.familles, h, clients, null, null)
-  if (agence == null) return { lignes: lignesEnt, totaux: totaliser(base, lignesEnt, base.familles) }
-  const boniEnt = new Map(lignesEnt.map((l) => [l.famille, l.boni]))
-  const fams = base.familles_agence.filter((f) => f.agence === agence)
-  const lignes = calculerLignes(base, fams, h, clients, agence, boniEnt)
+  const fams = agence == null ? base.familles : base.familles_agence.filter((f) => f.agence === agence)
+  const lignes = calculerLignes(base, fams, h, clients, agence)
   return { lignes, totaux: totaliser(base, lignes, fams) }
 }
 
