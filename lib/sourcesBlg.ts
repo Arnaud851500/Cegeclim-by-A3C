@@ -21,6 +21,8 @@ const PAGES_BIS: Record<string, DomaineDonnees[]> = {
   '/quand-livrer/bis': ['stock'],
   '/stock/penurie/bis': ['stock'],
   '/stock/controle-transferts/bis': ['stock'],
+  '/stock/analyse-agence/bis': ['stock'],
+  '/stock/calcul-besoin/bis': ['stock'],
 }
 
 export function domainesBis(pathname: string): DomaineDonnees[] {
