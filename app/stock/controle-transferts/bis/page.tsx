@@ -14,7 +14,7 @@ export default function ControleTransfertsBisPage() {
   return (
     <PageBis
       ecranActuel="/stock/controle-transferts"
-      precision="Là où l’écran indique « Stock SAGE », lire « Stock BLG ». Les commandes clients et commandes fournisseurs viennent encore de SAGE. Décochez « Transfert déjà saisi » si le transfert n’est pas encore sorti du stock dans BLG."
+      precision="Là où l’écran indique « Stock SAGE », lire « Stock BLG ». Une commande fournisseur sans date de réception dans BLG est affichée « date inconnue » : elle n’est pas comptée dans les dates de disponibilité. Une commande sans dépôt dans BLG est comptée sur l’agence qui l’a émise. Décochez « Transfert déjà saisi » si le transfert n’est pas encore sorti du stock dans BLG."
     >
       <ControleTransferts />
     </PageBis>

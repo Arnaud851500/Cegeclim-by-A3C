@@ -133,7 +133,8 @@ type ReceptionRow = {
   date_livraison_sage: string | null
   quantite_attendue: number
   hypothese_reception: 'PREVUE' | 'RETARD' | 'SANS_DATE'
-  date_reception_retenue: string
+  /** null = commande fournisseur BLG sans date de réception saisie (date inconnue). */
+  date_reception_retenue: string | null
 }
 
 type CouvertureRow = {
@@ -367,6 +368,7 @@ function construireProjection(stock0: number, receptions: ReceptionRow[], besoin
   const auj = todayIso()
   const events: Omit<EvenementProjection, 'stockApres'>[] = []
   for (const r of receptions) {
+    if (!r.date_reception_retenue) continue // date inconnue (BLG) : jamais comptée dans la projection
     events.push({
       date: r.date_reception_retenue,
       ordre: 0,
@@ -792,7 +794,7 @@ function StockDesktop() {
           const recParRef = new Map<string, ReceptionPeriode[]>()
           for (const r of recRows) {
             const q = toNumber(r.quantite_attendue)
-            if (q <= 0) continue
+            if (q <= 0 || !r.date_reception_retenue) continue // date inconnue (BLG) : hors projection
             const l = recParRef.get(r.reference_article) || []
             l.push({ date: String(r.date_reception_retenue).slice(0, 10), q, hypothese: r.hypothese_reception !== 'PREVUE', cdf: r.numero_cdf || null })
             recParRef.set(r.reference_article, l)
@@ -1378,7 +1380,9 @@ export function ArticleDetail({
   const totalReceptions = useMemo(() => receptions.reduce((s, r) => s + toNumber(r.quantite_attendue), 0), [receptions])
   const totalBesoins = useMemo(() => couverture.reduce((s, r) => s + r.quantite, 0), [couverture])
   const nonCompletes = useMemo(() => couverture.filter((r) => r.statut_couverture === 'RUPTURE' || r.statut_couverture === 'RECEPTION_TARDIVE'), [couverture])
-  const receptionsAvecHypothese = receptions.filter((r) => r.hypothese_reception !== 'PREVUE').length
+  const receptionsAvecHypothese = receptions.filter((r) => r.date_reception_retenue && r.hypothese_reception !== 'PREVUE').length
+  const receptionsSansDate = receptions.filter((r) => !r.date_reception_retenue).length
+  const libelleSansReception = receptionsSansDate > 0 ? `${receptionsSansDate} réception(s) sans date dans BLG` : 'aucune réception attendue'
 
   const quantite = Math.max(0, Math.floor(toNumber(quantiteSimulee)))
   const dispoNouvelleCommande = useMemo(() => premiereDateDisponible(stock0, events, quantite), [stock0, events, quantite])
@@ -1401,9 +1405,9 @@ export function ArticleDetail({
       : issue.type === 'RECEPTION'
         ? `livraison client dès le ${formatDateCourte(issue.dateLivraison)} (${formatNumber(issue.quantite)} p., dispo + ${DELAI_SECURITE_JOURS} j)`
         : issue.type === 'APPRO'
-          ? `aucune réception attendue · livraison client dès le ${formatDateCourte(issue.dateLivraison)} après réappro (${issue.delai} j${appro ? `, ${DELAI_SOURCE_LABEL[appro.delaiSource] || 'délai retenu'}` : ''} + ${DELAI_SECURITE_JOURS} j)`
+          ? `${libelleSansReception} · livraison client dès le ${formatDateCourte(issue.dateLivraison)} après réappro (${issue.delai} j${appro ? `, ${DELAI_SOURCE_LABEL[appro.delaiSource] || 'délai retenu'}` : ''} + ${DELAI_SECURITE_JOURS} j)`
           : issue.type === 'IMPOSSIBLE'
-            ? `NOUVELLE VENTE IMPOSSIBLE · ${appro?.source === 'MANUEL' ? 'arrêt appro' : 'blocage appro SAGE'}, aucune réception attendue`
+            ? `NOUVELLE VENTE IMPOSSIBLE · ${appro?.source === 'MANUEL' ? 'arrêt appro' : 'blocage appro SAGE'}, ${libelleSansReception}`
             : undefined
 
   return (
@@ -1438,7 +1442,7 @@ export function ArticleDetail({
         <div style={styles.impossibleBox}>
           <strong style={{ fontSize: 16, letterSpacing: '0.03em' }}>NOUVELLE VENTE IMPOSSIBLE</strong>
           <span style={{ color: 'rgba(var(--cg-ink-rgb), 0.75)' }}>
-            {appro?.source === 'MANUEL' ? 'Arrêt appro' : 'Blocage appro SAGE'} : aucun stock promissible, aucune réception attendue et aucun réappro possible. Proposer une référence de substitution.
+            {appro?.source === 'MANUEL' ? 'Arrêt appro' : 'Blocage appro SAGE'} : aucun stock promissible, {libelleSansReception} et aucun réappro possible. Proposer une référence de substitution.
           </span>
         </div>
       )}
@@ -1468,7 +1472,7 @@ export function ArticleDetail({
           color={totalDepot && totalDepot.stock_a_terme < 0 ? C_ROUGE : undefined}
           sub={totalDepot ? `réel ${formatNumber(totalDepot.stock_reel)} − préparé ${formatNumber(totalDepot.stock_prepare)} − réservé ${formatNumber(totalDepot.stock_reserve)} + commandé ${formatNumber(totalDepot.stock_commande_fournisseur)}` : undefined}
         />
-        <Kpi label="Réceptions attendues" value={loading ? '…' : `+ ${formatNumber(totalReceptions)}`} color={C_BLEU} sub={receptionsAvecHypothese > 0 ? `${receptionsAvecHypothese} CDF en retard / sans date → demain` : `${receptions.length} ligne(s) CDF`} />
+        <Kpi label="Réceptions attendues" value={loading ? '…' : `+ ${formatNumber(totalReceptions)}`} color={C_BLEU} sub={receptionsSansDate > 0 ? `${receptionsSansDate} ligne(s) CDF sans date de réception` : receptionsAvecHypothese > 0 ? `${receptionsAvecHypothese} CDF en retard / sans date → demain` : `${receptions.length} ligne(s) CDF`} />
         <Kpi label="Besoins CDC fermes" value={loading ? '…' : `− ${formatNumber(totalBesoins)}`} color={C_ORANGE} sub={`${couverture.length} ligne(s) · ${nonCompletes.length} non complète(s)`} />
         <Kpi label="Stock projeté fin de besoins" value={loading ? '…' : formatNumber(stockFinal)} color={stockFinal < 0 ? C_ROUGE : 'var(--cg-ink)'} sub="après toutes réceptions et CDC connus" />
       </div>
@@ -1523,7 +1527,9 @@ export function ArticleDetail({
                       <td style={{ ...styles.td, whiteSpace: 'nowrap' }}>
                         {r.date_couverture_estimee
                           ? <span style={{ color: C_ORANGE, fontWeight: 700 }}>{formatDateFr(r.date_couverture_estimee)}{r.retard_estime_jours !== null ? <span style={styles.tdSub}> +{r.retard_estime_jours} j</span> : null}</span>
-                          : <span style={{ color: C_ROUGE, fontWeight: 700 }}>Aucune réception connue</span>}
+                          : r.statut_couverture === 'RECEPTION_TARDIVE'
+                            ? <span style={{ color: C_ORANGE, fontWeight: 700 }}>Commandé, date de réception inconnue</span>
+                            : <span style={{ color: C_ROUGE, fontWeight: 700 }}>Aucune réception connue</span>}
                       </td>
                       <td style={styles.td}>
                         {r.prochaine_reception_date
@@ -1602,6 +1608,7 @@ export function ArticleDetail({
                   </tbody>
                 </table>
               </div>
+              {receptionsSansDate > 0 && <div style={{ ...styles.tdSub, marginTop: 6 }}>{receptionsSansDate} ligne(s) de commande fournisseur sans date de réception dans BLG : non comptées dans cette projection.</div>}
               {receptionsAvecHypothese > 0 && <div style={{ ...styles.tdSub, marginTop: 6 }}>* CDF en retard ou sans date SAGE : réception supposée demain (hypothèse).</div>}
             </div>
           )}
@@ -1644,8 +1651,8 @@ export function ArticleDetail({
                   {receptions.map((r) => (
                     <tr key={r.ligne_cdf_id}>
                       <td style={{ ...styles.td, whiteSpace: 'nowrap', color: r.hypothese_reception === 'PREVUE' ? C_BLEU : C_ORANGE, fontWeight: 700 }}>
-                        {formatDateFr(r.date_reception_retenue)}
-                        {r.hypothese_reception === 'RETARD' ? <span style={styles.tdSub}> · en retard, supposée demain</span> : r.hypothese_reception === 'SANS_DATE' ? <span style={styles.tdSub}> · sans date, supposée demain</span> : null}
+                        {r.date_reception_retenue ? formatDateFr(r.date_reception_retenue) : 'Date inconnue'}
+                        {!r.date_reception_retenue ? <span style={styles.tdSub}> · à saisir dans BLG</span> : r.hypothese_reception === 'RETARD' ? <span style={styles.tdSub}> · en retard, supposée demain</span> : r.hypothese_reception === 'SANS_DATE' ? <span style={styles.tdSub}> · sans date, supposée demain</span> : null}
                       </td>
                       <td style={{ ...styles.td, whiteSpace: 'nowrap' }}>{r.date_livraison_sage ? formatDateFr(r.date_livraison_sage) : <span style={styles.tdSub}>à confirmer</span>}</td>
                       <td style={{ ...styles.td, fontFamily: 'var(--font-mono)', color: 'var(--cg-ink)' }}>{r.numero_cdf || '—'}</td>

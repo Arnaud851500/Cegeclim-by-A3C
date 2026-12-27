@@ -17,12 +17,13 @@ export type SourceDomaine = {
 
 /** Pages bis : domaines lus dans BLG quel que soit le réglage général. */
 const PAGES_BIS: Record<string, DomaineDonnees[]> = {
-  '/stock/bis': ['stock'],
-  '/quand-livrer/bis': ['stock'],
-  '/stock/penurie/bis': ['stock'],
-  '/stock/controle-transferts/bis': ['stock'],
-  '/stock/analyse-agence/bis': ['stock'],
-  '/stock/calcul-besoin/bis': ['stock'],
+  '/stock/bis': ['stock', 'cdc_bl', 'cdf'],
+  '/quand-livrer/bis': ['stock', 'cdc_bl', 'cdf'],
+  '/stock/penurie/bis': ['stock', 'cdc_bl', 'cdf'],
+  '/stock/controle-transferts/bis': ['stock', 'cdc_bl', 'cdf'],
+  '/stock/analyse-agence/bis': ['stock', 'cdc_bl', 'cdf'],
+  '/portefeuille-livraison/bis': ['stock', 'cdc_bl', 'cdf'],
+  '/stock/calcul-besoin/bis': ['stock', 'cdc_bl', 'cdf'],
 }
 
 export function domainesBis(pathname: string): DomaineDonnees[] {

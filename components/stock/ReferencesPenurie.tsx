@@ -436,8 +436,8 @@ function ArticleModal({ ligne, position, onPrev, onNext, onClose }: {
                     {receptions.map((r, i) => (
                       <tr key={`${r.numero_cdf}-${i}`} className="border-t border-[#F0EDE6]">
                         <td className="whitespace-nowrap px-2 py-1">
-                          {fmtDate(r.date_reception_retenue)}
-                          {r.hypothese_reception && r.hypothese_reception !== 'PREVUE' && <span className="ml-1 text-[10px] font-bold text-amber-800" title={`Date SAGE : ${fmtDate(r.date_livraison_sage)} — supposée reçue demain`}>{r.hypothese_reception === 'RETARD' ? 'retard' : 'sans date'}</span>}
+                          {r.date_reception_retenue ? fmtDate(r.date_reception_retenue) : <span className="font-semibold text-amber-800" title="Aucune date de réception saisie sur la commande fournisseur dans BLG">date inconnue</span>}
+                          {r.date_reception_retenue && r.hypothese_reception && r.hypothese_reception !== 'PREVUE' && <span className="ml-1 text-[10px] font-bold text-amber-800" title={`Date SAGE : ${fmtDate(r.date_livraison_sage)} — supposée reçue demain`}>{r.hypothese_reception === 'RETARD' ? 'retard' : 'sans date'}</span>}
                         </td>
                         <td className="whitespace-nowrap px-2 py-1 font-semibold">{r.numero_cdf}</td>
                         <td className="whitespace-nowrap px-2 py-1">{fmtDate(r.date_commande)}</td>
@@ -831,14 +831,14 @@ function ReferencesPenurie() {
                           <td className="whitespace-nowrap px-2 py-1.5">{fmtDate(r.date_rupture)}</td>
                           <td className="whitespace-nowrap px-2 py-1.5 text-right">{r.nb_cdf > 0 ? <span title={r.numeros_cdf || ''}>{fmtNum(r.receptions_total)} <span className="text-[10.5px] text-[#8A8474]">({r.nb_cdf})</span></span> : <span className="text-[#C9C4B8]">0</span>}</td>
                           <td className="whitespace-nowrap px-2 py-1.5">
-                            {r.prochaine_reception_date ? <>{fmtDate(r.prochaine_reception_date)} <span className="text-[10.5px] text-[#8A8474]">· {fmtNum(r.prochaine_reception_qte)}</span></> : '—'}
-                            {r.cdf_en_retard && <span className="ml-1 text-[10px] font-bold text-amber-800" title="CDF en retard ou sans date : supposée reçue demain">⚠</span>}
+                            {r.prochaine_reception_date ? <>{fmtDate(r.prochaine_reception_date)} <span className="text-[10.5px] text-[#8A8474]">· {fmtNum(r.prochaine_reception_qte)}</span></> : r.nb_cdf > 0 ? <span className="font-semibold text-amber-800" title={`Commandé sans date de réception : ${r.numeros_cdf || ''}`}>date inconnue</span> : '—'}
+                            {r.cdf_en_retard && r.prochaine_reception_date && <span className="ml-1 text-[10px] font-bold text-amber-800" title="CDF en retard ou sans date : supposée reçue demain">⚠</span>}
                           </td>
                           <td className="px-2 py-1.5"><Badge cls={CAUSE_STYLE[r.cause].cls} title={CAUSE_STYLE[r.cause].title}>{CAUSE_STYLE[r.cause].label}</Badge></td>
                         </>
                       )}
                       {vue === 'commerce' && (
-                        <td className="whitespace-nowrap px-2 py-1.5">{r.prochaine_reception_date ? <>{fmtDate(r.prochaine_reception_date)} <span className="text-[10.5px] text-[#8A8474]">· {fmtNum(r.prochaine_reception_qte)}</span></> : '—'}</td>
+                        <td className="whitespace-nowrap px-2 py-1.5">{r.prochaine_reception_date ? <>{fmtDate(r.prochaine_reception_date)} <span className="text-[10.5px] text-[#8A8474]">· {fmtNum(r.prochaine_reception_qte)}</span></> : r.nb_cdf > 0 ? <span className="font-semibold text-amber-800" title={`Commandé sans date de réception : ${r.numeros_cdf || ''}`}>date inconnue</span> : '—'}</td>
                       )}
                     </tr>
                   )

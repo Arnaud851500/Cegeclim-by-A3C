@@ -14,7 +14,7 @@ export default function ReferencesPenurieBisPage() {
   return (
     <PageBis
       ecranActuel="/stock/penurie"
-      precision="Là où l’écran indique « Stock SAGE », lire « Stock BLG ». Les commandes clients, commandes fournisseurs et blocages appro viennent encore de SAGE. La vue mensuelle reste entièrement sur SAGE."
+      precision="Là où l’écran indique « Stock SAGE », lire « Stock BLG ». Une commande fournisseur sans date de réception dans BLG est affichée « date inconnue » : elle n’est pas comptée dans les dates de disponibilité. Les blocages appro et les ventes de l’an dernier viennent encore de SAGE."
     >
       <ReferencesPenurie />
     </PageBis>

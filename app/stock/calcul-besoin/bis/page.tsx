@@ -14,7 +14,7 @@ export default function CalculBesoinApproBisPage() {
   return (
     <PageBis
       ecranActuel="/stock/calcul-besoin"
-      precision="Les articles sont recalculés toutes les 30 minutes (heure affichée au-dessus du tableau, ↻ pour relire en direct). Commandes clients, commandes fournisseurs, réservé et préparé viennent encore de SAGE. Attention : tout ce qui est enregistré ici est réel et vaut aussi pour l’écran actuel."
+      precision="Les articles sont recalculés toutes les 30 minutes en semaine (heure affichée au-dessus du tableau, ↻ pour relire en direct). Sans date de réception dans BLG, le délai théorique du fournisseur est utilisé. L’historique des ventes et les fiches articles viennent encore de SAGE. Attention : tout ce qui est enregistré ici est réel et vaut aussi pour l’écran actuel."
     >
       <CalculBesoinAppro />
     </PageBis>
