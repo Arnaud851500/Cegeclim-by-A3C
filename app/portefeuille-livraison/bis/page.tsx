@@ -15,7 +15,7 @@ export default function PortefeuilleLivraisonBisPage() {
   return (
     <PageBis
       ecranActuel="/portefeuille-livraison"
-      precision="Dates interdites recalculées sur BLG. Une commande fournisseur sans date de réception dans BLG est affichée « date inconnue ». Le mode d’expédition n’est pas renseigné dans BLG : frais de port et enlèvements en agence ne sont pas contrôlables. Pas de bon de retour repris. Attention : une action saisie sur une date interdite est réelle et vaut aussi pour l’écran actuel."
+      precision="Dates interdites recalculées sur BLG. Une ligne de commande fournisseur sans date de réception dans BLG prend sa date SAGE, sinon « date inconnue ». Le mode d’expédition et le dépôt absents de BLG viennent aussi de SAGE : pour une commande créée seulement dans BLG, ils restent vides ou repris de l’agence. Pas de bon de retour repris. Attention : une action saisie sur une date interdite est réelle et vaut aussi pour l’écran actuel."
     >
       <PortefeuilleLivraisonPage />
     </PageBis>
