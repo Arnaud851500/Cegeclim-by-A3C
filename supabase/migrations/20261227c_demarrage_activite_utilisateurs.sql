@@ -35,8 +35,7 @@ exception when others then
   return null;  -- ne jamais bloquer la synchro BLG
 end $$;
 revoke all on function interne.blg_journal_documents_noter() from public, anon, authenticated;
-drop trigger if exists blg_journal_documents on blg.sale_quote;
-create trigger blg_journal_documents after update on blg.sale_quote
+create or replace trigger blg_journal_documents after update on blg.sale_quote
   for each row when ((old.status_fk is distinct from new.status_fk or old.last_update is distinct from new.last_update)
                      and new.last_editor_fk is not null and new.last_editor_fk not in (1, 2, 1277, 2114))
   execute function interne.blg_journal_documents_noter();
