@@ -444,3 +444,70 @@ export function tauxMarge(f: Flux | null): number | null {
   const base = f.devis_ht_marge ?? f.devis_ht
   return base > 0 ? f.devis_marge / base : null
 }
+
+// ---------------------------------------------------------------------------
+// Activité par utilisateur (27/12/2026) — migration 20261227c
+// ---------------------------------------------------------------------------
+
+export type TypeActivite =
+  | 'DEVIS' | 'COMMANDE' | 'STATUT' | 'MODIF' | 'BL' | 'RETOUR' | 'RECEPTION' | 'TRANSFERT' | 'AUTRE_MVT' | 'RECTIF' | 'INVENTAIRE'
+  | 'PUMP' | 'CESSION' | 'ACHAT' | 'FACTURE' | 'ENCAISSEMENT' | 'ARTICLE' | 'ARTICLE_MODIF' | 'CRM'
+
+export type MesureActivite = { nb: number; ht: number | null }
+
+export type UtilisateurActivite = {
+  id: number
+  nom: string
+  compte: string
+  agence: string
+  societe: string | null
+  dernier_acces: string | null
+  connecte: boolean
+  m: Partial<Record<TypeActivite, MesureActivite>>
+}
+
+export type ActiviteUtilisateurs = {
+  de: string
+  a: string
+  journal_depuis: string | null
+  utilisateurs: UtilisateurActivite[]
+  import: { commandes: number; bl: number }
+  clients_crees: number
+}
+
+export type DetailActivite = { ref: string | null; libelle: string | null; montant: number | null; lien: string | null; le: string }
+
+/** `principale` : colonne toujours affichée ; les autres n'apparaissent que si elles contiennent quelque chose. */
+export const ACTIVITES: Array<{ type: TypeActivite; titre: string; aide: string; montant?: boolean; principale?: boolean }> = [
+  { type: 'DEVIS', titre: 'Devis créés', aide: 'Documents de vente créés par l’utilisateur (dans BLG, une commande commence par un devis)', montant: true, principale: true },
+  { type: 'COMMANDE', titre: 'Commandes', aide: 'Documents de vente créés par l’utilisateur et passés en commande sur la période', montant: true, principale: true },
+  { type: 'STATUT', titre: 'Statuts changés', aide: 'Validations et changements de statut (devis validé, commande validée…), tracés à partir du 28/12/2026', principale: true },
+  { type: 'MODIF', titre: 'Docs modifiés', aide: 'Ventes et achats créés par un autre ou plus tôt, et modifiés par l’utilisateur', principale: true },
+  { type: 'BL', titre: 'BL', aide: 'Bons de livraison réalisés (sorties de stock client)', montant: true, principale: true },
+  { type: 'RECEPTION', titre: 'Réceptions', aide: 'Entrées en stock fournisseur', principale: true },
+  { type: 'TRANSFERT', titre: 'Transferts', aide: 'Transferts de stock réalisés entre dépôts', principale: true },
+  { type: 'RECTIF', titre: 'Rectif. stock', aide: 'Lignes d’entrée ou de sortie de rectification de stock', principale: true },
+  { type: 'INVENTAIRE', titre: 'Inventaire', aide: 'Lignes d’écart d’inventaire validées', principale: true },
+  { type: 'ACHAT', titre: 'Achats', aide: 'Commandes fournisseurs créées', montant: true, principale: true },
+  { type: 'FACTURE', titre: 'Factures', aide: 'Factures créées', principale: true },
+  { type: 'ENCAISSEMENT', titre: 'Caisse', aide: 'Encaissements saisis (espèces, carte, chèque, virement)', montant: true, principale: true },
+  { type: 'ARTICLE', titre: 'Articles créés', aide: 'Fiches articles créées', principale: true },
+  { type: 'ARTICLE_MODIF', titre: 'Articles modifiés', aide: 'Fiches articles modifiées' },
+  { type: 'RETOUR', titre: 'Retours client', aide: 'Retours client en stock', montant: true },
+  { type: 'AUTRE_MVT', titre: 'Autres mvts', aide: 'Autres mouvements de stock (retours fournisseur…)' },
+  { type: 'PUMP', titre: 'Corr. PUMP', aide: 'Rectifications de prix moyen' },
+  { type: 'CESSION', titre: 'Cessions internes', aide: 'Cessions internes (garantie Hitachi, visites, main d’œuvre…)', montant: true },
+  { type: 'CRM', titre: 'Actions CRM', aide: 'Activités commerciales saisies' },
+]
+
+export async function chargerActivite(de: string, a: string): Promise<ActiviteUtilisateurs> {
+  const { data, error } = await supabase.rpc('demarrage_activite_utilisateurs', { p_de: de, p_a: a })
+  if (error) throw error
+  return data as ActiviteUtilisateurs
+}
+
+export async function chargerDetailActivite(de: string, a: string, utilisateur: number, type: TypeActivite): Promise<DetailActivite[]> {
+  const { data, error } = await supabase.rpc('demarrage_activite_detail', { p_de: de, p_a: a, p_user: utilisateur, p_type: type })
+  if (error) throw error
+  return (data || []) as DetailActivite[]
+}
