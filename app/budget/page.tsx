@@ -19,9 +19,13 @@
  * ÉVOLUTION (24/12/2026) : évolution du marché modifiable par agence (vue agence).
  * Vue entreprise : agences à valeur propre signalées sous le champ ; changer la valeur
  * de l'entreprise demande alors si elle s'applique à toutes les agences ou non.
+ * ÉVOLUTION (27/12/2026) : export Excel refait (hypothèses, atterrissage, budgets de ventes,
+ * stock et achats par famille macro et famille Sage), lib/budgetExport.ts ; même budget par
+ * familles BLG sur /budget/familles-blg.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import Link from 'next/link'
 import * as XLSX from 'xlsx'
 import { supabase } from '@/lib/supabaseClient'
 import {
@@ -51,6 +55,8 @@ import {
   type Scenario,
   type StockBudget,
 } from '@/lib/budget'
+import { appliquerCouverture, chargerDetail } from '@/lib/budgetDetail'
+import { telechargerClasseurBudget } from '@/lib/budgetExport'
 
 
 /** Palettes du bandeau (pont + chiffres clés), au choix de l'utilisateur, mémorisées dans le navigateur. */
@@ -241,6 +247,7 @@ export default function BudgetPage() {
   const [stock, setStock] = useState<StockBudget | null>(null)
   const [stockErreur, setStockErreur] = useState<string | null>(null)
   const [importEnCours, setImportEnCours] = useState(false)
+  const [exportEnCours, setExportEnCours] = useState(false)
   const [cleP, setCleP] = useState<string>(() => {
     try {
       const v = typeof window !== 'undefined' ? window.localStorage.getItem(CLE_PALETTE) : null
@@ -353,20 +360,10 @@ export default function BudgetPage() {
   }
 
   // Couverture cible fin N+1 : variation de stock = stock cible (mois × coût des ventes N+1) − stock actuel.
-  const achatsSansStock = useMemo(() => {
-    if (!base || !h) return {} as Record<string, number>
-    const r = calculerBudget(base, { ...h, stockK: {} }, clients, null)
-    return Object.fromEntries(r.lignes.map((l) => [l.famille, l.achats]))
-  }, [base, h, clients])
-  const stockActuel = useMemo(() => Object.fromEntries((stock?.familles ?? []).map((f) => [f.famille, f.stockActuel])), [stock])
-  const hCalc = useMemo(() => {
-    if (!h) return h
-    const derive = Object.entries(h.couvCible ?? {}).filter(([, m]) => m > 0)
-    if (!derive.length || !stock) return h
-    const stockK = { ...h.stockK }
-    derive.forEach(([f, m]) => { stockK[f] = Math.round(((m * (achatsSansStock[f] ?? 0)) / 12 - (stockActuel[f] ?? 0)) / 1000) })
-    return { ...h, stockK }
-  }, [h, stock, achatsSansStock, stockActuel])
+  const { hCalc, achatsSansStock } = useMemo(() => {
+    if (!base || !h) return { hCalc: h, achatsSansStock: {} as Record<string, number> }
+    return appliquerCouverture(base, h, clients, stock)
+  }, [base, h, clients, stock])
 
   const resEnt = useMemo(() => (base && hCalc ? calculerBudget(base, hCalc, clients, null) : null), [base, hCalc, clients])
   const res = useMemo(
@@ -417,57 +414,18 @@ export default function BudgetPage() {
     }
   }
 
-  const exporter = () => {
-    if (!res || !h) return
-    const r = (v: number) => Math.round(v)
-    const t1 = [
-      ['Famille', `Facturé ${anneeBase}`, 'Expédié non facturé', 'Reste à sortir au 31/12', `Atterrissage ${anneeBase}`, `Carnet 01/01`, 'Carnet 31/12 estimé', 'Variation carnet', `Commandes ${anneeBase} implicites`],
-      ...res.lignes.map((l) => [l.famille, r(l.facture), r(l.expedie), r(l.sortie), r(l.atterrissage), r(l.carnetDebut), r(l.carnetFin), r(l.varCarnet), r(l.commandesN)]),
-    ]
-    const t2 = [
-      [perimetre ? `Agence ${perimetre}` : 'Entreprise'],
-      ['Famille', `Atterrissage ${anneeBase}`, 'Clients sortants', 'Évolution ISO %', 'Évolution ISO moyenne %', 'Effet ISO', 'Développement agence', 'Excès de carnet', 'Résorption %', 'Boni portefeuille', 'Nouveaux départements', 'Transferts grands comptes Hitachi', `Budget ${anneeBudget}`, `Commandes ${anneeBudget} implicites`, 'Taux de marge', 'Taux de marge hors clients sortants', `Achats ${anneeBudget}`, 'Part Hitachi', `Achats Hitachi ${anneeBudget}`],
-      ...res.lignes.map((l) => [l.famille, r(l.atterrissage), r(-l.perte), evolutionDe(h, perimetre || null, l.famille), Math.round(l.evolutionReelle * 10000) / 100, r(l.effetIso), r(l.agences), r(l.exces), resorptionEffective(l, h.resorption[l.famille] ?? 0), r(l.boni), r(l.depts), r(l.grandsComptes), r(l.budget), r(l.commandesN1), Math.round(l.tauxMarge * 1000) / 10, Math.round(l.tauxMargeHors * 1000) / 10, r(l.achats), Math.round(l.partHitachi * 100), r(l.achats * l.partHitachi)]),
-    ]
-    const wb = XLSX.utils.book_new()
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(t2), `Budget ${anneeBudget}`)
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(t1), `Atterrissage ${anneeBase}`)
-    const ans = [3, 2, 1].map((d) => String(anneeBase - d))
-    const t0 = [
-      ['Famille', ...ans, `Atterrissage ${anneeBase}`, `Évolution ${anneeBase}/${anneeBase - 1} à période égale`, `Évolution ISO ${anneeBudget} retenue %`],
-      ...res.lignes.map((l) => [l.famille, ...ans.map((a) => r(l.historique[a] ?? 0)), r(l.atterrissage), Number.isFinite(l.evolPeriode) ? Math.round(l.evolPeriode * 1000) / 10 : '', Math.round(l.evolutionReelle * 10000) / 100]),
-    ]
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(t0), 'Historique')
-    if (parAgence) {
-      const t3 = [
-        ['Agence', `Atterrissage ${anneeBase}`, 'Variation carnet', 'Clients sortants', 'Effet ISO', 'Développement agence', 'Boni portefeuille', `Budget ${anneeBudget}`, 'Évolution %'],
-        ...parAgence.lignes.map((a) => [a.agence, r(a.atterrissage), r(a.varCarnet), r(-a.perte), r(a.effetIso), r(a.agences), r(a.boni), r(a.budget), a.atterrissage ? Math.round((a.budget / a.atterrissage - 1) * 1000) / 10 : '']),
-        ['Non réparti (nouveaux départements, transferts grands comptes Hitachi)', '', '', '', '', '', '', r(parAgence.nonReparti), ''],
-        ['Entreprise', r(parAgence.entreprise.atterrissage), r(parAgence.entreprise.varCarnet), r(-parAgence.entreprise.perte), r(parAgence.entreprise.effetIso), r(parAgence.entreprise.agences), r(parAgence.entreprise.boni), r(parAgence.entreprise.budget), ''],
-      ]
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(t3), 'Par agence')
-      if (resEnt) {
-        const fams = resEnt.lignes.map((l) => l.famille)
-        const t5 = [
-          ['Évolution ISO %', ...fams],
-          ['Entreprise', ...fams.map((f) => evolutionDe(h, null, f))],
-          ...parAgence.lignes.map((a) => [a.agence, ...fams.map((f) => evolutionDe(h, a.agence, f))]),
-        ]
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(t5), 'Évolution par agence')
-      }
+  const exporter = async () => {
+    if (!base || !h || !hCalc) return
+    setExportEnCours(true)
+    setErreur(null)
+    try {
+      const detail = await chargerDetail(anneeBase, h.clientsSortants.map((c) => c.code))
+      await telechargerClasseurBudget({ decoupage: 'sage', scenario: nom, modifie, agence: perimetre || null, base, h, hCalc, clients, stock, detail })
+    } catch (e) {
+      setErreur((e as { message?: string })?.message ?? 'Export impossible')
+    } finally {
+      setExportEnCours(false)
     }
-    if (stock) {
-      const c = (v: number) => (Number.isFinite(v) ? Math.round(v * 10) / 10 : '')
-      const t4 = [
-        ['Famille', `Stock 01/01/${anneeBase}`, `Coût des ventes ${anneeBase - 1}`, 'Couverture 01/01 (mois)', 'Stock actuel', 'Coût des ventes 12 mois', 'Couverture actuelle (mois)', `Coût des ventes ${anneeBudget}`, `Couverture cible fin ${anneeBudget} (mois)`, `Variation de stock ${anneeBudget}`],
-        ...stock.familles.map((f) => {
-          const o = stockOuverture(f)
-          return [f.famille, o == null ? '' : r(o), r(f.cogsN1), o == null ? '' : c(couvertureMois(o, f.cogsN1)), r(f.stockActuel), r(f.cogs12m), c(couvertureMois(f.stockActuel, f.cogs12m)), r(achatsSansStock[f.famille] ?? 0), h.couvCible?.[f.famille] || '', r((hCalc?.stockK[f.famille] ?? 0) * 1000)]
-        }),
-      ]
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(t4), 'Stock et couverture')
-    }
-    XLSX.writeFile(wb, `budget_${anneeBudget}_${nom.replace(/[^\w-]+/g, '_')}.xlsx`)
   }
 
   if (chargement && !base) return <div className="p-8 text-[#53665F]">Calcul de l’atterrissage {anneeBase} (facturé, BL, carnet)…</div>
@@ -572,7 +530,8 @@ export default function BudgetPage() {
         <button onClick={() => { const n = window.prompt('Nom du nouveau scénario', `${nom} bis`); if (n) void enregistrer(n) }} className="rounded-md border border-[#00725F] px-3 py-1.5 font-semibold text-[#00725F]">Enregistrer sous…</button>
         {scenarios.some((s) => s.nom === nom) && <button onClick={supprimer} className="rounded-md border border-[#CFCAC0] px-3 py-1.5 text-[#53665F]">Supprimer</button>}
         <button onClick={() => { setH(hypothesesParDefaut(base)); setModifie(true) }} className="rounded-md border border-[#CFCAC0] px-3 py-1.5 text-[#53665F]">Hypothèses de départ</button>
-        <button onClick={exporter} className="rounded-md border border-[#00725F] px-3 py-1.5 font-semibold text-[#00725F]">Export Excel</button>
+        <button onClick={exporter} disabled={exportEnCours} title="Hypothèses, atterrissage, budgets de ventes, stock et achats, par famille macro et famille Sage" className="rounded-md border border-[#00725F] px-3 py-1.5 font-semibold text-[#00725F] disabled:opacity-60">{exportEnCours ? 'Préparation de l’export…' : 'Export Excel'}</button>
+        <Link href="/budget/familles-blg" className="rounded-md border border-[#CFCAC0] px-3 py-1.5 text-[#3A4A44]">Voir par familles BLG</Link>
         <span className="mx-1 h-6 border-l border-[#E2DFD8]" />
         <label htmlFor="perimetre" className="text-[14px] font-semibold">Périmètre</label>
         <select id="perimetre" value={perimetre} onChange={(e) => setPerimetre(e.target.value)} className="rounded-md border border-[#CFCAC0] bg-white px-2 py-1.5">
