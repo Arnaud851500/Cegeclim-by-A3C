@@ -231,7 +231,21 @@ export async function genererClasseurBudget(x: Contexte): Promise<ArrayBuffer> {
     for (let i = 2; i <= fams.length + 2; i++) ws.getColumn(i).width = 16
   }
 
-  return (await wb.xlsx.writeBuffer()) as ArrayBuffer
+  return corrigerOrdreSheetPr((await wb.xlsx.writeBuffer()) as ArrayBuffer)
+}
+
+/**
+ * ExcelJS écrit <pageSetUpPr> avant <outlinePr> quand un onglet a les deux (ajustement à la page et
+ * lignes repliables). Le format impose l'ordre inverse : Excel déclare sinon le fichier corrompu.
+ */
+async function corrigerOrdreSheetPr(buf: ArrayBuffer): Promise<ArrayBuffer> {
+  const { default: JSZip } = await import('jszip')
+  const zip = await JSZip.loadAsync(buf)
+  await Promise.all(zip.file(/^xl\/worksheets\/sheet\d+\.xml$/).map(async (f) => {
+    const xml = await f.async('string')
+    zip.file(f.name, xml.replace(/(<pageSetUpPr\b[^>]*\/>)(<outlinePr\b[^>]*\/>)/, '$2$1'))
+  }))
+  return zip.generateAsync({ type: 'arraybuffer', compression: 'DEFLATE' })
 }
 
 export async function telechargerClasseurBudget(x: Contexte) {
