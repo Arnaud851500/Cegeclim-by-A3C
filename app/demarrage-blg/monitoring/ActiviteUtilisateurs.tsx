@@ -126,7 +126,7 @@ export default function ActiviteUtilisateurs({ jour }: { jour: string }) {
 
       {donnees && (
         <div className="overflow-x-auto" style={{ opacity: chargement ? 0.55 : 1 }}>
-          <table className="w-full min-w-[1250px] text-sm">
+          <table className="w-full min-w-[1320px] text-sm">
             <thead>
               <tr className="bg-[#FAF9F5] text-left text-[11px] uppercase tracking-wide text-[#6B685F]">
                 <th className="sticky left-0 z-10 bg-[#FAF9F5] px-3 py-2">Agence / utilisateur</th>
@@ -185,7 +185,7 @@ export default function ActiviteUtilisateurs({ jour }: { jour: string }) {
           <p>
             L’agence est celle du compte utilisateur BLG. Cliquer sur un chiffre ouvre le détail. Les changements de statut sont enregistrés
             {donnees.journal_depuis ? ` depuis le ${dateHeure(donnees.journal_depuis)}` : ' à partir de la prochaine synchronisation BLG'}.
-            Seuls les transferts réalisés sont comptés ici ; les demandes sont dans la vue par objet.
+            « Dem. transfert » compte les demandes et paniers créés, « Transferts » les mouvements réalisés ; le suivi par statut est dans la vue par objet, plus haut.
           </p>
         </div>
       )}

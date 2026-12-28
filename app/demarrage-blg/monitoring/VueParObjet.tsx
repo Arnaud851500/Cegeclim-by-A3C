@@ -168,7 +168,7 @@ export default function VueParObjet({ jour }: { jour: string }) {
       <p className="border-t border-[#E2DFD8] px-4 py-3 text-xs text-[#5B5A55]">
         Agence = établissement émetteur du document ; collaborateur = créateur dans BLG. Pour un transfert, agence = dépôt demandeur. L’import automatique depuis Sage n’est pas compté.
         Le taux de marge ne porte que sur les documents qui ont un prix d’achat dans BLG.
-        Les statuts des BL sont lus toutes les 5 minutes : un BL qui change deux fois de statut entre deux lectures n’en montre qu’un.
+        Les statuts des BL sont lus toutes les 2 minutes en journée : un BL qui change deux fois de statut entre deux lectures n’en montre qu’un.
       </p>
 
       {choix && (

@@ -450,7 +450,7 @@ export function tauxMarge(f: Flux | null): number | null {
 // ---------------------------------------------------------------------------
 
 export type TypeActivite =
-  | 'DEVIS' | 'COMMANDE' | 'STATUT' | 'MODIF' | 'BL' | 'RETOUR' | 'RECEPTION' | 'TRANSFERT' | 'AUTRE_MVT' | 'RECTIF' | 'INVENTAIRE'
+  | 'DEVIS' | 'COMMANDE' | 'STATUT' | 'MODIF' | 'BL' | 'RETOUR' | 'RECEPTION' | 'DEM_TRANSFERT' | 'TRANSFERT' | 'AUTRE_MVT' | 'RECTIF' | 'INVENTAIRE'
   | 'PUMP' | 'CESSION' | 'ACHAT' | 'FACTURE' | 'ENCAISSEMENT' | 'ARTICLE' | 'ARTICLE_MODIF' | 'CRM'
 
 export type MesureActivite = { nb: number; ht: number | null }
@@ -485,6 +485,7 @@ export const ACTIVITES: Array<{ type: TypeActivite; titre: string; aide: string;
   { type: 'MODIF', titre: 'Docs modifiés', aide: 'Ventes et achats créés par un autre ou plus tôt, et modifiés par l’utilisateur', principale: true },
   { type: 'BL', titre: 'BL', aide: 'Bons de livraison réalisés (sorties de stock client)', montant: true, principale: true },
   { type: 'RECEPTION', titre: 'Réceptions', aide: 'Entrées en stock fournisseur', principale: true },
+  { type: 'DEM_TRANSFERT', titre: 'Dem. transfert', aide: 'Demandes de transfert créées, paniers compris, au prix d’achat', montant: true, principale: true },
   { type: 'TRANSFERT', titre: 'Transferts', aide: 'Transferts de stock réalisés entre dépôts', principale: true },
   { type: 'RECTIF', titre: 'Rectif. stock', aide: 'Lignes d’entrée ou de sortie de rectification de stock', principale: true },
   { type: 'INVENTAIRE', titre: 'Inventaire', aide: 'Lignes d’écart d’inventaire validées', principale: true },
