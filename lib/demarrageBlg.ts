@@ -516,7 +516,7 @@ export async function chargerDetailActivite(de: string, a: string, utilisateur: 
 // Vue par objet et mouchard FMS (29/12/2026) — migration 20261229a
 // ---------------------------------------------------------------------------
 
-export type Objet = 'DEVIS' | 'COMMANDE' | 'BL' | 'ACHAT' | 'RECEPTION'
+export type Objet = 'DEVIS' | 'COMMANDE' | 'BL' | 'ACHAT' | 'RECEPTION' | 'TRANSFERT'
 export type MesureObjet = { nb: number; ht: number | null; marge: number | null; base: number | null }
 export type LigneObjet = { agence: string; user_id: number; nom: string; m: Record<string, MesureObjet | undefined> }
 export type VueObjet = {
@@ -524,6 +524,8 @@ export type VueObjet = {
   de: string
   a: string
   lignes: LigneObjet[]
+  /** faux tant que la synchro n'a jamais transmis la table (demandes de transfert) */
+  recu: boolean
   journal_depuis: string | null
   statuts_inconnus: Array<{ status_fk: number; nb: number }> | null
 }
@@ -593,6 +595,22 @@ export const OBJETS: Array<{ code: Objet; titre: string; unite: string; colonnes
     colonnes: [
       { marque: 'TOTAL', titre: 'Faites', aide: 'Entrées en stock fournisseur' },
       { marque: 'SANS_LIEN', titre: 'Sans commande', aide: 'Une ligne au moins n’est rattachée à aucune commande fournisseur', alerte: true },
+    ],
+  },
+  {
+    code: 'TRANSFERT', titre: 'Demandes de transfert', unite: 'demandes',
+    colonnes: [
+      { marque: 'TOTAL', titre: 'Créées', aide: 'Paniers et demandes créés sur la période, au prix d’achat', montant: true },
+      { marque: 'PANIER', titre: 'Paniers', aide: 'Paniers pas encore envoyés en demande', montant: true },
+      { marque: 'EN_ATTENTE', titre: 'En attente', aide: 'Demandes envoyées, à valider', montant: true },
+      { marque: 'VALIDEE', titre: 'Validées', aide: 'Demandes acceptées, livrées ou non', montant: true },
+      { marque: 'A_EXPEDIER', titre: 'dont à expédier', aide: 'Validées, rien n’est parti', montant: true },
+      { marque: 'EN_LIVRAISON', titre: 'dont en livraison', aide: 'Validées, livraison en cours ou partielle', montant: true },
+      { marque: 'LIVREE', titre: 'dont livrées', aide: 'Validées et livrées', montant: true },
+      { marque: 'REFUSEE', titre: 'Refusées', aide: 'Demandes refusées', montant: true, alerte: true },
+      { marque: 'ANNULEE', titre: 'Annulées', aide: 'Demandes annulées', montant: true },
+      { marque: 'EN_RETARD', titre: 'En retard', aide: 'Date de livraison demandée dépassée, pas encore livrées', montant: true, alerte: true },
+      { marque: 'AUTRE', titre: 'Autre statut', aide: 'Statut BLG inconnu du compagnon', facultative: true, alerte: true },
     ],
   },
 ]

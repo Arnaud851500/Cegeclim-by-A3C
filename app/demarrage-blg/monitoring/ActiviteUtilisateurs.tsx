@@ -185,7 +185,7 @@ export default function ActiviteUtilisateurs({ jour }: { jour: string }) {
           <p>
             L’agence est celle du compte utilisateur BLG. Cliquer sur un chiffre ouvre le détail. Les changements de statut sont enregistrés
             {donnees.journal_depuis ? ` depuis le ${dateHeure(donnees.journal_depuis)}` : ' à partir de la prochaine synchronisation BLG'}.
-            Les demandes de transfert ne figurent pas encore dans les données reçues de BLG : seuls les transferts réalisés sont comptés.
+            Seuls les transferts réalisés sont comptés ici ; les demandes sont dans la vue par objet.
           </p>
         </div>
       )}

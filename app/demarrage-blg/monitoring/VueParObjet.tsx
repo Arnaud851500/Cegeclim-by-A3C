@@ -2,9 +2,9 @@
 
 /**
  * Monitoring du démarrage BLG — vue par objet (29/12/2026).
- * On choisit un objet (devis, commandes, BL, achats, réceptions) et on lit toutes les agences,
+ * On choisit un objet (devis, commandes, BL, achats, réceptions, demandes de transfert) et on lit toutes les agences,
  * puis les collaborateurs, puis les documents. Contient aussi le mouchard des BL FMS qui ne sont
- * pas passés par « À préparer ». Données : migration 20261229a (demarrage_objet, _detail).
+ * pas passés par « À préparer ». Données : migrations 20261229a et b (demarrage_objet, _detail).
  */
 
 import { Fragment, useEffect, useMemo, useState } from 'react'
@@ -28,7 +28,7 @@ function cumul(lignes: LigneObjet[], marque: string): MesureObjet {
 }
 
 export default function VueParObjet({ jour }: { jour: string }) {
-  const [objet, setObjet] = useState<Objet | 'TRANSFERT'>('DEVIS')
+  const [objet, setObjet] = useState<Objet>('DEVIS')
   const [periode, setPeriode] = useState<Periode>('7j')
   const [vues, setVues] = useState<Partial<Record<Objet, VueObjet>>>({})
   const [erreur, setErreur] = useState<string | null>(null)
@@ -39,13 +39,13 @@ export default function VueParObjet({ jour }: { jour: string }) {
   const de = debutPeriode(jour, periode)
   const def = OBJETS.find((o) => o.code === objet)
   const aJour = (v?: VueObjet) => (v && v.de === de && v.a === jour ? v : null)
-  const vue = objet === 'TRANSFERT' ? null : vues[objet]
-  const chargement = objet !== 'TRANSFERT' && !erreur && !aJour(vue || undefined)
+  const vue = vues[objet]
+  const chargement = !erreur && !aJour(vue)
 
   useEffect(() => {
     let annule = false
     // les BL sont toujours lus : le mouchard reste visible quel que soit l'objet choisi
-    const aLire = [...new Set<Objet>(objet === 'TRANSFERT' ? ['BL'] : [objet, 'BL'])]
+    const aLire = [...new Set<Objet>([objet, 'BL'])]
     Promise.all(aLire.map((o) => chargerObjet(o, de, jour)))
       .then((rs) => {
         if (annule) return
@@ -90,7 +90,7 @@ export default function VueParObjet({ jour }: { jour: string }) {
       </div>
 
       <div role="group" aria-label="Objet suivi" className="flex flex-wrap gap-2 border-b border-[#E2DFD8] px-4 py-3 text-sm">
-        {[...OBJETS.map((o) => ({ code: o.code as Objet | 'TRANSFERT', titre: o.titre })), { code: 'TRANSFERT' as const, titre: 'Demandes de transfert' }].map((o) => (
+        {OBJETS.map((o) => (
           <button key={o.code} type="button" aria-pressed={objet === o.code} onClick={() => { setObjet(o.code); setErreur(null) }} className="rounded-full border px-4 py-1.5 font-medium"
             style={objet === o.code ? { background: '#0B1220', borderColor: '#0B1220', color: '#fff' } : { background: '#fff', borderColor: '#D8D4CA' }}>{o.titre}</button>
         ))}
@@ -114,10 +114,10 @@ export default function VueParObjet({ jour }: { jour: string }) {
         <NommerStatut key={s.status_fk} {...s} onFait={() => setVersion((v) => v + 1)} onErreur={setErreur} />
       ))}
 
-      {objet === 'TRANSFERT' ? (
+      {vue && !vue.recu ? (
         <div className="space-y-2 px-4 py-6 text-sm">
           <p className="font-semibold">Les demandes de transfert n’arrivent pas encore dans le compagnon.</p>
-          <p>La synchronisation BLG ne contient pas la table des demandes (TR0001, TR0002…) ni celle de leurs lignes. Dès qu’elles seront ajoutées, cet onglet affichera les paniers, les demandes en attente, validées, refusées, en livraison et livrées, par agence et par collaborateur.</p>
+          <p>L’écran est prêt. Il se remplira au premier passage du nouveau script de synchronisation (sync_business.js v4) sur le serveur.</p>
         </div>
       ) : vue && (
         <div className="overflow-x-auto" style={{ opacity: chargement ? 0.55 : 1 }}>
@@ -166,7 +166,7 @@ export default function VueParObjet({ jour }: { jour: string }) {
       {!vue && chargement && <div className="px-4 py-6 text-sm text-[#5B5A55]">Chargement…</div>}
 
       <p className="border-t border-[#E2DFD8] px-4 py-3 text-xs text-[#5B5A55]">
-        Agence = établissement émetteur du document ; collaborateur = créateur dans BLG. L’import automatique depuis Sage n’est pas compté.
+        Agence = établissement émetteur du document ; collaborateur = créateur dans BLG. Pour un transfert, agence = dépôt demandeur. L’import automatique depuis Sage n’est pas compté.
         Le taux de marge ne porte que sur les documents qui ont un prix d’achat dans BLG.
         Les statuts des BL sont lus toutes les 5 minutes : un BL qui change deux fois de statut entre deux lectures n’en montre qu’un.
       </p>
@@ -174,7 +174,7 @@ export default function VueParObjet({ jour }: { jour: string }) {
       {choix && (
         <Detail
           key={`${choix.colonne.marque}-${choix.agence}-${choix.utilisateur?.user_id}`}
-          objet={choix.colonne === colonneMouchard ? 'BL' : (objet as Objet)} de={de} a={jour} choix={choix} onFermer={() => setChoix(null)}
+          objet={choix.colonne === colonneMouchard ? 'BL' : objet} de={de} a={jour} choix={choix} onFermer={() => setChoix(null)}
         />
       )}
     </section>
@@ -249,7 +249,7 @@ function Detail({ objet, de, a, choix, onFermer }: { objet: Objet; de: string; a
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left text-[11px] uppercase tracking-wide text-[#6B685F]">
-                  {['Date', 'Référence', 'Agence', 'Collaborateur', objet === 'ACHAT' || objet === 'RECEPTION' ? 'Fournisseur' : 'Client', 'État'].map((t) => <th key={t} className="py-1.5 pr-2">{t}</th>)}
+                  {['Date', 'Référence', 'Agence', 'Collaborateur', objet === 'ACHAT' || objet === 'RECEPTION' ? 'Fournisseur' : objet === 'TRANSFERT' ? 'Trajet' : 'Client', 'État'].map((t) => <th key={t} className="py-1.5 pr-2">{t}</th>)}
                   {objet !== 'RECEPTION' && <th className="py-1.5 text-right">Montant HT</th>}
                   {vente && <th className="py-1.5 pl-2 text-right">Marge</th>}
                   {vente && <th className="py-1.5 pl-2">Mail</th>}
