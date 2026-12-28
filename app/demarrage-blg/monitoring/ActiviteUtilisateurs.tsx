@@ -18,28 +18,7 @@ import {
   type TypeActivite,
   type UtilisateurActivite,
 } from '@/lib/demarrageBlg'
-
-type Periode = 'jour' | '7j' | '30j' | 'demarrage'
-const DEMARRAGE = '2027-01-04'
-const PERIODES: Array<{ code: Periode; libelle: string }> = [
-  { code: 'jour', libelle: 'Jour affiché' },
-  { code: '7j', libelle: '7 jours' },
-  { code: '30j', libelle: '30 jours' },
-  { code: 'demarrage', libelle: 'Depuis le 4 janvier' },
-]
-const HORS_AGENCES = ['FMS', 'CTechnique', 'Siège', 'Autres']
-
-const nombre = (v: number) => v.toLocaleString('fr-FR')
-const euros = (v: number) => (Math.abs(v) >= 10000 ? `${Math.round(v / 1000).toLocaleString('fr-FR')} k€` : `${Math.round(v).toLocaleString('fr-FR')} €`)
-const dateHeure = (iso: string) =>
-  new Date(iso).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Paris' })
-
-function debutPeriode(fin: string, periode: Periode) {
-  if (periode === 'demarrage') return fin < DEMARRAGE ? fin : DEMARRAGE
-  const d = new Date(`${fin}T12:00:00Z`)
-  d.setUTCDate(d.getUTCDate() - (periode === '7j' ? 6 : periode === '30j' ? 29 : 0))
-  return d.toISOString().slice(0, 10)
-}
+import { DEMARRAGE, HORS_AGENCES, PERIODES, dateHeure, debutPeriode, euros, nombre, type Periode } from './periodes'
 
 function cumul(utilisateurs: UtilisateurActivite[], type: TypeActivite): MesureActivite {
   return utilisateurs.reduce<MesureActivite>(
@@ -206,7 +185,7 @@ export default function ActiviteUtilisateurs({ jour }: { jour: string }) {
           <p>
             L’agence est celle du compte utilisateur BLG. Cliquer sur un chiffre ouvre le détail. Les changements de statut sont enregistrés
             {donnees.journal_depuis ? ` depuis le ${dateHeure(donnees.journal_depuis)}` : ' à partir de la prochaine synchronisation BLG'}.
-            Les demandes de transfert ne figurent pas dans les données reçues de BLG : seuls les transferts réalisés sont comptés.
+            Les demandes de transfert ne figurent pas encore dans les données reçues de BLG : seuls les transferts réalisés sont comptés.
           </p>
         </div>
       )}
