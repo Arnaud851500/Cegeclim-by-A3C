@@ -3,6 +3,7 @@
 // ============================================================================
 // app/accueil/page.tsx — Page d'entrée desktop, même expérience que le mobile
 // ----------------------------------------------------------------------------
+// ÉVOLUTION (2026-12-28) : Comp’ est désormais monté dans app/ClientRootShell.tsx, sur tous les écrans.
 // ÉVOLUTION (2026-12-18) : bouton flottant « Assistant · Mon compagnon » (API Claude,
 // components/assistant/AssistantCompagnon.tsx), réservé aux comptes de lib/assistant/acces.ts.
 // ÉVOLUTION (2026-09-15) : la grille de liens « Accès rapide » (fond clair,
@@ -26,7 +27,6 @@ import { getVisibleBlocs, type NavBloc, type NavPage } from '@/lib/navigation'
 import { useAlerts, type AlertItem } from '@/components/AlertsContext'
 import { useTheme } from '@/components/ThemeContext'
 import { themed } from '@/lib/theme'
-import AssistantCompagnon from '@/components/assistant/AssistantCompagnon'
 
 // ÉVOLUTION (2026-10-13) : les pastilles d'alerte ont quitté le bandeau ; le
 // bloc « Mes alertes » affiche désormais chaque compteur en grand (rouge = à
@@ -54,7 +54,7 @@ import AssistantCompagnon from '@/components/assistant/AssistantCompagnon'
 
 export default function AccueilPage() {
   const router = useRouter()
-  const { rights, email } = useAccess()
+  const { rights } = useAccess()
   const { isMobile } = useViewport()
   const alerts = useAlerts()
   const { theme } = useTheme()
@@ -176,12 +176,7 @@ export default function AccueilPage() {
   }, [openBloc])
 
   if (isMobile) {
-    return (
-      <>
-        <MobileShell />
-        <AssistantCompagnon email={email} />
-      </>
-    )
+    return <MobileShell />
   }
 
   return (
@@ -202,8 +197,6 @@ export default function AccueilPage() {
 
       {/* (22/12/2026) « Bonjour, … » et le nombre d'écrans sont passés dans le
           bandeau du haut (ClientRootShell) pour rendre la hauteur à la grille. */}
-
-      <AssistantCompagnon email={email} />
 
       {rights.can_stocks && <RaccourciQuandLivrer onOpen={(url) => router.push(url)} />}
 

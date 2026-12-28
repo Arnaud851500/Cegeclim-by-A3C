@@ -59,6 +59,7 @@ import { isLightReadyPath, tc, themed } from '@/lib/theme'
 import NewsTicker from '@/components/actualites/NewsTicker'
 import BlgLinkButton from '@/components/BlgLinkButton'
 import SourceBlgBadge from '@/components/SourceBlgBadge'
+import AssistantCompagnon from '@/components/assistant/AssistantCompagnon'
 import TaskAssignmentBanner from '@/components/TaskAssignmentBanner'
 import HotlineAssignmentBanner from '@/components/HotlineAssignmentBanner'
 // ÉVOLUTION (2026-09-15 soir) : Centre d'alertes.
@@ -2569,6 +2570,9 @@ const lastAppliedScopeSignatureRef = useRef<string | null>(null)
           {children}
         </main>
       </div>
+
+      {/* Comp’ (28/12/2026) : au premier plan de tous les écrans, pour les comptes de lib/assistant/acces.ts */}
+      {hasSession && !accessLoading && !isUnauthorizedPage && <AssistantCompagnon email={email} compact={isMobile || !isAccueilPage} />}
 
       <Analytics />
     </div>

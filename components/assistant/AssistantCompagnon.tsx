@@ -3,7 +3,10 @@
 // ============================================================================
 // components/assistant/AssistantCompagnon.tsx — Assistant virtuel (18/12/2026)
 // ----------------------------------------------------------------------------
-// Bouton flottant « Assistant · Mon compagnon » sur l'accueil, qui ouvre une
+// Bouton flottant au premier plan de TOUS les écrans (28/12/2026, demande d'Arnaud ;
+// monté une seule fois dans app/ClientRootShell.tsx, la conversation suit donc
+// l'utilisateur d'un écran à l'autre). Hors accueil, le bouton est réduit à la
+// mascotte ; il se déplace à la souris ou au doigt et garde sa place. Il ouvre une
 // fenêtre de discussion branchée sur /api/assistant (API Claude) :
 //   - suggestions de questions au démarrage ;
 //   - réponse en direct (flux), étapes visibles : lecture de la mémoire,
@@ -18,6 +21,7 @@
 // ============================================================================
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { supabase } from '@/lib/supabaseClient'
 import { peutUtiliserAssistant } from '@/lib/assistant/acces'
 import Markdown from '@/components/assistant/Markdown'
@@ -234,9 +238,104 @@ function groupeDate(iso: string) {
   return 'Plus ancien'
 }
 
+// ── Bouton flottant déplaçable ─────────────────────────────────────────────
+
+const CLE_POSITION = 'assistantPosition'
+type Position = { droite: number; bas: number }
+
+/** Garde le bouton entièrement visible, quelle que soit la taille de la fenêtre. */
+function borner(p: Position, largeur: number, hauteur: number): Position {
+  return {
+    droite: Math.min(Math.max(p.droite, 6), Math.max(6, window.innerWidth - largeur - 6)),
+    bas: Math.min(Math.max(p.bas, 6), Math.max(6, window.innerHeight - hauteur - 6)),
+  }
+}
+
+function Lanceur({ compact, onOuvrir }: { compact: boolean; onOuvrir: () => void }) {
+  const ref = useRef<HTMLButtonElement | null>(null)
+  const geste = useRef<{ x: number; y: number; depart: Position; bouge: boolean } | null>(null)
+  const ignorerClic = useRef(false)
+  const [position, setPosition] = useState<Position | null>(() => {
+    try {
+      const p = JSON.parse(window.localStorage.getItem(CLE_POSITION) || 'null')
+      return p && Number.isFinite(p.droite) && Number.isFinite(p.bas) ? borner(p, 60, 60) : null
+    } catch {
+      return null
+    }
+  })
+
+  useEffect(() => {
+    const recaler = () => {
+      const r = ref.current?.getBoundingClientRect()
+      if (r) setPosition((p) => (p ? borner(p, r.width, r.height) : p))
+    }
+    recaler()
+    window.addEventListener('resize', recaler)
+    return () => window.removeEventListener('resize', recaler)
+  }, [compact])
+
+  return (
+    <button
+      ref={ref}
+      type="button"
+      className={`ast-lanceur ${compact ? 'compact' : ''}`}
+      style={position ? { right: position.droite, bottom: position.bas } : undefined}
+      title="Comp’, l’assistant du compagnon (glissez pour le déplacer)"
+      aria-label="Ouvrir Comp’, l’assistant du compagnon"
+      onPointerDown={(e) => {
+        if (e.button !== 0) return
+        ignorerClic.current = false
+        const r = e.currentTarget.getBoundingClientRect()
+        geste.current = { x: e.clientX, y: e.clientY, bouge: false, depart: { droite: window.innerWidth - r.right, bas: window.innerHeight - r.bottom } }
+        e.currentTarget.setPointerCapture(e.pointerId)
+      }}
+      onPointerMove={(e) => {
+        const g = geste.current
+        if (!g) return
+        const dx = e.clientX - g.x
+        const dy = e.clientY - g.y
+        if (!g.bouge && Math.hypot(dx, dy) < 6) return
+        g.bouge = true
+        const r = e.currentTarget.getBoundingClientRect()
+        setPosition(borner({ droite: g.depart.droite - dx, bas: g.depart.bas - dy }, r.width, r.height))
+      }}
+      onPointerUp={(e) => {
+        const g = geste.current
+        geste.current = null
+        if (!g?.bouge) return
+        ignorerClic.current = true
+        const r = e.currentTarget.getBoundingClientRect()
+        try {
+          window.localStorage.setItem(CLE_POSITION, JSON.stringify({ droite: Math.round(window.innerWidth - r.right), bas: Math.round(window.innerHeight - r.bottom) }))
+        } catch {
+          /* stockage indisponible */
+        }
+      }}
+      onPointerCancel={() => { geste.current = null }}
+      onClick={() => {
+        if (ignorerClic.current) {
+          ignorerClic.current = false
+          return
+        }
+        onOuvrir()
+      }}
+    >
+      <span className="ast-lanceur-mascotte">
+        <Mascotte taille={40} />
+      </span>
+      {!compact && (
+        <span className="ast-lanceur-texte">
+          <strong>Comp’</strong>
+          <small>Je t’aide ?</small>
+        </span>
+      )}
+    </button>
+  )
+}
+
 // ── Composant principal ────────────────────────────────────────────────────
 
-export default function AssistantCompagnon({ email }: { email: string | null }) {
+export default function AssistantCompagnon({ email, compact = false }: { email: string | null; compact?: boolean }) {
   const autorise = peutUtiliserAssistant(email)
   const [ouvert, setOuvert] = useState(false)
   const [grand, setGrand] = useState(false)
@@ -363,10 +462,13 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
         if (grapheEcran) setGrapheEcran(null)
         else if (pleinEcran) setPleinEcran(null)
         else if (ouvert && !enCours) setOuvert(false)
+        else return
+        // Échap ferme Comp’ seulement, pas la fenêtre de l'écran en dessous
+        e.stopImmediatePropagation()
       }
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
   }, [ouvert, enCours, pleinEcran, grapheEcran])
 
   const majDernier = (f: (m: Message) => Message) =>
@@ -588,21 +690,12 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
 
   if (!autorise) return null
 
-  return (
-    <>
+  // Rendu directement dans <body> : aucun écran ne peut passer devant.
+  return createPortal(
+    <div className="ast-racine">
       <style>{CSS}</style>
 
-      {!ouvert && (
-        <button className="ast-lanceur" onClick={ouvrir} title="Comp’, l’assistant du compagnon">
-          <span className="ast-lanceur-mascotte">
-            <Mascotte taille={40} />
-          </span>
-          <span className="ast-lanceur-texte">
-            <strong>Comp’</strong>
-            <small>Je t’aide ?</small>
-          </span>
-        </button>
-      )}
+      {!ouvert && <Lanceur compact={compact} onOuvrir={ouvrir} />}
 
       {ouvert && grand && <div className="ast-fond" onClick={() => !enCours && setOuvert(false)} />}
 
@@ -902,12 +995,15 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
           </div>
         </div>
       )}
-    </>
+    </div>,
+    document.body
   )
 }
 
 const CSS = `
-.ast-lanceur{position:fixed;right:24px;bottom:24px;z-index:60;display:flex;align-items:center;gap:10px;padding:7px 18px 7px 9px;border-radius:999px;border:1px solid rgba(166,161,129,.55);background:linear-gradient(135deg,#7A5EA8,#3B2E5C);color:#F5F3EC;cursor:pointer;box-shadow:0 12px 32px rgba(11,18,32,.45);font-family:'Space Grotesk',system-ui,sans-serif;transition:transform .15s ease, box-shadow .15s ease}
+.ast-lanceur{position:fixed;right:24px;bottom:24px;z-index:30000;touch-action:none;user-select:none;-webkit-user-select:none;display:flex;align-items:center;gap:10px;padding:7px 18px 7px 9px;border-radius:999px;border:1px solid rgba(166,161,129,.55);background:linear-gradient(135deg,#7A5EA8,#3B2E5C);color:#F5F3EC;cursor:pointer;box-shadow:0 12px 32px rgba(11,18,32,.45);font-family:'Space Grotesk',system-ui,sans-serif;transition:transform .15s ease, box-shadow .15s ease}
+.ast-lanceur.compact{padding:5px}
+@media print{.ast-racine{display:none}}
 .ast-lanceur:hover{transform:translateY(-2px);box-shadow:0 16px 40px rgba(11,18,32,.55)}
 .ast-lanceur-mascotte{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:rgba(245,243,236,.14);animation:astFlotte 3.2s ease-in-out infinite}
 .ast-lanceur:hover .ast-lanceur-mascotte{animation:astCoucou .6s ease-in-out 2}
@@ -923,9 +1019,9 @@ const CSS = `
 .ast-lanceur-texte strong{font-size:15px;font-weight:600}
 .ast-lanceur-texte small{font-size:11.5px;opacity:.8}
 @keyframes astPulse{0%,100%{box-shadow:0 0 0 0 rgba(245,243,236,.35)}50%{box-shadow:0 0 0 7px rgba(245,243,236,0)}}
-.ast-panneau{position:fixed;right:20px;bottom:20px;z-index:70;width:min(520px,calc(100vw - 40px));height:min(780px,calc(100vh - 100px));display:flex;flex-direction:column;background:#0F1626;color:#F5F3EC;border:1px solid rgba(166,161,129,.35);border-radius:18px;box-shadow:0 24px 64px rgba(0,0,0,.5);font-family:'IBM Plex Sans',system-ui,sans-serif;overflow:hidden}
+.ast-panneau{position:fixed;right:20px;bottom:20px;z-index:30020;width:min(520px,calc(100vw - 40px));height:min(780px,calc(100vh - 100px));display:flex;flex-direction:column;background:#0F1626;color:#F5F3EC;border:1px solid rgba(166,161,129,.35);border-radius:18px;box-shadow:0 24px 64px rgba(0,0,0,.5);font-family:'IBM Plex Sans',system-ui,sans-serif;overflow:hidden}
 .ast-panneau.grand{width:min(1480px,calc(100vw - 48px));height:calc(100vh - 48px);right:24px;bottom:24px;border-radius:22px}
-.ast-fond{position:fixed;inset:0;z-index:69;background:rgba(5,8,15,.55)}
+.ast-fond{position:fixed;inset:0;z-index:30010;background:rgba(5,8,15,.55)}
 .ast-corps{flex:1;min-height:0;display:flex}
 .ast-centre{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
 .ast-panneau.grand .ast-corps{display:grid;grid-template-columns:250px minmax(0,1fr) minmax(380px,40%);grid-template-rows:minmax(0,1fr)}
@@ -1039,7 +1135,7 @@ const CSS = `
 .ast-histo{display:flex;justify-content:space-between;gap:10px;text-align:left;padding:9px 11px;border-radius:10px;border:1px solid rgba(166,161,129,.22);background:rgba(245,243,236,.03);color:#F5F3EC;font-size:13px;cursor:pointer}
 .ast-histo small{color:rgba(245,243,236,.5);white-space:nowrap}
 .ast-histo:hover,.ast-histo.actif{background:rgba(122,94,168,.22)}
-.ast-modal-fond{position:fixed;inset:0;z-index:80;background:rgba(5,8,15,.7);display:grid;place-items:center;padding:24px}
+.ast-modal-fond{position:fixed;inset:0;z-index:30030;background:rgba(5,8,15,.7);display:grid;place-items:center;padding:24px}
 .ast-modal{width:min(1400px,100%);height:min(900px,100%);display:flex;flex-direction:column;gap:10px;padding:16px;border-radius:16px;background:#0F1626;color:#F5F3EC;border:1px solid rgba(166,161,129,.35);font-family:'IBM Plex Sans',system-ui,sans-serif}
 .ast-modal-tete{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
 .ast-modal .ast-table-wrap{flex:1;border:1px solid rgba(166,161,129,.2);border-radius:10px}
@@ -1059,5 +1155,5 @@ const CSS = `
 .amd-table{border-collapse:collapse;width:100%;font-size:12.5px;font-variant-numeric:tabular-nums}
 .amd-table th{background:#1A2236;padding:6px 9px;border-bottom:1px solid rgba(166,161,129,.3);font-weight:600;white-space:nowrap}
 .amd-table td{padding:5px 9px;border-bottom:1px solid rgba(245,243,236,.06)}
-@media (max-width:640px){.ast-panneau,.ast-panneau.grand{right:0;bottom:0;width:100vw;height:100dvh;border-radius:0;padding-top:env(safe-area-inset-top)}.ast-saisie{padding-bottom:calc(10px + env(safe-area-inset-bottom))}.ast-lanceur{right:14px;bottom:calc(16px + env(safe-area-inset-bottom));padding:8px;gap:0}.ast-lanceur-texte{display:none}.ast-fond,.ast-cote,.ast-droite{display:none}.ast-saisie textarea{font-size:16px}.ast-tete-actions button[title^="Agrandir"],.ast-tete-actions button[title^="Réduire"]{display:none}}
+@media (max-width:640px){.ast-panneau,.ast-panneau.grand{right:0;bottom:0;width:100vw;height:100dvh;border-radius:0;padding-top:env(safe-area-inset-top)}.ast-saisie{padding-bottom:calc(10px + env(safe-area-inset-bottom))}.ast-lanceur{right:14px;bottom:calc(98px + env(safe-area-inset-bottom));padding:5px;gap:0}.ast-lanceur-texte{display:none}.ast-fond,.ast-cote,.ast-droite{display:none}.ast-saisie textarea{font-size:16px}.ast-tete-actions button[title^="Agrandir"],.ast-tete-actions button[title^="Réduire"]{display:none}}
 `
