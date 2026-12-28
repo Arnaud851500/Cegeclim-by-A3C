@@ -47,7 +47,7 @@ export type SyntheseCible = {
   label: string
   statut?: string
   situation?: string
-  verdict?: 'A_CORRIGER' | 'ECART_VALEUR'
+  verdict?: 'A_CORRIGER' | 'A_ANALYSER' | 'ECART_VALEUR'
   reliquats?: 'inclus' | 'masques' | 'seuls'
   test: (r: LigneFiltrable) => boolean
 }
