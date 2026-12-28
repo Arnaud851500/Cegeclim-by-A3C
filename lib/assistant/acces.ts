@@ -6,6 +6,7 @@
 // 20/12/2026 : ouvert par Arnaud à Marie-Laure B., Laure V., Jean-Marc L.,
 //              Stéphane C., Julien I., Philippe V. et Laetitia C.
 // 21/12/2026 : ouvert par Arnaud à Gil Arnaud P.
+// 28/12/2026 : ouvert par Arnaud à Camille A. et Lydia D.
 //
 // L'assistant lit Supabase en lecture seule avec un rôle serveur (il ne suit
 // pas le RLS de l'utilisateur). Les données réservées sont donc bornées ici :
@@ -32,6 +33,8 @@ export const ASSISTANT_COMPTES_AUTORISES = [
   'p.verges@cegeclim-energies.com', // Philippe V.
   'l.carrere@cegeclim-energies.com', // Laetitia C.
   'ga.perrin@cegeclim-energies.com', // Gil Arnaud P.
+  'c.alegre@cegeclim-energies.com', // Camille A.
+  'l.duval@cegeclim-energies.com', // Lydia D.
 ]
 
 const DIRECTION = [ARNAUD, 'jm.ladeuix@cegeclim-energies.com', 's.chanteau@cegeclim-energies.com', 'l.carrere@cegeclim-energies.com']
