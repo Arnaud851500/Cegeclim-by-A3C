@@ -71,10 +71,10 @@ export function lignesSynthese(p: SynthesePortefeuilles | null, stock: SyntheseS
   if (p?.vente) {
     const v = p.vente
     out.push({
-      cle: 'vente', titre: 'Commandes clients', perimetre: 'À livrer, en préparation et livré non facturé — HT, hors éco-contribution',
+      cle: 'vente', titre: 'Commandes clients', perimetre: 'À livrer, en préparation et livré non facturé — HT, hors éco-contribution et surtaxe transport',
       sageNb: n(v.sage_nb), blgNb: n(v.blg_nb), sageHt: n(v.sage_ht), blgHt: n(v.blg_ht), aCorriger: `${nf0.format(n(v.a_corriger_nb))} commandes`,
       points: [
-        { label: 'valeur différente', nb: n(v.ecart_nb), ht: n(v.ecart_ht), signe: true, hint: 'Montant = écart total BLG − SAGE des commandes présentes des deux côtés, hors éco-contribution.', cible: { domaine: 'VENTE', label: 'Synthèse · Commandes clients de valeur différente (hors éco-contribution)', verdict: 'ECART_VALEUR', test: (r) => Math.abs(n(r.ecart_valeur_ht) - n(r.ecart_deee_ht)) > 1 } },
+        { label: 'valeur différente', nb: n(v.ecart_nb), ht: n(v.ecart_ht), signe: true, hint: 'Montant = écart total BLG − SAGE des commandes présentes des deux côtés, hors éco-contribution et surtaxe transport.', cible: { domaine: 'VENTE', label: 'Synthèse · Commandes clients de valeur différente (hors éco-contribution et surtaxe transport)', verdict: 'ECART_VALEUR', test: (r) => Math.abs(n(r.ecart_valeur_ht) - n(r.ecart_deee_ht)) > 1 } },
         { label: '« à facturer » dans BLG, encore à livrer dans SAGE', nb: n(v.a_facturer_nb), ht: n(v.a_facturer_ht), cible: { domaine: 'VENTE', label: 'Synthèse · « À facturer » dans BLG, encore à livrer dans SAGE', statut: 'S45', situation: 'A_LIVRER', test: oui } },
         { label: 'ouvertes dans BLG, sorties de SAGE', nb: n(v.blg_seul_nb), ht: n(v.blg_seul_ht), cible: { domaine: 'VENTE', label: 'Synthèse · Commandes clients ouvertes dans BLG, sorties de SAGE', verdict: 'A_CORRIGER', test: (r) => HORS_SAGE_VENTE.includes(r.situation_code) && !estDivbet(r) && Math.abs(n(r.blg_reste_ht)) > 1 } },
         { label: 'absentes de BLG', nb: n(v.absent_nb), ht: n(v.absent_ht), cible: { domaine: 'VENTE', label: 'Synthèse · Commandes clients absentes de BLG', statut: 'ABSENT_BLG', test: oui } },
