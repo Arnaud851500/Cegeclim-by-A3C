@@ -972,9 +972,9 @@ function FicheTicket({
         <a
           href={`/hotline?ticket=${ticket.id}`}
           className="flex h-10 w-full items-center justify-center rounded-lg bg-[#B4761A] text-[14px] font-bold text-white hover:bg-[#9A6414]"
-          title="Recharge le ticket dans la console : documents de vente, historiques, envoi de documents et diagnostic là où il s'était arrêté"
+          title={`Recharge le ticket dans la console : documents de vente, historiques, envoi de documents et diagnostic là où il s'était arrêté${ticket.filiere === 'PV' ? ". L'assignation n'est pas modifiée." : ''}`}
         >
-          {actif ? 'Reprendre dans la console' : 'Consulter dans la console'}
+          {!actif ? 'Consulter dans la console' : ticket.filiere === 'PV' ? 'Ouvrir dans la console' : 'Reprendre dans la console'}
         </a>
 
         <div className="flex flex-wrap gap-2">

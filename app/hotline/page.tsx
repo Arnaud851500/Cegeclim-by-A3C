@@ -18,7 +18,8 @@
  *   « Reprendre dans la console » de la liste des tickets) recharge le ticket,
  *   ses documents de vente, ses historiques et le diagnostic là où il s'était
  *   arrêté (réponses rejouées depuis la chronologie) ; on peut renvoyer des
- *   documents, poursuivre ou recommencer le parcours.
+ *   documents, poursuivre ou recommencer le parcours. En Soleil, l'ouverture ne
+ *   modifie pas l'assignation (29/12/2026) : bouton « Prendre en charge ».
  * - Gamme thermique (04/11/2026) : après « Thermie », choix Gainable / R/R / R/O
  *   qui filtre les parcours (un parcours sans gamme vaut pour toutes).
  * - Vues éclatées (04/11/2026) : une référence ayant une vue (ligne d'un dossier
@@ -153,6 +154,8 @@ import {
   type TicketHistorique,
   type TiersTrouve,
 } from '@/lib/hotline'
+
+const memeCompte = (a?: string | null, b?: string | null) => Boolean(a && b && a.toLowerCase() === b.toLowerCase())
 
 type Formulaire = {
   filiere: Filiere | null
@@ -608,6 +611,42 @@ function HotlineConsole() {
   // Rechargement du parcours quand on bascule sur un ticket du même arbre.
   const [rechargeArbre, setRechargeArbre] = useState(0)
 
+  // Reprise = prise en charge par la personne connectée
+  // (« en attente client » reste en attente jusqu'à la prochaine action).
+  // Thermique : à l'ouverture du ticket. Soleil : à l'ouverture par la personne
+  // assignée, sinon par « Prendre en charge » (console ou écran Escalades, 29/12/2026).
+  async function reprendreTicket(t: Ticket, liste: Etape[]) {
+    // (04/12/2026) « Pour traitement » est aussi conservé : on ne le lève qu'à la main.
+    const statut = t.statut === 'ATTENTE_CLIENT' || t.statut === 'POUR_TRAITEMENT' ? t.statut : ('EN_COURS' as const)
+    const qui = String(email || '').split('@')[0]
+    // (20/11/2026) La reprise remet à zéro le compteur « le client rappelle ».
+    await majTicket(t.id, { assigne_a: email || t.assigne_a, statut, nb_rappels_client: 0 })
+    // (20/11/2026) Reprendre le ticket dans la console lève la demande de rappel.
+    if (t.rappel_par) {
+      await rappelEffectue(t.id, qui, 'reprise dans la console')
+      setForm((f) => ({ ...f, rappel_par: '' }))
+    }
+    // (16/11/2026) Pas de nouvelle ligne « Repris dans la console » si la même
+    // personne a déjà agi sur le ticket dans l'heure.
+    const ilYaUneHeure = Date.now() - 60 * 60 * 1000
+    const dejaLa = liste.some((e) => String(e.auteur || '').split('@')[0].toLowerCase() === qui.toLowerCase() && new Date(e.at).getTime() > ilYaUneHeure)
+    if (!dejaLa || t.assigne_a !== email) await ajouterEtape(t.id, 'COMMENTAIRE', `Repris dans la console par ${qui} (${libelleNiveau(t.niveau, t.filiere)})`)
+    setTicket({ ...t, assigne_a: email || t.assigne_a, statut, rappel_par: null })
+    setEtapes(await chargerEtapes(t.id))
+  }
+
+  async function prendreEnCharge() {
+    if (!ticket) return
+    setBusy(true)
+    try {
+      await reprendreTicket(ticket, etapes)
+    } catch (e) {
+      setErreur(messageErreur(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   useEffect(() => {
     const id = ticketParam
     // Attendre l'e-mail de session : la reprise est notée au nom du hotliner.
@@ -665,26 +704,23 @@ function HotlineConsole() {
           setEtapes(liste)
           return
         }
-        // Reprise = prise en charge par la personne qui ouvre la console
-        // (« en attente client » reste en attente jusqu'à la prochaine action).
-        // (04/12/2026) « Pour traitement » est aussi conservé : on ne le lève qu'à la main.
-        const statut = t.statut === 'ATTENTE_CLIENT' || t.statut === 'POUR_TRAITEMENT' ? t.statut : ('EN_COURS' as const)
-        const qui = String(email || '').split('@')[0]
-        // (20/11/2026) La reprise remet à zéro le compteur « le client rappelle ».
-        await majTicket(t.id, { assigne_a: email || t.assigne_a, statut, nb_rappels_client: 0 })
-        // (20/11/2026) Reprendre le ticket dans la console lève la demande de rappel.
-        if (t.rappel_par) {
-          await rappelEffectue(t.id, qui, 'reprise dans la console')
-          t.rappel_par = null
-          setForm((f) => ({ ...f, rappel_par: '' }))
+        // (29/12/2026) Soleil : ouvrir le ticket ne le prend pas en charge. S'il n'est
+        // pas déjà assigné à la personne, rien n'est écrit (ni assignation, ni statut,
+        // ni demande de rappel) ; elle dispose du bouton « Prendre en charge ».
+        // &prise=1 : prise en charge demandée (écran Escalades), retiré de l'adresse
+        // pour qu'un rechargement de la page ne réassigne pas le ticket.
+        const url = new URL(window.location.href)
+        const priseDemandee = url.searchParams.get('prise') === '1'
+        if (priseDemandee) {
+          url.searchParams.delete('prise')
+          window.history.replaceState(null, '', url)
         }
-        // (16/11/2026) Pas de nouvelle ligne « Repris dans la console » si la même
-        // personne a déjà agi sur le ticket dans l'heure.
-        const ilYaUneHeure = Date.now() - 60 * 60 * 1000
-        const dejaLa = liste.some((e) => String(e.auteur || '').split('@')[0].toLowerCase() === qui.toLowerCase() && new Date(e.at).getTime() > ilYaUneHeure)
-        if (!dejaLa || t.assigne_a !== email) await ajouterEtape(t.id, 'COMMENTAIRE', `Repris dans la console par ${qui} (${libelleNiveau(t.niveau, t.filiere)})`)
-        setTicket({ ...t, assigne_a: email || t.assigne_a, statut })
-        setEtapes(await chargerEtapes(t.id))
+        if (t.filiere === 'PV' && !priseDemandee && !memeCompte(t.assigne_a, email)) {
+          setTicket(t)
+          setEtapes(liste)
+          return
+        }
+        await reprendreTicket(t, liste)
       } catch (e) {
         setErreur(messageErreur(e))
       }
@@ -1410,7 +1446,7 @@ function HotlineConsole() {
                         onChange={(e) => setTransfertVers(e.target.value)}
                         className="mt-1 h-9 w-full rounded-lg border border-[#D8D3C8] bg-white px-2 text-[13px] font-normal text-slate-900"
                       >
-                        <option value="">— pas de transfert —</option>
+                        <option value="">{ticket.assigne_a ? `— pas de transfert (reste assigné à ${nomCollaborateur(ticket.assigne_a, collaborateurs)}) —` : '— pas de transfert (non assigné) —'}</option>
                         {collaborateursTransfert.map((c) => (
                           <option key={c.email} value={c.email}>
                             {c.nom}
@@ -1610,8 +1646,25 @@ function HotlineConsole() {
             {ticket && statut ? (
               <div className="flex items-center justify-between gap-2 border-b-2 px-4 py-2 text-[13px] font-bold" style={{ background: statut.bg, color: statut.tone, borderColor: statut.tone }}>
                 <span>Statut : {statut.label}</span>
-                <span className="text-[11px] font-semibold">
-                  {ticket.assigne_a ? `pris par ${nomCollaborateur(ticket.assigne_a, collaborateurs)}` : 'non pris'}
+                <span className="flex items-center gap-2 text-[11px] font-semibold">
+                  {ticket.filiere === 'PV'
+                    ? ticket.assigne_a
+                      ? `assigné à ${nomCollaborateur(ticket.assigne_a, collaborateurs)}`
+                      : 'non assigné'
+                    : ticket.assigne_a
+                      ? `pris par ${nomCollaborateur(ticket.assigne_a, collaborateurs)}`
+                      : 'non pris'}
+                  {ticket.filiere === 'PV' && !verrouille && email && !memeCompte(ticket.assigne_a, email) ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void prendreEnCharge()}
+                      title="M'assigner ce ticket (ouvrir le ticket ou y ajouter un commentaire ne change pas l'assignation)"
+                      className="rounded-md bg-[#0B1220] px-2 py-1 text-[11px] font-bold text-white disabled:opacity-40"
+                    >
+                      Prendre en charge
+                    </button>
+                  ) : null}
                 </span>
               </div>
             ) : null}
@@ -2319,7 +2372,7 @@ function HotlineConsole() {
                       }}
                       className="rounded-lg bg-[#B4761A] px-2.5 py-1.5 text-[12px] font-bold text-white hover:bg-[#9A6414]"
                     >
-                      Reprendre ce ticket
+                      {d.filiere === 'PV' ? 'Ouvrir ce ticket' : 'Reprendre ce ticket'}
                     </button>
                   </div>
                 </div>
@@ -2723,7 +2776,7 @@ function FenetreTicket({
               </button>
             ) : null}
             <Link href={`/hotline?ticket=${t.id}`} target="_blank" className="rounded-lg bg-[#B4761A] px-3 py-1.5 text-[13px] font-semibold text-white hover:bg-[#9A6414]">
-              Reprendre ce ticket (nouvel onglet)
+              {t.filiere === 'PV' ? 'Ouvrir ce ticket (nouvel onglet)' : 'Reprendre ce ticket (nouvel onglet)'}
             </Link>
           </div>
         ) : null}
