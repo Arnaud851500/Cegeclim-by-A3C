@@ -640,6 +640,7 @@ function HotlineConsole() {
     setBusy(true)
     try {
       await reprendreTicket(ticket, etapes)
+      setTransfertVers('')
     } catch (e) {
       setErreur(messageErreur(e))
     } finally {
@@ -657,6 +658,7 @@ function HotlineConsole() {
         // Saisie en cours du ticket précédent abandonnée.
         setCommentaire('')
         setCommentaireInterne('')
+        setTransfertVers('')
         setFenetreNiveau(null)
         setVueOuverte(null)
         setErreur(null)
@@ -1390,6 +1392,10 @@ function HotlineConsole() {
   // (18/11/2026) Colonne centrale : blocs nommés pour les ordonner selon la filière.
   // Soleil : commentaire et actions en haut, commentaires du plus récent au plus
   // ancien, historique complet du ticket en bas.
+  // (29/12/2026) Soleil : la liste de la console montre la personne assignée
+  // (colonne « Assigné » de la liste des tickets) ou le transfert en cours de saisie.
+  const assigneChoisi = transfertVers || ticket?.assigne_a || ''
+  const assigneAffiche = collaborateurs.liste.find((c) => memeCompte(c.email, assigneChoisi))?.email || assigneChoisi
   const collaborateursTransfert = collaborateurs.liste
     .filter((c) => c.email !== email && c.filiere !== 'THERMIQUE')
     .sort((a, b) => a.nom.localeCompare(b.nom, 'fr'))
@@ -1440,13 +1446,16 @@ function HotlineConsole() {
                   </label>
                   {ticket.filiere === 'PV' ? (
                     <label className="block text-[11px] font-semibold text-slate-500">
-                      Transférer le ticket vers <span className="font-normal text-slate-400">— facultatif</span>
+                      Ticket assigné à <span className="font-normal text-slate-400">— choisir un autre nom pour le transférer, puis « Sauvegarder état »</span>
                       <select
-                        value={transfertVers}
-                        onChange={(e) => setTransfertVers(e.target.value)}
+                        value={assigneAffiche}
+                        onChange={(e) => setTransfertVers(memeCompte(e.target.value, ticket.assigne_a) ? '' : e.target.value)}
                         className="mt-1 h-9 w-full rounded-lg border border-[#D8D3C8] bg-white px-2 text-[13px] font-normal text-slate-900"
                       >
-                        <option value="">{ticket.assigne_a ? `— pas de transfert (reste assigné à ${nomCollaborateur(ticket.assigne_a, collaborateurs)}) —` : '— pas de transfert (non assigné) —'}</option>
+                        {!ticket.assigne_a ? <option value="">— non assigné —</option> : null}
+                        {assigneAffiche && !collaborateursTransfert.some((c) => c.email === assigneAffiche) ? (
+                          <option value={assigneAffiche}>{nomCollaborateur(assigneAffiche, collaborateurs)}</option>
+                        ) : null}
                         {collaborateursTransfert.map((c) => (
                           <option key={c.email} value={c.email}>
                             {c.nom}
