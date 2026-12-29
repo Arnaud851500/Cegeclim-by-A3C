@@ -1397,7 +1397,7 @@ function HotlineConsole() {
   const assigneChoisi = transfertVers || ticket?.assigne_a || ''
   const assigneAffiche = collaborateurs.liste.find((c) => memeCompte(c.email, assigneChoisi))?.email || assigneChoisi
   const collaborateursTransfert = collaborateurs.liste
-    .filter((c) => c.email !== email && c.filiere !== 'THERMIQUE')
+    .filter((c) => c.filiere !== 'THERMIQUE' || memeCompte(c.email, ticket?.assigne_a) || memeCompte(c.email, email))
     .sort((a, b) => a.nom.localeCompare(b.nom, 'fr'))
   const commentairesSoleil = etapes
     .filter((e) => (e.type === 'COMMENTAIRE' || e.type === 'NOTE_RAPIDE' || e.type === 'TRANSFERT' || e.type === 'RESOLUTION') && !e.libelle.startsWith('Repris dans la console'))
@@ -1453,8 +1453,8 @@ function HotlineConsole() {
                         className="mt-1 h-9 w-full rounded-lg border border-[#D8D3C8] bg-white px-2 text-[13px] font-normal text-slate-900"
                       >
                         {!ticket.assigne_a ? <option value="">— non assigné —</option> : null}
-                        {assigneAffiche && !collaborateursTransfert.some((c) => c.email === assigneAffiche) ? (
-                          <option value={assigneAffiche}>{nomCollaborateur(assigneAffiche, collaborateurs)}</option>
+                        {ticket.assigne_a && !collaborateursTransfert.some((c) => memeCompte(c.email, ticket.assigne_a)) ? (
+                          <option value={ticket.assigne_a}>{nomCollaborateur(ticket.assigne_a, collaborateurs)}</option>
                         ) : null}
                         {collaborateursTransfert.map((c) => (
                           <option key={c.email} value={c.email}>
