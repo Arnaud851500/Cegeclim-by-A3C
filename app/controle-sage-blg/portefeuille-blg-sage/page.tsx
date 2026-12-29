@@ -64,6 +64,7 @@
 //   (articles, frais). Migration 20261228c_portefeuille_ecarts_hors_deee.sql.
 //   Onglet « Corrections à faire » (?vue=corrections, CorrectionsBlg.tsx, lib/correctionsBlg.ts) : le
 //   classeur Corrections_BLG_avant_bascule tenu à jour. Migration 20261228b_corrections_blg.sql.
+//   Onglet « DEEE par commande » (?vue=deee&cdc=CDC175329, DeeeCommande.tsx). Migration 20261229g.
 // URL : ?statut=S43&situation=FACTUREE&verdict=A_CORRIGER&agence=PAU
 // ============================================================================
 
@@ -74,6 +75,7 @@ import { supabase } from '@/lib/supabaseClient'
 import { themed, tc } from '@/lib/theme'
 import SyntheseDirection, { lignesSynthese, type SynthesePortefeuilles, type SyntheseStock, type SyntheseCible } from './SyntheseDirection'
 import CorrectionsBlg from './CorrectionsBlg'
+import DeeeCommande from './DeeeCommande'
 
 // ── Types ────────────────────────────────────────────────────────────────────
 type Verdict = 'OK' | 'DECALAGE' | 'A_ANALYSER' | 'ECART_VALEUR' | 'A_CORRIGER'
@@ -398,7 +400,8 @@ function PortefeuilleBlgSageContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
 
-  const [vue, setVue] = useState<'portefeuille' | 'corrections'>(searchParams.get('vue') === 'corrections' ? 'corrections' : 'portefeuille')
+  const [vue, setVue] = useState<'portefeuille' | 'corrections' | 'deee'>(() => { const v = searchParams.get('vue'); return v === 'corrections' || v === 'deee' ? v : 'portefeuille' })
+  const [cdcDeee, setCdcDeee] = useState(searchParams.get('cdc') || '')
   const [domaine, setDomaine] = useState<Domaine>(searchParams.get('domaine') === 'achat' ? 'ACHAT' : 'VENTE')
   const SITUATIONS = domaine === 'ACHAT' ? SITUATIONS_ACHAT : SITUATIONS_VENTE
   const T = TEXTES[domaine]
@@ -458,7 +461,8 @@ function PortefeuilleBlgSageContent() {
   // URL
   useEffect(() => {
     const p = new URLSearchParams()
-    if (vue === 'corrections') p.set('vue', 'corrections')
+    if (vue !== 'portefeuille') p.set('vue', vue)
+    if (vue === 'deee' && cdcDeee) p.set('cdc', cdcDeee)
     if (selection.statut) p.set('statut', selection.statut)
     if (selection.situation) p.set('situation', selection.situation)
     if (selection.verdict) p.set('verdict', selection.verdict)
@@ -468,7 +472,7 @@ function PortefeuilleBlgSageContent() {
     if (domaine === 'VENTE' && ecartFiltre) p.set('ecart', ecartFiltre)
     const qs = p.toString()
     router.replace(qs ? `?${qs}` : '?', { scroll: false })
-  }, [vue, selection, agence, domaine, reliquats, ecartFiltre, router])
+  }, [vue, cdcDeee, selection, agence, domaine, reliquats, ecartFiltre, router])
 
   // Matrice
   useEffect(() => {
@@ -921,18 +925,18 @@ function PortefeuilleBlgSageContent() {
 
   const onglets = (
     <div style={{ ...s.seg, marginBottom: 16 }}>
-      {([['portefeuille', 'Portefeuille'], ['corrections', 'Corrections à faire']] as ['portefeuille' | 'corrections', string][]).map(([k, l]) => (
+      {([['portefeuille', 'Portefeuille'], ['corrections', 'Corrections à faire'], ['deee', 'DEEE par commande']] as ['portefeuille' | 'corrections' | 'deee', string][]).map(([k, l]) => (
         <button key={k} type="button" aria-pressed={vue === k} style={{ ...(vue === k ? s.segBtnOn : s.segBtn), fontSize: 15, padding: '10px 18px' }} onClick={() => setVue(k)}>{l}</button>
       ))}
     </div>
   )
 
-  if (vue === 'corrections') {
+  if (vue === 'corrections' || vue === 'deee') {
     return (
       <div style={s.page}>
         <h1 style={{ ...s.title, marginBottom: 14 }}>Portefeuille BLG ↔ SAGE</h1>
         {onglets}
-        <CorrectionsBlg />
+        {vue === 'deee' ? <DeeeCommande initiale={cdcDeee} onChercher={setCdcDeee} /> : <CorrectionsBlg />}
       </div>
     )
   }
