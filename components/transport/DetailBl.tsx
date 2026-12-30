@@ -95,7 +95,7 @@ export default function DetailBl({ bl, params, onClose }: { bl: BlTransport; par
           <Info label={bl.date_planifiee_saisie ? 'Livraison planifiée (saisie compagnon)' : 'Livraison planifiée'}><b>{bl.date_planifiee ? fmtDate(bl.date_planifiee) : 'à planifier'}</b></Info>
           <Info label="Livraison demandée">{fmtDate(bl.date_demandee)}</Info>
           <Info label="Créé le">{fmtDate(bl.created_at)}</Info>
-          <Info label="Enlèvement">{fmtDate(bl.date_enlevement)}</Info>
+          <Info label="Enlèvement">{[fmtDate(bl.date_enlevement), bl.depot_libelle].filter(Boolean).join(' · ')}</Info>
           <div className="col-span-2">
             <Info label={`Adresse de livraison${bl.adresse_differente ? ' (≠ adresse client)' : ''}`}>
               {bl.livraison_nom && bl.livraison_nom !== bl.client_nom ? <b>{bl.livraison_nom}<br /></b> : null}{bl.adresse}

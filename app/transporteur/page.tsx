@@ -15,16 +15,17 @@
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { supabase } from '@/lib/supabaseClient'
-import { STATUTS_TOURNEE, exporterExcel, exporterPdf, fmtDate, fmtDuree, fmtHeure, fmtNb, type SaisieRdv } from '@/lib/transport'
+import { STATUTS_TOURNEE, exporterExcel, exporterPdf, fmtDate, fmtDuree, fmtHeure, fmtNb, type FicheBl, type SaisieRdv } from '@/lib/transport'
 
 type Arret = {
-  id: string; ordre: number; bl_reference: string | null; client_nom: string | null; adresse: string | null; code_postal: string | null; ville: string | null
+  id: string; ordre: number; type_arret: string; movement_id: number | null; enlevement_libelle: string | null; enlevement_adresse: string | null
+  bl_reference: string | null; cdc_references: string | null; numero_client: string | null; adresse_differente: boolean | null; client_nom: string | null; adresse: string | null; code_postal: string | null; ville: string | null
   poids_kg: number | null; volume_m3: number | null; palettes: number | null; metrage: number | null; consigne_livraison: string | null; dimensionnement: string | null
   contact_nom: string | null; contact_tel: string | null; date_demandee: string | null; rdv_date: string | null; rdv_heure_debut: string | null; rdv_heure_fin: string | null; rdv_commentaire: string | null
 }
 type Tournee = {
   id: string; code: string; type: string; date_livraison: string; statut: string; km: number | null; duree_route_min: number | null; metrage: number | null; poids_kg: number | null
-  volume_m3: number | null; palettes: number | null; nb_arrets: number | null; commentaire: string | null; commentaire_transporteur: string | null; arrets: Arret[] | null
+  volume_m3: number | null; palettes: number | null; nb_arrets: number | null; commentaire: string | null; commentaire_transporteur: string | null; depart_libelle: string | null; depart_adresse: string | null; arrets: Arret[] | null
 }
 type Reponse = { ok: boolean; erreur?: string; transporteur?: { nom: string; code: string }; tournees?: Tournee[] }
 
@@ -85,13 +86,17 @@ function Portail() {
     setMessage(accepte ? `Tournée ${t.code} acceptée.` : `Tournée ${t.code} refusée.`)
   }
 
-  function exporter(t: Tournee, format: 'pdf' | 'xlsx') {
+  async function exporter(t: Tournee, format: 'pdf' | 'xlsx') {
     const exp = {
       code: t.code, type: t.type, date_livraison: t.date_livraison, tag: null, transporteur: donnees?.transporteur?.nom || null, km: t.km, duree_route_min: t.duree_route_min,
-      metrage: t.metrage, poids_kg: t.poids_kg, volume_m3: t.volume_m3, palettes: t.palettes, commentaire: t.commentaire, depot_libelle: 'FMS',
-      arrets: (t.arrets || []).map((a) => ({ ...a, cdc_references: null, numero_client: null })),
+      metrage: t.metrage, poids_kg: t.poids_kg, volume_m3: t.volume_m3, palettes: t.palettes, commentaire: t.commentaire, depot_libelle: t.depart_libelle || 'FMS', depot_adresse: t.depart_adresse || '',
+      arrets: t.arrets || [],
     }
-    void (format === 'pdf' ? exporterPdf(exp) : exporterExcel(exp))
+    if (format === 'xlsx') { await exporterExcel(exp); return }
+    const { data, error } = await supabase.rpc('transport_portail_fiches', { p_code: code.trim(), p_tournee_id: t.id })
+    const r = data as { ok: boolean; erreur?: string; fiches?: Record<string, FicheBl> } | null
+    if (error || !r?.ok) setMessage(`Articles des BL indisponibles, fiches éditées sans leur détail : ${error?.message || r?.erreur || ''}`)
+    await exporterPdf(exp, r?.fiches || {})
   }
 
   const connecte = donnees?.ok
@@ -127,16 +132,17 @@ function Portail() {
             {(donnees?.tournees || []).map((t) => {
               const st = STATUTS_TOURNEE[t.statut] || STATUTS_TOURNEE.validee
               const arrets = t.arrets || []
+              const livs = arrets.filter((a) => a.type_arret !== 'enlevement')
               return (
                 <div key={t.id} className="mb-4 rounded-lg bg-white p-3 shadow-sm">
                   <div className="flex flex-wrap items-center gap-3">
                     <h2 className="text-[16px] font-bold">{t.type === 'affretement' ? 'Affrètement' : 'Tournée'} {t.code}</h2>
                     <span style={{ background: st.bg, color: st.fg }} className="rounded px-2 py-0.5 text-[11px] font-semibold">{st.label}</span>
                     <span>Livraison prévue le <b>{fmtDate(t.date_livraison)}</b></span>
-                    <span className="text-[12px] text-[#6B6656]">{arrets.length} client(s) · {fmtNb(t.km)} km · {fmtDuree(t.duree_route_min)} · {fmtNb(t.metrage, 2)} m · {fmtNb(t.palettes, 2)} pal. · {fmtNb(t.poids_kg)} kg</span>
+                    <span className="text-[12px] text-[#6B6656]">{livs.length} BL{arrets.length > livs.length ? ` · ${arrets.length - livs.length} enlèvement(s)` : ''} · {fmtNb(t.km)} km · {fmtDuree(t.duree_route_min)} · {fmtNb(t.metrage, 2)} m · {fmtNb(t.palettes, 2)} pal. · {fmtNb(t.poids_kg)} kg</span>
                     <div className="ml-auto flex gap-1">
-                      <button onClick={() => exporter(t, 'pdf')} className="rounded border border-[#D6D1C3] px-2 py-0.5 text-[11.5px]">PDF</button>
-                      <button onClick={() => exporter(t, 'xlsx')} className="rounded border border-[#D6D1C3] px-2 py-0.5 text-[11.5px]">Excel</button>
+                      <button onClick={() => void exporter(t, 'pdf')} className="rounded border border-[#D6D1C3] px-2 py-0.5 text-[11.5px]">PDF (synthèse + 1 page par BL)</button>
+                      <button onClick={() => void exporter(t, 'xlsx')} className="rounded border border-[#D6D1C3] px-2 py-0.5 text-[11.5px]">Excel</button>
                     </div>
                   </div>
                   {t.commentaire && <div className="mt-1 text-[12px] text-[#5E5A44]">CEGECLIM : {t.commentaire}</div>}
@@ -144,10 +150,17 @@ function Portail() {
                     <table className="w-full min-w-[900px] text-[12px]">
                       <thead><tr className="bg-[#F7F5EF] text-left text-[11px] text-[#6B6656]"><th className="px-2 py-1">#</th><th>Client / BL</th><th>Adresse</th><th>Contact</th><th>Chargement</th><th>Consigne</th><th>Souhaitée</th><th>RDV date</th><th>De</th><th>À</th><th>Commentaire</th></tr></thead>
                       <tbody>
-                        {arrets.map((a) => (
+                        {arrets.map((a) => a.type_arret === 'enlevement' ? (
+                          <tr key={a.id} className="border-t border-[#F0EDE4] bg-[#EAF1FA] align-top">
+                            <td className="px-2 py-1 font-bold">{a.ordre}</td>
+                            <td><span className="rounded bg-[#1D4E89] px-1.5 py-0.5 text-[10.5px] font-semibold text-white">Enlèvement</span><div className="font-semibold">{a.client_nom}</div></td>
+                            <td className="max-w-[220px]">{a.adresse}</td>
+                            <td colSpan={8}>{a.consigne_livraison}</td>
+                          </tr>
+                        ) : (
                           <tr key={a.id} className={`border-t border-[#F0EDE4] align-top ${a.rdv_date ? 'bg-[#F3F9EF]' : ''}`}>
                             <td className="px-2 py-1 font-bold">{a.ordre}</td>
-                            <td>{a.client_nom}<div className="text-[10.5px] text-[#8A8474]">{a.bl_reference}</div></td>
+                            <td>{a.client_nom}<div className="text-[10.5px] text-[#8A8474]">{a.bl_reference}</div>{a.enlevement_libelle && <div className="text-[10.5px] text-[#1D4E89]">chargé à {a.enlevement_libelle}</div>}</td>
                             <td className="max-w-[220px]">{a.adresse}</td>
                             <td className="whitespace-nowrap">{a.contact_nom}<div><a className="text-[#2F6FB0] underline" href={`tel:${(a.contact_tel || '').split('/')[0].trim()}`}>{a.contact_tel}</a></div></td>
                             <td className="whitespace-nowrap">{fmtNb(a.palettes, 2)} pal. · {fmtNb(a.metrage, 2)} m<div className="text-[10.5px] text-[#8A8474]">{fmtNb(a.poids_kg)} kg{a.dimensionnement ? ` · ${a.dimensionnement}` : ''}</div></td>
