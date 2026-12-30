@@ -68,6 +68,10 @@
 // 29/12/2026 : ventes — cause exacte de l'écart de valeur (quantité, prix, remise, article manquant / en trop,
 //   frais) dans la liste, le détail, le filtre et l'export ; valeurs recalculées toutes les 5 min
 //   (cron portefeuille-valeurs-5min), statuts à h+12 et h+42. Migration 20261229h.
+// 30/12/2026 : achats — les lignes en écart s'affichent sous chaque CDF « Écart de valeur » (LignesAchats.tsx) :
+//   SAGE / BLG, cause (quantité, prix, manquant, en trop), constat, détail des lignes y compris archivées dans
+//   BLG ; onglet « Lignes en écart » dans l'export. Article non géré en stock (suivi SAGE « Aucun ») : reste à
+//   recevoir = quantité non facturée. Migration 20261230c_portefeuille_achats_lignes_en_ecart.sql.
 // URL : ?statut=S43&situation=FACTUREE&verdict=A_CORRIGER&agence=PAU
 // ============================================================================
 
@@ -78,6 +82,7 @@ import { supabase } from '@/lib/supabaseClient'
 import { themed, tc } from '@/lib/theme'
 import SyntheseDirection, { lignesSynthese, type SynthesePortefeuilles, type SyntheseStock, type SyntheseCible } from './SyntheseDirection'
 import CorrectionsBlg from './CorrectionsBlg'
+import LignesAchats, { constatAchat, type LigneAchat } from './LignesAchats'
 import DeeeCommande from './DeeeCommande'
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -185,6 +190,7 @@ type ListeRow = {
   ecart_type?: EcartType | null
   causes_valeur?: { cause: CauseValeur | 'FRAIS'; montant: number; articles: string[] }[] | null
   valeurs_le?: string | null
+  lignes_ecart?: LigneAchat[] | null
   sage_valeur_ht?: number | null
   verdict_statut?: Verdict | null
 }
@@ -221,7 +227,7 @@ type LigneDate = {
   blg_plusieurs_dates: boolean
   ecart_date: boolean
 }
-type LignesState = { loading: boolean; error: string | null; lignes: LigneDate[]; valeurs: LigneValeur[]; causes: CauseLigne[]; erreurValeurs: string | null }
+type LignesState = { loading: boolean; error: string | null; lignes: LigneDate[]; valeurs: LigneValeur[]; causes: CauseLigne[]; erreurValeurs: string | null; achats?: LigneAchat[] }
 
 type SyncLogEntry = { table_name: string; rows_synced: number | null; status: string; started_at: string | null; finished_at: string }
 type SyncEtat = { phase: 'idle' | 'lancement' | 'en_cours' | 'recalcul'; message: string | null; error: string | null }
@@ -293,6 +299,7 @@ const ECARTS: Record<Exclude<EcartFiltre, ''>, { label: string; court: string; h
 }
 const ECART_ORDRE: ('ARTICLES' | 'FRAIS')[] = ['ARTICLES', 'FRAIS']
 const CAUSE_ORDRE: CauseValeur[] = ['QUANTITE', 'PRIX', 'REMISE', 'MANQUANT', 'EN_TROP']
+const CAUSES_ACHAT: CauseValeur[] = ['QUANTITE', 'PRIX', 'MANQUANT', 'EN_TROP']
 
 /** Causes exactes avec leur montant ; à défaut (achats, calcul ancien), la répartition articles / frais. */
 function causesDe(r: ListeRow): { code: Exclude<EcartFiltre, ''>; montant: number; articles: string[] }[] {
@@ -611,13 +618,13 @@ function PortefeuilleBlgSageContent() {
     let out = focus ? rows.filter(focus.test) : rows
     if (q) {
       out = out.filter((r) =>
-        [r.reference, r.numero_tiers, r.intitule_tiers, r.agence, r.collaborateur, r.sage_pieces_en_cours, r.sage_factures, r.archive_motif]
+        [r.reference, r.numero_tiers, r.intitule_tiers, r.agence, r.collaborateur, r.sage_pieces_en_cours, r.sage_factures, r.archive_motif, ...(r.lignes_ecart ?? []).map((l) => l.reference_article)]
           .some((v) => (v ?? '').toLowerCase().includes(q)),
       )
     }
     if (masquerRecentes) out = out.filter((r) => !r.facture_recente)
     if (ecartDatesSeul && domaine === 'VENTE') out = out.filter(hasEcartDate)
-    if (ecartFiltre && domaine === 'VENTE') out = out.filter((r) => ecartsDe(r).some((e) => e === ecartFiltre) || causesDe(r).some((c) => c.code === ecartFiltre))
+    if (ecartFiltre) out = out.filter((r) => ecartsDe(r).some((e) => e === ecartFiltre) || causesDe(r).some((c) => c.code === ecartFiltre))
     const dir = sortAsc ? 1 : -1
     const val = (r: ListeRow): string | number => {
       switch (sortKey) {
@@ -667,6 +674,15 @@ function PortefeuilleBlgSageContent() {
     })
     if (lignesParCdc[ref] && !lignesParCdc[ref].error) return
     setLignesParCdc((prev) => ({ ...prev, [ref]: { loading: true, error: null, lignes: [], valeurs: [], causes: [], erreurValeurs: null } }))
+    if (domaine === 'ACHAT') {
+      void supabase.rpc('get_portefeuille_blg_sage_lignes_achats', { p_reference: ref }).then(({ data, error: err }) => {
+        setLignesParCdc((prev) => ({
+          ...prev,
+          [ref]: { loading: false, error: err ? err.message : null, lignes: [], valeurs: [], causes: [], erreurValeurs: null, achats: (data ?? []) as LigneAchat[] },
+        }))
+      })
+      return
+    }
     void Promise.all([
       supabase.rpc('get_portefeuille_blg_sage_lignes_dates', { p_reference: ref }),
       supabase.rpc('get_portefeuille_blg_sage_lignes_valeurs', { p_reference: ref }),
@@ -871,6 +887,7 @@ function PortefeuilleBlgSageContent() {
               ['Reste à recevoir BLG HT (frais compris)', (r) => (r.ecart_type ? num(r.blg_reste_facturer_ht) : '')],
               ['Reste à recevoir SAGE HT', (r) => (r.ecart_type ? num(r.sage_valeur_ht) : '')],
               ['Écart valeur BLG − SAGE HT', (r) => (r.ecart_type ? num(r.ecart_valeur_ht) : '')],
+              ['Causes de l’écart', (r) => causesDe(r).map((c) => `${ECARTS[c.code].label} ${nfEurSigne.format(c.montant)}${c.articles.length ? ` (${c.articles.join(', ')})` : ''}`).join(' ; ')],
               ['Verdict de statut', (r) => (r.verdict_statut ? VERDICTS[r.verdict_statut]?.label ?? r.verdict_statut : '')],
             ] as [string, (r: ListeRow) => unknown][])),
         ['N° tiers', (r) => r.numero_tiers ?? ''],
@@ -895,6 +912,19 @@ function PortefeuilleBlgSageContent() {
       for (const r of filtered) ws.addRow(cols.map((c) => c[1](r)))
       ws.columns.forEach((c) => { c.width = 16 })
       ws.views = [{ state: 'frozen', ySplit: 2 }]
+
+      const enEcart = domaine === 'ACHAT' ? filtered.filter((r) => causesDe(r).length > 0 && r.lignes_ecart?.length) : []
+      if (enEcart.length) {
+        const wsL = wb.addWorksheet('Lignes en écart')
+        wsL.addRow(['CDF', 'Fournisseur', 'Article', 'Désignation', 'Cause', 'Lignes SAGE', 'Reste SAGE', 'Montant SAGE HT', 'Lignes BLG', 'Commandé BLG', 'Reçu BLG', 'Facturé BLG', 'Reste BLG', 'Montant BLG HT', 'Écart BLG − SAGE HT', 'Constat']).font = { bold: true }
+        for (const r of enEcart) {
+          for (const l of r.lignes_ecart ?? []) {
+            wsL.addRow([r.reference, r.intitule_tiers ?? '', l.reference_article ?? '', l.designation ?? '', l.cause ? ECARTS[l.cause].label : '', num(l.sage_nb), num(l.sage_qte), num(l.sage_montant), num(l.blg_nb), num(l.blg_qte), num(l.blg_qte_recue), num(l.blg_qte_facturee), num(l.blg_qte_reste), num(l.blg_montant), num(l.ecart), constatAchat(l)])
+          }
+        }
+        wsL.columns.forEach((c, i) => { c.width = [12, 22, 22, 46, 24][i] ?? (i === 15 ? 80 : 16) })
+        wsL.views = [{ state: 'frozen', ySplit: 1 }]
+      }
     }
 
     const buf = await wb.xlsx.writeBuffer()
@@ -1293,19 +1323,17 @@ function PortefeuilleBlgSageContent() {
                   Écart de date de livraison uniquement
                 </label>
               )}
-              {domaine === 'VENTE' && (
-                <select
-                  style={s.input}
-                  value={ecartFiltre}
-                  onChange={(e) => setEcartFiltre(e.target.value as EcartFiltre)}
-                  title="Ne garder que les commandes dont la valeur BLG ↔ SAGE diffère pour cette cause"
-                >
-                  <option value="">Écart de valeur : tous</option>
-                  {[...ECART_ORDRE, ...CAUSE_ORDRE].map((e) => (
-                    <option key={e} value={e}>Écart : {ECARTS[e].label}</option>
-                  ))}
-                </select>
-              )}
+              <select
+                style={s.input}
+                value={ecartFiltre}
+                onChange={(e) => setEcartFiltre(e.target.value as EcartFiltre)}
+                title="Ne garder que les commandes dont la valeur BLG ↔ SAGE diffère pour cette cause"
+              >
+                <option value="">Écart de valeur : tous</option>
+                {(domaine === 'ACHAT' ? CAUSES_ACHAT : [...ECART_ORDRE, ...CAUSE_ORDRE]).map((e) => (
+                  <option key={e} value={e}>Écart : {ECARTS[e].label}</option>
+                ))}
+              </select>
             </div>
           </div>
           <div style={{ ...s.scroll, maxHeight: '70vh', overflowY: 'auto' }}>
@@ -1345,7 +1373,8 @@ function PortefeuilleBlgSageContent() {
                 {filtered.slice(0, limit).map((r) => {
                   const v = VERDICTS[r.verdict]
                   const ouverte = ouvertes.has(r.reference)
-                  const peutDetailler = domaine === 'VENTE' && r.statut_code !== 'SANS_CDC'
+                  const peutDetailler = domaine === 'VENTE' ? r.statut_code !== 'SANS_CDC' : r.situation_code === 'A_RECEVOIR' || num(r.blg_nb_lignes_a_livrer) > 0
+                  const lignesEcart = domaine === 'ACHAT' && causesDe(r).length > 0 ? r.lignes_ecart ?? [] : []
                   return (
                     <React.Fragment key={r.reference}>
                     <tr>
@@ -1363,9 +1392,9 @@ function PortefeuilleBlgSageContent() {
                             type="button"
                             onClick={() => toggleLignes(r.reference)}
                             style={{ ...s.btn, padding: '2px 8px', fontSize: 11, marginTop: 4 }}
-                            title="Détail des lignes : valeurs en cours et dates de livraison souhaitées SAGE / BLG"
+                            title={domaine === 'ACHAT' ? 'Toutes les lignes de la CDF, SAGE et BLG' : 'Détail des lignes : valeurs en cours et dates de livraison souhaitées SAGE / BLG'}
                           >
-                            {ouverte ? '▾' : '▸'} Lignes
+                            {ouverte ? '▾' : '▸'} {domaine === 'ACHAT' ? 'Toutes les lignes' : 'Lignes'}
                           </button>
                         )}
                       </td>
@@ -1432,11 +1461,24 @@ function PortefeuilleBlgSageContent() {
                         {r.facture_recente && <span style={{ ...s.small, color: tc('#8FC7DA') }}>{domaine === 'ACHAT' ? 'FAF récente' : 'récente : synchro BLG ?'}</span>}
                       </td>
                     </tr>
+                    {lignesEcart.length > 0 && !ouverte && (
+                      <tr>
+                        <td colSpan={14} style={{ ...s.td, background: tc('rgba(255,255,255,0.03)'), padding: '10px 16px 14px 28px' }}>
+                          <LignesAchats lignes={lignesEcart} />
+                        </td>
+                      </tr>
+                    )}
                     {ouverte && peutDetailler && (
                       <tr>
-                        <td colSpan={15} style={{ ...s.td, background: tc('rgba(255,255,255,0.03)'), padding: '10px 16px 14px 28px' }}>
-                          <LignesValeurs etat={lignesParCdc[r.reference]} />
-                          <LignesDates etat={lignesParCdc[r.reference]} />
+                        <td colSpan={domaine === 'VENTE' ? 15 : 14} style={{ ...s.td, background: tc('rgba(255,255,255,0.03)'), padding: '10px 16px 14px 28px' }}>
+                          {domaine === 'ACHAT' ? (
+                            <LignesAchats lignes={lignesParCdc[r.reference]?.achats ?? []} toutes chargement={lignesParCdc[r.reference]?.loading ?? true} erreur={lignesParCdc[r.reference]?.error} />
+                          ) : (
+                            <>
+                              <LignesValeurs etat={lignesParCdc[r.reference]} />
+                              <LignesDates etat={lignesParCdc[r.reference]} />
+                            </>
+                          )}
                         </td>
                       </tr>
                     )}
@@ -1540,6 +1582,7 @@ function CelluleValeur({ r, achat }: { r: ListeRow; achat: boolean }) {
     `Reste à recevoir BLG ${nfEur2.format(num(r.blg_reste_facturer_ht))}`,
     `Reste à recevoir SAGE ${nfEur2.format(valeurSage)}`,
     `Écart ${nfEurSigne.format(ecart)}`,
+    ...causes.map((c) => `${ECARTS[c.code].label} ${nfEurSigne.format(c.montant)}${c.articles.length ? ` : ${c.articles.join(', ')}` : ''}`),
   ].join('\n') : [
     `Reste à facturer BLG ${nfEur2.format(num(r.blg_reste_facturer_ht))} (dont frais / régul ${nfEur2.format(num(r.blg_frais_ht))}), hors DEEE ${nfEur2.format(num(r.blg_deee_ht))}`,
     `En cours SAGE ${nfEur2.format(num(r.sage_montant_en_cours))} (dont frais / régul ${nfEur2.format(num(r.sage_frais_ht))})`,
@@ -1554,7 +1597,7 @@ function CelluleValeur({ r, achat }: { r: ListeRow; achat: boolean }) {
       </span>
       <span style={s.small}>B {nfEur2.format(num(r.blg_reste_facturer_ht))}</span>
       <span style={s.small}>S {nfEur2.format(valeurSage)}</span>
-      {enEcart && !achat && (
+      {enEcart && (
         <span style={{ ...s.small, color: tc(VERDICTS.ECART_VALEUR.color) }}>
           {causes.map((c) => `${ECARTS[c.code].court} ${nfEurSigne0.format(c.montant)}`).join(' · ')}
         </span>
