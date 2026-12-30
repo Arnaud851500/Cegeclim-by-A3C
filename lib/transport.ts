@@ -906,7 +906,7 @@ export async function exporterPdf(t: TourneeExport, fiches: Record<string, Fiche
       `${a.client_nom || ''}\n${a.numero_client || ''}`,
       `${a.adresse || ''}${a.adresse_differente ? '\n(adresse différente du client)' : ''}`,
       `${a.contact_nom || ''}\n${a.contact_tel || ''}`,
-      estEnlevement(a) ? '' : `${nb(a.palettes, 2)} pal. · ${nb(a.metrage, 2)} m\n${nb(a.poids_kg)} kg · ${nb(a.volume_m3, 2)} m³${a.dimensionnement ? `\n${a.dimensionnement}` : ''}${a.enlevement_libelle ? `\nChargé à ${a.enlevement_libelle}` : ''}`,
+      estEnlevement(a) ? '' : `${nb(a.palettes, 2)} pal. · ${nb(a.poids_kg)} kg${a.dimensionnement ? `\n${a.dimensionnement}` : ''}${a.enlevement_libelle ? `\nChargé à ${a.enlevement_libelle}` : ''}`,
       a.consigne_livraison || '',
       fmtDate(a.date_demandee),
       rdvTexte(a),
