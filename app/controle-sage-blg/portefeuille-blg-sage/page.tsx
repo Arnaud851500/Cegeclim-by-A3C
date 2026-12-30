@@ -72,6 +72,8 @@
 //   SAGE / BLG, cause (quantité, prix, manquant, en trop), constat, détail des lignes y compris archivées dans
 //   BLG ; onglet « Lignes en écart » dans l'export. Article non géré en stock (suivi SAGE « Aucun ») : reste à
 //   recevoir = quantité non facturée. Migration 20261230c_portefeuille_achats_lignes_en_ecart.sql.
+// 30/12/2026 : onglet « Alertes de valeur » (?vue=alertes, AlertesPhoto.tsx) : photo de Sage et alertes quand un prix,
+//   une remise ou une quantité change dans BLG. Migration 20261230d_photo_sage_alertes_blg.sql.
 // URL : ?statut=S43&situation=FACTUREE&verdict=A_CORRIGER&agence=PAU
 // ============================================================================
 
@@ -81,6 +83,7 @@ import ExcelJS from 'exceljs'
 import { supabase } from '@/lib/supabaseClient'
 import { themed, tc } from '@/lib/theme'
 import SyntheseDirection, { lignesSynthese, type SynthesePortefeuilles, type SyntheseStock, type SyntheseCible } from './SyntheseDirection'
+import AlertesPhoto from './AlertesPhoto'
 import CorrectionsBlg from './CorrectionsBlg'
 import LignesAchats, { constatAchat, type LigneAchat } from './LignesAchats'
 import DeeeCommande from './DeeeCommande'
@@ -429,7 +432,7 @@ function PortefeuilleBlgSageContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
 
-  const [vue, setVue] = useState<'portefeuille' | 'corrections' | 'deee'>(() => { const v = searchParams.get('vue'); return v === 'corrections' || v === 'deee' ? v : 'portefeuille' })
+  const [vue, setVue] = useState<'portefeuille' | 'corrections' | 'deee' | 'alertes'>(() => { const v = searchParams.get('vue'); return v === 'corrections' || v === 'deee' || v === 'alertes' ? v : 'portefeuille' })
   const [cdcDeee, setCdcDeee] = useState(searchParams.get('cdc') || '')
   const [domaine, setDomaine] = useState<Domaine>(searchParams.get('domaine') === 'achat' ? 'ACHAT' : 'VENTE')
   const SITUATIONS = domaine === 'ACHAT' ? SITUATIONS_ACHAT : SITUATIONS_VENTE
@@ -980,18 +983,18 @@ function PortefeuilleBlgSageContent() {
 
   const onglets = (
     <div style={{ ...s.seg, marginBottom: 16 }}>
-      {([['portefeuille', 'Portefeuille'], ['corrections', 'Corrections à faire'], ['deee', 'DEEE par commande']] as ['portefeuille' | 'corrections' | 'deee', string][]).map(([k, l]) => (
+      {([['portefeuille', 'Portefeuille'], ['alertes', 'Alertes de valeur'], ['corrections', 'Corrections à faire'], ['deee', 'DEEE par commande']] as ['portefeuille' | 'corrections' | 'deee' | 'alertes', string][]).map(([k, l]) => (
         <button key={k} type="button" aria-pressed={vue === k} style={{ ...(vue === k ? s.segBtnOn : s.segBtn), fontSize: 15, padding: '10px 18px' }} onClick={() => setVue(k)}>{l}</button>
       ))}
     </div>
   )
 
-  if (vue === 'corrections' || vue === 'deee') {
+  if (vue !== 'portefeuille') {
     return (
       <div style={s.page}>
         <h1 style={{ ...s.title, marginBottom: 14 }}>Portefeuille BLG ↔ SAGE</h1>
         {onglets}
-        {vue === 'deee' ? <DeeeCommande initiale={cdcDeee} onChercher={setCdcDeee} /> : <CorrectionsBlg />}
+        {vue === 'deee' ? <DeeeCommande initiale={cdcDeee} onChercher={setCdcDeee} /> : vue === 'alertes' ? <AlertesPhoto /> : <CorrectionsBlg />}
       </div>
     )
   }
