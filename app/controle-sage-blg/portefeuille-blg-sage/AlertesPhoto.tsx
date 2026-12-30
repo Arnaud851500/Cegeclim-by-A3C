@@ -57,7 +57,7 @@ const nb = (v: number | null) => (v == null ? '—' : Number(v).toLocaleString('
 const valeur = (a: Alerte, v: number | null) => (a.controle === 'QUANTITE' ? nb(v) : eur(v))
 const somme = (l: Alerte[]) => l.reduce((t, a) => t + num(a.impact), 0)
 const etatDe = (a: Alerte): Etat => (a.resolu_le ? 'resolues' : a.suivi === 'normal' ? 'normales' : 'ouvertes')
-const lien = (a: Alerte) => (a.objet === 'ARTICLE' ? null : lienBlg({ piece: a.piece, document_id: a.document_id } as Correction))
+const lien = (a: Alerte) => (a.objet === 'ARTICLE' ? null : lienBlg({ theme: a.objet === 'ACHAT' ? 'ACHATS' : 'VENTES', document_id: a.document_id } as Correction))
 
 export default function AlertesPhoto() {
   const [data, setData] = useState<Reponse | null>(null)
