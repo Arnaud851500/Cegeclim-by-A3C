@@ -48,11 +48,15 @@
  *   défaut ; tag lu dans le commentaire interne tant que BLG ne synchronise pas les
  *   tags des BL ; pavés calculés sur les BL cochés ; PDF avec une fiche signée par BL.
  *
+ *   Onglet « Contraintes de livraison » : téléphone, horaires et accès par client,
+ *   ajoutés à la consigne de livraison de ses BL (liste, tournée, PDF, Excel, portail).
+ *
  * SQL : supabase/migrations/20261203_organisation_transport.sql,
  *       supabase/migrations/20261221_transport_tags_departs.sql,
  *       supabase/migrations/20261223_transport_detail_bl.sql,
  *       supabase/migrations/20261223b_transport_dates_planifiees.sql,
- *       supabase/migrations/20261230a_transport_multi_depots_fiches_bl.sql
+ *       supabase/migrations/20261230a_transport_multi_depots_fiches_bl.sql,
+ *       supabase/migrations/20261230b_transport_contraintes_livraison.sql
  */
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -60,19 +64,20 @@ import dynamic from 'next/dynamic'
 import { supabase } from '@/lib/supabaseClient'
 import {
   BlTransport, GroupePlan, LatLng, ParamsTransport, PARAMS_DEFAUT, RegroupementCle, STATUTS_TOURNEE, TourneeExport, TourneePlan, ArretPlan,
-  alertesTournee, chargement, cleGroupe, evaluer, exporterExcel, exporterPdf, fmtDate, fmtDuree, fmtHeure, fmtNb, isoJour, lireCommentaire,
+  alertesTournee, chargement, cleGroupe, evaluer, exporterExcel, exporterPdf, consigneDuBl, contraintesDuBl, fmtDate, fmtDuree, fmtHeure, fmtNb, indexerContraintes, isoJour, lireCommentaire,
   choisirSortie, ordonner, prixAffretement, proposerGroupe, round, scoresSortie,
-  coutTournee, departDirect, departRelais, livraisons, memeLieu, ordreValide, tagDepart, tagDuCommentaire, type Depart, type DepotBlg, type DepotGeo, type FicheBl, type TagDepartRow, type SaisieRdv,
+  coutTournee, departDirect, departRelais, livraisons, memeLieu, ordreValide, tagDepart, tagDuCommentaire, type Contrainte, type Depart, type DepotBlg, type DepotGeo, type FicheBl, type TagDepartRow, type SaisieRdv,
 } from '@/lib/transport'
 
 /** Tags proposés pour la saisie manuelle (21/12/2026) ; les tags paramétrés s'y ajoutent. */
 const TAGS_TRANSPORT = ['GTA', 'GTB', 'GEZE']
 import DetailBl, { lienBlProd } from '@/components/transport/DetailBl'
+import OngletContraintes from '@/components/transport/OngletContraintes'
 import type { CoucheCarte } from '@/components/transport/CarteTournees'
 
 const Carte = dynamic(() => import('@/components/transport/CarteTournees'), { ssr: false, loading: () => <div className="h-[420px] rounded-lg bg-[#EDEAE1]" /> })
 
-type Onglet = 'bl' | 'propositions' | 'validees' | 'reglages'
+type Onglet = 'bl' | 'propositions' | 'validees' | 'contraintes' | 'reglages'
 type Meta = { synchro_blg: string | null; tags_bl_synchronises: boolean }
 type ParamRow = { cle: keyof ParamsTransport; valeur: number; libelle: string; unite: string | null; ordre: number }
 type StatutRow = { status_fk: number; libelle: string; a_organiser: boolean; couleur: string | null; cle?: string | null }
@@ -228,6 +233,7 @@ function OrganisationTransport() {
   const [statuts, setStatuts] = useState<StatutRow[]>([])
   const [depots, setDepots] = useState<DepotBlg[]>([])
   const [transporteurs, setTransporteurs] = useState<Transporteur[]>([])
+  const [contraintes, setContraintes] = useState<Contrainte[]>([])
   const [peutOrganiser, setPeutOrganiser] = useState<boolean | null>(null)
 
   // Chargement BLG
@@ -323,6 +329,17 @@ function OrganisationTransport() {
     else setPeutOrganiser(droit.data === true)
   }, [])
 
+  const chargerContraintes = useCallback(async () => {
+    const lignes: Contrainte[] = []
+    for (let de = 0; ; de += 1000) {
+      const { data, error } = await supabase.from('transport_contraintes').select('*').order('lieu').order('id').range(de, de + 999)
+      if (error) { setErreur(`Contraintes de livraison : ${error.message}`); return }
+      lignes.push(...((data || []) as Contrainte[]))
+      if ((data || []).length < 1000) break
+    }
+    setContraintes(lignes)
+  }, [])
+
   const chargerBl = useCallback(async () => {
     setChargementEnCours(true)
     setErreur(null)
@@ -359,9 +376,12 @@ function OrganisationTransport() {
 
   useEffect(() => { void chargerReferentiels() }, [chargerReferentiels])
   useEffect(() => { void chargerBl() }, [chargerBl])
+  useEffect(() => { void chargerContraintes() }, [chargerContraintes])
   useEffect(() => { if (onglet === 'validees') void chargerValidees() }, [onglet, chargerValidees])
 
   const tagsTransport = useMemo(() => Array.from(new Set([...TAGS_TRANSPORT, ...departs.map((d) => d.tag)])), [departs])
+
+  const indexContraintes = useMemo(() => indexerContraintes(contraintes), [contraintes])
 
   // Saisies du compagnon : le tag remplace les tags BLG, la date planifiée remplace celle de BLG.
   const rows = useMemo(() => rowsBlg.map((r): BlTransport => {
@@ -371,11 +391,12 @@ function OrganisationTransport() {
     return {
       ...r,
       ...(m ? { tags: [m], tags_blg: r.tags, tag_manuel: m } : c ? { tags: [c, ...r.tags.filter((t) => t !== c)], tag_commentaire: c } : {}),
+      contrainte: contraintesDuBl(r, indexContraintes),
       date_planifiee: d || r.date_livraison_prevue_bl?.slice(0, 10) || null,
       date_planifiee_saisie: !!d,
       date_demandee: (r.date_ligne_requise || r.date_cdc_requise || r.date_forcee)?.slice(0, 10) || null,
     }
-  }), [rowsBlg, tagsManuels, datesManuelles, departs, tagsTransport])
+  }), [rowsBlg, tagsManuels, datesManuelles, departs, tagsTransport, indexContraintes])
 
   // -------------------------------------------------------------- Filtres
   const rowsGeo = useMemo(() => rows.map((r) => {
@@ -416,7 +437,7 @@ function OrganisationTransport() {
       if (livDu && (!dateFiltre || dateFiltre < livDu)) return false
       if (livAu && (!dateFiltre || dateFiltre > livAu)) return false
       if (s) {
-        const txt = [r.bl_reference, r.cdc_refs, r.numero_client, r.client_nom, r.adresse, r.ville, r.code_postal, r.contact_nom, r.commentaire_interne, r.tournee_code, r.depot_libelle].join(' ').toLowerCase()
+        const txt = [r.bl_reference, r.cdc_refs, r.numero_client, r.client_nom, r.adresse, r.ville, r.code_postal, r.contact_nom, r.commentaire_interne, r.contrainte, r.tournee_code, r.depot_libelle].join(' ').toLowerCase()
         if (!txt.includes(s)) return false
       }
       return true
@@ -951,7 +972,7 @@ function OrganisationTransport() {
       { h: 'Adresse différente du client', f: (r) => (r.adresse_differente ? 'Oui' : 'Non') }, { h: 'Poids (kg)', f: (r) => Number(r.poids_kg) }, { h: 'Volume (m³)', f: (r) => Number(r.volume_m3) },
       { h: 'Palettes', f: (r) => chargement(r, params).palettes }, { h: 'Métrage plancher (m)', f: (r) => chargement(r, params).metrage }, { h: 'Nb lignes', f: (r) => r.nb_lignes },
       { h: 'CDC', f: (r) => r.cdc_refs }, { h: 'Tags', f: (r) => (r.tags || []).join(', ') }, { h: 'Contact', f: (r) => r.contact_nom }, { h: 'Téléphone', f: (r) => r.contact_tel },
-      { h: 'Consigne de livraison', f: (r) => lireCommentaire(r.commentaire_interne).consigne, w: 34 }, { h: 'Dimensionnement palettes', f: (r) => lireCommentaire(r.commentaire_interne).dimensionnement, w: 26 },
+      { h: 'Consigne de livraison', f: (r) => consigneDuBl(r), w: 34 }, { h: 'Dimensionnement palettes', f: (r) => lireCommentaire(r.commentaire_interne).dimensionnement, w: 26 },
       { h: 'Tournée', f: (r) => r.tournee_code }, { h: 'RDV', f: (r) => (r.rdv_date ? `${fmtDate(r.rdv_date)} ${fmtHeure(r.rdv_heure_debut)}` : '') },
     ]
     ws.addRow(cols.map((c) => c.h)).font = { bold: true }
@@ -1024,6 +1045,7 @@ function OrganisationTransport() {
           {ongletBtn('bl', 'BL à organiser', filtres.length)}
           {ongletBtn('propositions', 'Propositions de tournées', groupes.reduce((s, g) => s + g.tournees.length, 0))}
           {ongletBtn('validees', 'Tournées validées')}
+          {ongletBtn('contraintes', 'Contraintes de livraison', contraintes.length)}
           {ongletBtn('reglages', 'Réglages & transporteurs')}
         </div>
       </div>
@@ -1200,7 +1222,10 @@ function OrganisationTransport() {
                         <div className="text-[#6B6656]">{r.code_postal} {r.ville} {r.adresse_differente && <Badge bg="#F6DCD0" fg="#8B3A1C" title="Adresse de livraison différente de l’adresse principale du client">≠ adresse client</Badge>}</div>
                       </td>
                       <td className="max-w-[160px] px-2 py-1 text-[#5E5A44]">{lu.dimensionnement}</td>
-                      <td className="max-w-[220px] px-2 py-1">{lu.consigne}</td>
+                      <td className="max-w-[260px] px-2 py-1">
+                        {lu.consigne}
+                        {r.contrainte && <div className="min-w-[230px] text-[#8B3A1C]" title="Contrainte de livraison du client (onglet « Contraintes de livraison »)">⚑ {r.contrainte}</div>}
+                      </td>
                       <td className={`whitespace-nowrap px-2 py-1 text-right ${ch.source === 'declare' ? 'font-semibold' : 'text-[#8A8474]'}`} title={ch.source === 'declare' ? 'Lu dans le commentaire interne' : 'Aucune palette dans le commentaire interne : estimation volume / poids'}>{ch.source === 'declare' ? '' : '≈ '}{fmtNb(ch.palettes, ch.palettes % 1 ? 2 : 0)}</td>
                       <td className={`whitespace-nowrap px-2 py-1 text-right ${ch.source === 'declare' ? 'font-semibold' : 'text-[#8A8474]'}`} title={ch.source === 'declare' ? 'Surface des palettes du commentaire / largeur utile du porteur' : 'Estimation volume / poids'}>{ch.source === 'declare' ? '' : '≈ '}{fmtNb(ch.metrage, 2)} m</td>
                       <td className="px-2 py-1 text-right">{r.nb_lignes}</td>
@@ -1422,6 +1447,9 @@ function OrganisationTransport() {
           })}
         </section>
       )}
+
+      {/* ======================================================== Contraintes */}
+      {onglet === 'contraintes' && <OngletContraintes lignes={contraintes} recharger={chargerContraintes} setErreur={setErreur} setMessage={setMessage} />}
 
       {/* ======================================================== Réglages */}
       {onglet === 'reglages' && (

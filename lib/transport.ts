@@ -71,6 +71,8 @@ export type BlTransport = {
   contact_tel: string | null
   commentaire_interne: string | null
   commentaire_public: string | null
+  /** 30/12/2026 : contraintes de livraison du client, ajoutées à la consigne (voir contraintesDuBl). */
+  contrainte?: string
   emetteur: string | null
   tournee_code: string | null
   tournee_id: string | null
@@ -240,6 +242,67 @@ export function lireCommentaire(texte: string | null | undefined): CommentaireLu
   return { consigne: consignes.join(' / '), dimensionnement, palettes: lirePalettes(dimensionnement) }
 }
 
+// --------------------------------------- Contraintes de livraison ----
+export type Contrainte = {
+  id: number
+  lieu: string
+  adresse: string | null
+  code_postal: string | null
+  ville: string | null
+  info: string
+  numero_client: string | null
+  client_nom: string | null
+  rapprochement: 'auto' | 'manuel' | 'a_verifier' | 'aucun'
+  candidats: { numero: string; nom: string; ville: string | null; score: number; motifs: string[] }[]
+  actif: boolean
+  source: string
+  maj_par: string | null
+  maj_le: string
+}
+
+const normaliser = (t: string | null | undefined) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim()
+const MOTS_VOIE = /^(RUE|RTE|ROUTE|AV|AVE|AVENUE|CHE|CHEM|CHEMIN|IMP|IMPASSE|ALLEES?|ZONE|ZA|ZI|ZAC|LIEU|DIT|PLACE|BD|BOULEVARD|DE|DU|DES|LA|LE|LES|ET|EN|AU|AUX|BIS|TER|FRANCE|.|\d+)$/
+
+/** Même numéro (ou aucun) et au moins un mot significatif de la rue en commun. */
+function memeRue(a: string | null | undefined, b: string | null | undefined) {
+  const x = normaliser(a), y = normaliser(b)
+  const nx = x.match(/\d+/)?.[0], ny = y.match(/\d+/)?.[0]
+  if (nx && nx !== ny) return false
+  const mots = new Set(y.split(' '))
+  return x.split(' ').some((m) => !!m && !MOTS_VOIE.test(m) && mots.has(m))
+}
+
+/** Contraintes actives, rangées par n° de client. */
+export function indexerContraintes(liste: Contrainte[]): Map<string, Contrainte[]> {
+  const m = new Map<string, Contrainte[]>()
+  liste.forEach((c) => { if (c.actif && c.numero_client) m.set(c.numero_client, [...(m.get(c.numero_client) || []), c]) })
+  return m
+}
+
+/**
+ * Contraintes de livraison du client d'un BL. Un client peut avoir plusieurs lieux :
+ *   - le lieu livré est connu (même code postal et même rue) : son info, seule ;
+ *   - sinon les lieux du même code postal, à défaut tous ceux du client, précédés du
+ *     nom et de l'adresse : un code de portail ne doit pas passer pour celui du chantier.
+ */
+export function contraintesDuBl(bl: Pick<BlTransport, 'numero_client' | 'code_postal' | 'adresse' | 'adresse_rue'>, index: Map<string, Contrainte[]>): string {
+  const liste = index.get(String(bl.numero_client || '').toUpperCase()) || []
+  const memeCp = liste.filter((c) => c.code_postal && c.code_postal === bl.code_postal)
+  const surPlace = memeCp.filter((c) => memeRue(c.adresse, bl.adresse) || memeRue(c.adresse, bl.adresse_rue))
+  const textes = surPlace.length
+    ? surPlace.map((c) => c.info)
+    : (memeCp.length ? memeCp : liste).map((c) => `[${[c.lieu, c.adresse, [c.code_postal, c.ville].filter(Boolean).join(' ')].filter(Boolean).join(', ')}] ${c.info}`)
+  return Array.from(new Set(textes)).join(' / ')
+}
+
+/** Consigne complète d'un BL : commentaire interne puis contraintes du client, sans répétition. */
+export function consigneDuBl(bl: Pick<BlTransport, 'commentaire_interne' | 'contrainte'>): string {
+  const { consigne } = lireCommentaire(bl.commentaire_interne)
+  const c = bl.contrainte || ''
+  if (!c || normaliser(consigne).includes(normaliser(c))) return consigne
+  return [consigne, c].filter(Boolean).join(' / ')
+}
+
 /** « 2 palettes de 120x80 h 150 + 1 pal 120x100 » → [{2,120,80,150},{1,120,100,null}] */
 export function lirePalettes(texte: string): PaletteDeclaree[] {
   const res: PaletteDeclaree[] = []
@@ -405,7 +468,7 @@ export function versArret(bl: BlTransport, p: ParamsTransport, depart: Depart, d
     palettes: ch.palettes,
     metrage: ch.metrage,
     source_metrage: ch.source,
-    consigne: lu.consigne,
+    consigne: consigneDuBl(bl),
     dimensionnement: lu.dimensionnement,
     depot,
     origine: depot ? depot.pt : depart.fms,

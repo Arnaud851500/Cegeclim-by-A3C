@@ -121,9 +121,10 @@ export default function DetailBl({ bl, params, onClose }: { bl: BlTransport; par
           </div>
         </div>
 
-        {(lu.consigne || lu.dimensionnement || bl.commentaire_public) && (
+        {(lu.consigne || bl.contrainte || lu.dimensionnement || bl.commentaire_public) && (
           <div className="mt-3 space-y-1 whitespace-pre-line rounded bg-[#FAF9F5] p-2">
             {lu.consigne && <div><b>Consigne de livraison :</b> {lu.consigne}</div>}
+            {bl.contrainte && <div><b>Contrainte de livraison (client) :</b> {bl.contrainte}</div>}
             {lu.dimensionnement && <div><b>Dimensionnement palettes :</b> {lu.dimensionnement}</div>}
             {bl.commentaire_public && <div><b>Commentaire du BL :</b> {bl.commentaire_public}</div>}
           </div>
