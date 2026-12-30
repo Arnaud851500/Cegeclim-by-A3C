@@ -12,12 +12,18 @@
  * - une ligne par agence avec voyant rouge / orange / vert, raisons du voyant
  *   et météo saisie par l'équipe projet (un clic, commentaire d'une ligne).
  *
+ * - vue par objet, toutes agences, et mouchard des BL FMS (29/12/2026) : VueParObjet.tsx.
+ * - activité par utilisateur (27/12/2026) : agence → utilisateur → détail (ActiviteUtilisateurs.tsx).
+ *
  * Données : lib/demarrageBlg.ts, migration 20261204d_demarrage_blg_monitoring.sql.
+ * Activité par utilisateur : migration 20261227c_demarrage_activite_utilisateurs.sql.
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type React from 'react'
 import Link from 'next/link'
+import ActiviteUtilisateurs from './ActiviteUtilisateurs'
+import VueParObjet from './VueParObjet'
 import {
   AGENCE_ENTREPRISE,
   METEOS,
@@ -275,6 +281,10 @@ export default function DemarrageMonitoringPage() {
                 </table>
               </div>
             </section>
+
+            <VueParObjet jour={donnees.jour} />
+
+            <ActiviteUtilisateurs jour={donnees.jour} />
 
             <section className="grid gap-3 text-xs text-[#5B5A55] md:grid-cols-2">
               <div className={`${carte} p-4`}>

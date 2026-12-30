@@ -893,7 +893,7 @@ function ControleTransferts() {
                                   récept. {fmtDate(l.prochaine_reception, false)} : {nf0.format(num(l.prochaine_reception_qte))}
                                 </span>
                               ) : (
-                                <span style={s.small}>aucune CDF</span>
+                                <span style={s.small}>{l.cdf_fms_total > 0 ? `CDF ${nf0.format(l.cdf_fms_total)}, date inconnue` : 'aucune CDF'}</span>
                               )}
                             </td>
                             <td style={s.tdNum}>

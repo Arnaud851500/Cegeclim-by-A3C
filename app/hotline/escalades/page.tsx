@@ -313,7 +313,7 @@ export default function HotlineEscalades() {
                       )}
                     </td>
                     <td className="whitespace-nowrap px-3 py-2 text-right">
-                      <Link href={`/hotline?ticket=${t.id}`} className="rounded-md bg-[#B4761A] px-2.5 py-1 text-[12px] font-semibold text-white hover:bg-[#9A6414]">
+                      <Link href={`/hotline?ticket=${t.id}&prise=1`} className="rounded-md bg-[#B4761A] px-2.5 py-1 text-[12px] font-semibold text-white hover:bg-[#9A6414]">
                         Prendre en charge
                       </Link>
                       <Link href={`/hotline/tickets?id=${t.id}`} className="ml-2 text-[12px] font-semibold text-slate-500 underline">

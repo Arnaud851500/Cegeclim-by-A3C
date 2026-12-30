@@ -2788,7 +2788,9 @@ export default function PortefeuilleLivraisonPage() {
                         {couvNonServable ? (
                           doc.couv_date_couverture_doc
                             ? <span className="text-orange-800">{formatDate(doc.couv_date_couverture_doc)}{doc.couv_retard_max_jours !== null ? ` (+${doc.couv_retard_max_jours} j)` : ''}</span>
-                            : <span className="font-semibold text-rose-700">Aucune réception</span>
+                            : doc.couv_nb_tardive > 0
+                              ? <span className="font-semibold text-amber-800" title="Commande fournisseur sans date de réception dans BLG">Date inconnue</span>
+                              : <span className="font-semibold text-rose-700">Aucune réception</span>
                         ) : '—'}
                       </td>
                     </>
@@ -2922,7 +2924,9 @@ export default function PortefeuilleLivraisonPage() {
                                 ? <span className="text-orange-800">{formatDate(ligne.couv_date_couverture)}{ligne.couv_retard_jours !== null ? ` (+${ligne.couv_retard_jours} j)` : ''}</span>
                                 : ligne.couv_arret_appro
                                   ? <span className="font-semibold text-violet-800" title={ARRET_APPRO_TITLE}>Jamais — pas de réappro</span>
-                                  : <span className="font-semibold text-rose-700">Aucune réception connue</span>)
+                                  : ligne.couv_statut === 'RECEPTION_TARDIVE'
+                                    ? <span className="font-semibold text-amber-800" title="Commande fournisseur sans date de réception dans BLG">Commandé, date inconnue</span>
+                                    : <span className="font-semibold text-rose-700">Aucune réception connue</span>)
                               : ligne.couv_statut === 'COUVERT_PAR_RECEPTION' && ligne.couv_date_couverture
                                 ? <span className="text-sky-800">{formatDate(ligne.couv_date_couverture)}</span>
                                 : ligne.couv_statut === 'A_COUVRIR_PAR_APPRO'
@@ -3114,6 +3118,8 @@ export default function PortefeuilleLivraisonPage() {
                                   ? <span className="text-orange-800">{formatDate(ligne.couv_date_couverture)}{ligne.couv_retard_jours !== null ? ` (+${ligne.couv_retard_jours} j)` : ''}</span>
                                   : ligne.couv_arret_appro
                                     ? <span className="font-semibold text-violet-800">Jamais — pas de réappro</span>
+                                    : ligne.couv_statut === 'RECEPTION_TARDIVE'
+                                    ? <span className="font-semibold text-amber-800" title="Commande fournisseur sans date de réception dans BLG">Commandé, date inconnue</span>
                                     : <span className="font-semibold text-rose-700">Aucune réception connue</span>)
                                 : ligne.couv_statut === 'COUVERT_PAR_RECEPTION' && ligne.couv_date_couverture
                                   ? <span className="text-sky-800">{formatDate(ligne.couv_date_couverture)}</span>

@@ -16,6 +16,8 @@
 //        21/12/2026 : recherche internet (web_search / web_fetch, exécutés par
 //        l'API Claude) pour les questions de marché ; sources citées sous la
 //        réponse. Coupure possible : variable ASSISTANT_WEB=0 sur Vercel.
+//        28/12/2026 : captures d'écran jointes à la question (lib/assistant/captures.ts),
+//        gardées avec la conversation et relues aux questions suivantes.
 //        24/12/2026 : consignes système figées pendant toute la question.
 //
 // Sécurité : jeton de session Supabase (Authorization: Bearer, contrôlé aussi
@@ -28,6 +30,8 @@ import Anthropic from '@anthropic-ai/sdk'
 import { supabaseAdmin } from '@/lib/supabaseAdmin'
 import { peutUtiliserAssistant } from '@/lib/assistant/acces'
 import { journaliserIA } from '@/lib/ai/usage'
+import { lireCaptures, blocsCaptures, enregistrerCaptures, tracesCaptures, relireCapture, liensCaptures, CONSIGNES_CAPTURES, type TraceCapture } from '@/lib/assistant/captures'
+import { CAPTURES_MAX } from '@/lib/assistant/capturesCommun'
 import { OUTILS, executerOutil, promptSysteme, sommaireMemoire, synchroniserMemoire, schemaTablesCles, outilsWeb, listeSources, COUT_RECHERCHE_WEB, type ResultatOutil, type SourceWeb } from '@/lib/assistant/serveur'
 
 export const runtime = 'nodejs'
@@ -50,7 +54,7 @@ const TARIFS: Record<string, [number, number, number, number]> = {
 const TOURS_OUTILS_MAX = 14
 const HISTORIQUE_MAX = 24 // messages précédents renvoyés au modèle
 
-type MessageClient = { role: 'user' | 'assistant'; contenu: string }
+type MessageClient = { role: 'user' | 'assistant'; contenu: string; captures?: TraceCapture[] }
 
 async function emailDepuisJeton(req: NextRequest) {
   const auth = req.headers.get('authorization') || ''
@@ -96,7 +100,16 @@ export async function GET(req: NextRequest) {
       .eq('conversation_id', conversationId)
       .eq('assistant_conversations.email', c.email)
       .order('id')
-    messages = (data || []).map((m) => ({ role: m.role, contenu: m.contenu, outils: m.outils }))
+    const liens = await liensCaptures(supabaseAdmin, (data || []).flatMap((m) => tracesCaptures(m.outils)))
+    messages = (data || []).map((m) => {
+      const traces = tracesCaptures(m.outils)
+      return {
+        role: m.role,
+        contenu: m.contenu,
+        outils: traces.length ? [] : m.outils,
+        captures: traces.map((t) => liens.get(t.chemin)).filter(Boolean),
+      }
+    })
   }
   return NextResponse.json({
     configure: Boolean(process.env.ANTHROPIC_API_KEY),
@@ -122,13 +135,17 @@ export async function POST(req: NextRequest) {
     )
   }
 
-  const corps = (await req.json().catch(() => null)) as { question?: string; historique?: MessageClient[]; conversation_id?: string | null; mode?: string; oral?: boolean } | null
+  const corps = (await req.json().catch(() => null)) as { question?: string; historique?: MessageClient[]; conversation_id?: string | null; mode?: string; oral?: boolean; captures?: unknown } | null
   const modele = corps?.mode === 'approfondi' ? MODELE : corps?.mode === 'rapide' ? MODELE_RAPIDE : MODELE_LEGER
   const leger = modele === MODELE_LEGER
-  const question = String(corps?.question || '').trim().slice(0, 20000)
+  const lues = lireCaptures(corps?.captures)
+  if ('erreur' in lues) return NextResponse.json({ error: lues.erreur }, { status: 400 })
+  const captures = lues.captures
+  const question = String(corps?.question || '').trim().slice(0, 20000) || (captures.length ? 'Explique-moi cette capture d’écran.' : '')
   if (!question) return NextResponse.json({ error: 'Question vide.' }, { status: 400 })
   const historique = (Array.isArray(corps?.historique) ? corps!.historique : [])
     .filter((m) => (m.role === 'user' || m.role === 'assistant') && typeof m.contenu === 'string' && m.contenu.trim())
+    .map((m): MessageClient => ({ role: m.role, contenu: m.contenu }))
     .slice(-HISTORIQUE_MAX)
 
   const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
@@ -194,13 +211,15 @@ export async function POST(req: NextRequest) {
               const sqls = (Array.isArray(m.outils) ? m.outils : []).filter((o: { sql?: string }) => o?.sql) as { titre?: string; sql?: string }[]
               return {
                 role: m.role as 'user' | 'assistant',
+                captures: m.role === 'user' ? tracesCaptures(m.outils) : [],
                 contenu: sqls.length ? `${m.contenu}\n\n[Requêtes lancées : ${sqls.map((o) => `${o.titre} → ${o.sql}`).join(' | ')}]` : String(m.contenu),
               }
             })
         }
         envoyer({ t: 'conv', id: conversationId })
         if (conversationId) {
-          await supabaseAdmin.from('assistant_messages').insert({ conversation_id: conversationId, role: 'user', contenu: question })
+          const traces = captures.length ? await enregistrerCaptures(supabaseAdmin, conversationId, captures) : []
+          await supabaseAdmin.from('assistant_messages').insert({ conversation_id: conversationId, role: 'user', contenu: question, ...(traces.length ? { outils: traces } : {}) })
         }
 
         await synchroniserMemoire(supabaseAdmin, email).catch(() => null)
@@ -210,11 +229,21 @@ export async function POST(req: NextRequest) {
 
         // messages alternés user / assistant (deux messages de même rôle sont fusionnés)
         const messages: Anthropic.MessageParam[] = []
-        for (const m of [...historiqueEffectif, { role: 'user' as const, contenu: question }]) {
+        // captures des questions précédentes : les plus récentes seulement, pour borner le coût
+        const aRelire = new Set(historiqueEffectif.flatMap((m) => m.captures || []).slice(-CAPTURES_MAX).map((t) => t.chemin))
+        const enBlocs = (contenu: Anthropic.MessageParam['content']): Anthropic.ContentBlockParam[] => (typeof contenu === 'string' ? [{ type: 'text', text: contenu }] : contenu)
+        const ajouter = (role: 'user' | 'assistant', images: Anthropic.ImageBlockParam[], texte: string) => {
+          const content: Anthropic.MessageParam['content'] = images.length ? [...images, { type: 'text', text: texte }] : texte
           const precedent = messages[messages.length - 1]
-          if (precedent && precedent.role === m.role) precedent.content = `${precedent.content}\n\n${m.contenu}`
-          else messages.push({ role: m.role, content: m.contenu })
+          if (precedent && precedent.role === role) precedent.content = [...enBlocs(precedent.content), ...enBlocs(content)]
+          else messages.push({ role, content })
         }
+        for (const m of historiqueEffectif) {
+          const relues = await Promise.all((m.captures || []).filter((t) => aRelire.has(t.chemin)).map((t) => relireCapture(supabaseAdmin, t)))
+          ajouter(m.role, blocsCaptures(relues.filter((x) => x !== null)), m.contenu)
+        }
+        ajouter('user', blocsCaptures(captures), question)
+        const avecCaptures = captures.length > 0 || aRelire.size > 0
         // l'historique doit commencer par un message utilisateur
         while (messages.length && messages[0].role !== 'user') messages.shift()
 
@@ -273,6 +302,7 @@ export async function POST(req: NextRequest) {
         // les blocs de réflexion des tours précédents (400 « Invalid signature in thinking block »).
         const consignes = (): Anthropic.TextBlockParam[] => [
           { type: 'text', text: promptSysteme(sommaire, email, schema, leger, avecWeb), cache_control: { type: 'ephemeral' } },
+          ...(avecCaptures ? [{ type: 'text' as const, text: CONSIGNES_CAPTURES }] : []),
           ...(corps?.oral
             ? [
                 {

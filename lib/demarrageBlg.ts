@@ -444,3 +444,198 @@ export function tauxMarge(f: Flux | null): number | null {
   const base = f.devis_ht_marge ?? f.devis_ht
   return base > 0 ? f.devis_marge / base : null
 }
+
+// ---------------------------------------------------------------------------
+// Activité par utilisateur (27/12/2026) — migration 20261227c
+// ---------------------------------------------------------------------------
+
+export type TypeActivite =
+  | 'DEVIS' | 'COMMANDE' | 'STATUT' | 'MODIF' | 'BL' | 'RETOUR' | 'RECEPTION' | 'DEM_TRANSFERT' | 'TRANSFERT' | 'AUTRE_MVT' | 'RECTIF' | 'INVENTAIRE'
+  | 'PUMP' | 'CESSION' | 'ACHAT' | 'FACTURE' | 'ENCAISSEMENT' | 'ARTICLE' | 'ARTICLE_MODIF' | 'CRM'
+
+export type MesureActivite = { nb: number; ht: number | null }
+
+export type UtilisateurActivite = {
+  id: number
+  nom: string
+  compte: string
+  agence: string
+  societe: string | null
+  dernier_acces: string | null
+  connecte: boolean
+  m: Partial<Record<TypeActivite, MesureActivite>>
+}
+
+export type ActiviteUtilisateurs = {
+  de: string
+  a: string
+  journal_depuis: string | null
+  utilisateurs: UtilisateurActivite[]
+  import: { commandes: number; bl: number }
+  clients_crees: number
+}
+
+export type DetailActivite = { ref: string | null; libelle: string | null; montant: number | null; lien: string | null; le: string }
+
+/** `principale` : colonne toujours affichée ; les autres n'apparaissent que si elles contiennent quelque chose. */
+export const ACTIVITES: Array<{ type: TypeActivite; titre: string; aide: string; montant?: boolean; principale?: boolean }> = [
+  { type: 'DEVIS', titre: 'Devis créés', aide: 'Documents de vente créés par l’utilisateur (dans BLG, une commande commence par un devis)', montant: true, principale: true },
+  { type: 'COMMANDE', titre: 'Commandes', aide: 'Documents de vente créés par l’utilisateur et passés en commande sur la période', montant: true, principale: true },
+  { type: 'STATUT', titre: 'Statuts changés', aide: 'Validations et changements de statut (devis validé, commande validée…), tracés à partir du 28/12/2026', principale: true },
+  { type: 'MODIF', titre: 'Docs modifiés', aide: 'Ventes et achats créés par un autre ou plus tôt, et modifiés par l’utilisateur', principale: true },
+  { type: 'BL', titre: 'BL', aide: 'Bons de livraison réalisés (sorties de stock client)', montant: true, principale: true },
+  { type: 'RECEPTION', titre: 'Réceptions', aide: 'Entrées en stock fournisseur', principale: true },
+  { type: 'DEM_TRANSFERT', titre: 'Dem. transfert', aide: 'Demandes de transfert créées, paniers compris, au prix d’achat', montant: true, principale: true },
+  { type: 'TRANSFERT', titre: 'Transferts', aide: 'Transferts de stock réalisés entre dépôts', principale: true },
+  { type: 'RECTIF', titre: 'Rectif. stock', aide: 'Lignes d’entrée ou de sortie de rectification de stock', principale: true },
+  { type: 'INVENTAIRE', titre: 'Inventaire', aide: 'Lignes d’écart d’inventaire validées', principale: true },
+  { type: 'ACHAT', titre: 'Achats', aide: 'Commandes fournisseurs créées', montant: true, principale: true },
+  { type: 'FACTURE', titre: 'Factures', aide: 'Factures créées', principale: true },
+  { type: 'ENCAISSEMENT', titre: 'Caisse', aide: 'Encaissements saisis (espèces, carte, chèque, virement)', montant: true, principale: true },
+  { type: 'ARTICLE', titre: 'Articles créés', aide: 'Fiches articles créées', principale: true },
+  { type: 'ARTICLE_MODIF', titre: 'Articles modifiés', aide: 'Fiches articles modifiées' },
+  { type: 'RETOUR', titre: 'Retours client', aide: 'Retours client en stock', montant: true },
+  { type: 'AUTRE_MVT', titre: 'Autres mvts', aide: 'Autres mouvements de stock (retours fournisseur…)' },
+  { type: 'PUMP', titre: 'Corr. PUMP', aide: 'Rectifications de prix moyen' },
+  { type: 'CESSION', titre: 'Cessions internes', aide: 'Cessions internes (garantie Hitachi, visites, main d’œuvre…)', montant: true },
+  { type: 'CRM', titre: 'Actions CRM', aide: 'Activités commerciales saisies' },
+]
+
+export async function chargerActivite(de: string, a: string): Promise<ActiviteUtilisateurs> {
+  const { data, error } = await supabase.rpc('demarrage_activite_utilisateurs', { p_de: de, p_a: a })
+  if (error) throw error
+  return data as ActiviteUtilisateurs
+}
+
+export async function chargerDetailActivite(de: string, a: string, utilisateur: number, type: TypeActivite): Promise<DetailActivite[]> {
+  const { data, error } = await supabase.rpc('demarrage_activite_detail', { p_de: de, p_a: a, p_user: utilisateur, p_type: type })
+  if (error) throw error
+  return (data || []) as DetailActivite[]
+}
+
+// ---------------------------------------------------------------------------
+// Vue par objet et mouchard FMS (29/12/2026) — migration 20261229a
+// ---------------------------------------------------------------------------
+
+export type Objet = 'DEVIS' | 'COMMANDE' | 'BL' | 'ACHAT' | 'RECEPTION' | 'TRANSFERT'
+export type MesureObjet = { nb: number; ht: number | null; marge: number | null; base: number | null }
+export type LigneObjet = { agence: string; user_id: number; nom: string; m: Record<string, MesureObjet | undefined> }
+export type VueObjet = {
+  objet: Objet
+  de: string
+  a: string
+  lignes: LigneObjet[]
+  /** faux tant que la synchro n'a jamais transmis la table (demandes de transfert) */
+  recu: boolean
+  journal_depuis: string | null
+  statuts_inconnus: Array<{ status_fk: number; nb: number }> | null
+}
+export type DetailObjet = {
+  ref: string | null; lien: string | null; agence: string; auteur: string | null; tiers: string | null; etat: string | null
+  ht: number | null; marge: number | null; marge_base: number | null; le: string; sans_mail: boolean
+}
+export type ColonneObjet = { marque: string; titre: string; aide: string; montant?: boolean; marge?: boolean; alerte?: boolean; facultative?: boolean }
+
+const MARGE_COLONNES: ColonneObjet[] = [
+  { marque: 'MARGE_NEG', titre: 'Marge ≤ 0', aide: 'Documents vendus au prix d’achat ou en dessous', montant: true, alerte: true },
+  { marque: 'SANS_PA', titre: 'Sans prix d’achat', aide: 'BLG n’a aucun prix d’achat : ces documents sont exclus du taux de marge', montant: true, alerte: true },
+]
+
+export const OBJETS: Array<{ code: Objet; titre: string; unite: string; colonnes: ColonneObjet[] }> = [
+  {
+    code: 'DEVIS', titre: 'Devis', unite: 'devis',
+    colonnes: [
+      { marque: 'TOTAL', titre: 'Créés', aide: 'Documents de vente créés sur la période (dans BLG, une commande commence par un devis)', montant: true, marge: true },
+      { marque: 'EN_ATTENTE', titre: 'En attente', aide: 'Ni validés, ni passés en commande à ce jour', montant: true, marge: true },
+      { marque: 'VALIDE', titre: 'Validés', aide: 'Au statut « Devis validé », pas encore passés en commande', montant: true, marge: true },
+      { marque: 'TRANSFORME', titre: 'Passés en commande', aide: 'Devis de la période qui ont une date de commande', montant: true, marge: true },
+      { marque: 'SANS_MAIL', titre: 'Sans mail envoyé', aide: 'Aucun message envoyé depuis BLG n’est rattaché au document', montant: true, alerte: true },
+      ...MARGE_COLONNES,
+    ],
+  },
+  {
+    code: 'COMMANDE', titre: 'Commandes', unite: 'commandes',
+    colonnes: [
+      { marque: 'TOTAL', titre: 'Passées', aide: 'Commandes dont la date est dans la période', montant: true, marge: true },
+      { marque: 'A_LIVRER', titre: 'À livrer', aide: 'Au statut « Commande validée »', montant: true },
+      { marque: 'EN_COURS', titre: 'En cours', aide: 'Livrées en partie', montant: true },
+      { marque: 'A_FACTURER', titre: 'À facturer', aide: 'Livrées, pas encore facturées en totalité', montant: true },
+      { marque: 'TERMINEE', titre: 'Terminées', aide: 'Livrées et facturées', montant: true },
+      ...MARGE_COLONNES,
+    ],
+  },
+  {
+    code: 'BL', titre: 'Bons de livraison', unite: 'BL',
+    colonnes: [
+      { marque: 'TOTAL', titre: 'Créés', aide: 'BL créés sur la période', montant: true },
+      { marque: 'A_PREPARER', titre: 'À préparer', aide: 'Ordre donné, livraison à organiser depuis FMS', montant: true },
+      { marque: 'A_LIVRER', titre: 'À livrer', aide: 'Ordre de préparation donné à FMS', montant: true },
+      { marque: 'EN_LIVRAISON', titre: 'En livraison', aide: 'FMS a préparé et expédié', montant: true },
+      { marque: 'LIVRE', titre: 'Livrés', aide: 'Livraison confirmée : la marchandise est expédiée', montant: true },
+      { marque: 'BLOQUE', titre: 'Bloqués', aide: 'BL bloqués', facultative: true, alerte: true },
+      { marque: 'ANNULE', titre: 'Annulés', aide: 'BL annulés', facultative: true },
+      { marque: 'STATUT_INCONNU', titre: 'Statut à nommer', aide: 'BLG a transmis un code de statut pas encore nommé', facultative: true, alerte: true },
+      { marque: 'FMS', titre: 'Au départ de FMS', aide: 'BL dont une ligne au moins sort du dépôt FMS', montant: true },
+      { marque: 'MOUCHARD', titre: 'FMS sans « À préparer »', aide: 'BL au départ de FMS dont le premier statut connu n’est pas « À préparer »', montant: true, alerte: true },
+    ],
+  },
+  {
+    code: 'ACHAT', titre: 'Commandes fournisseurs', unite: 'commandes',
+    colonnes: [
+      { marque: 'TOTAL', titre: 'Créées', aide: 'Commandes d’achat créées sur la période', montant: true },
+      { marque: 'EN_COURS', titre: 'En cours', aide: 'Rien de réceptionné', montant: true },
+      { marque: 'PARTIEL', titre: 'Reçues en partie', aide: 'Réception partielle', montant: true },
+      { marque: 'RECU', titre: 'Reçues, à facturer', aide: 'Réceptionnées, facture attendue', montant: true },
+      { marque: 'FACTURE_PARTIEL', titre: 'Facturées en partie', aide: 'Facturées partiellement', montant: true },
+      { marque: 'TERMINEE', titre: 'Terminées', aide: 'Reçues et facturées', montant: true },
+      { marque: 'AUTRE', titre: 'Autre statut', aide: 'Autres statuts BLG', facultative: true },
+    ],
+  },
+  {
+    code: 'RECEPTION', titre: 'Réceptions', unite: 'réceptions',
+    colonnes: [
+      { marque: 'TOTAL', titre: 'Faites', aide: 'Entrées en stock fournisseur' },
+      { marque: 'SANS_LIEN', titre: 'Sans commande', aide: 'Une ligne au moins n’est rattachée à aucune commande fournisseur', alerte: true },
+    ],
+  },
+  {
+    code: 'TRANSFERT', titre: 'Demandes de transfert', unite: 'demandes',
+    colonnes: [
+      { marque: 'TOTAL', titre: 'Créées', aide: 'Paniers et demandes créés sur la période, au prix d’achat', montant: true },
+      { marque: 'PANIER', titre: 'Paniers', aide: 'Paniers pas encore envoyés en demande', montant: true },
+      { marque: 'EN_ATTENTE', titre: 'En attente', aide: 'Demandes envoyées, à valider', montant: true },
+      { marque: 'VALIDEE', titre: 'Validées', aide: 'Demandes acceptées, livrées ou non', montant: true },
+      { marque: 'A_EXPEDIER', titre: 'dont à expédier', aide: 'Validées, rien n’est parti', montant: true },
+      { marque: 'EN_LIVRAISON', titre: 'dont en livraison', aide: 'Validées, livraison en cours ou partielle', montant: true },
+      { marque: 'LIVREE', titre: 'dont livrées', aide: 'Validées et livrées', montant: true },
+      { marque: 'REFUSEE', titre: 'Refusées', aide: 'Demandes refusées', montant: true, alerte: true },
+      { marque: 'ANNULEE', titre: 'Annulées', aide: 'Demandes annulées', montant: true },
+      { marque: 'EN_RETARD', titre: 'En retard', aide: 'Date de livraison demandée dépassée, pas encore livrées', montant: true, alerte: true },
+      { marque: 'AUTRE', titre: 'Autre statut', aide: 'Statut BLG inconnu du compagnon', facultative: true, alerte: true },
+    ],
+  },
+]
+
+export const STATUTS_BL = [
+  { cle: 'A_PREPARER', libelle: 'À préparer' }, { cle: 'A_LIVRER', libelle: 'À livrer' }, { cle: 'EN_LIVRAISON', libelle: 'En livraison' },
+  { cle: 'BLOQUE', libelle: 'Bloqué' }, { cle: 'ANNULE', libelle: 'Annulé' },
+]
+
+export async function chargerObjet(objet: Objet, de: string, a: string): Promise<VueObjet> {
+  const { data, error } = await supabase.rpc('demarrage_objet', { p_objet: objet, p_de: de, p_a: a })
+  if (error) throw error
+  return data as VueObjet
+}
+
+export async function chargerDetailObjet(objet: Objet, de: string, a: string, marque: string, agence?: string, utilisateur?: number): Promise<DetailObjet[]> {
+  const { data, error } = await supabase.rpc('demarrage_objet_detail', {
+    p_objet: objet, p_de: de, p_a: a, p_marque: marque, p_agence: agence ?? null, p_user: utilisateur ?? null,
+  })
+  if (error) throw error
+  return (data || []) as DetailObjet[]
+}
+
+export async function nommerStatutBl(status: number, cle: string) {
+  const { error } = await supabase.rpc('demarrage_nommer_statut_bl', { p_status: status, p_cle: cle })
+  if (error) throw error
+}

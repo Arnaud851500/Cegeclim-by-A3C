@@ -14,7 +14,7 @@ export default function AnalyseStockAgenceBisPage() {
   return (
     <PageBis
       ecranActuel="/stock/analyse-agence"
-      precision="Là où l’écran indique « stock SAGE », lire « stock BLG ». Ventes, commandes et MIN / MAX actuels viennent encore de SAGE. Attention : les paramètres, décisions et MIN / MAX enregistrés ici sont réels et valent aussi pour l’écran actuel."
+      precision="Là où l’écran indique « SAGE », lire « BLG » (stock, commandes, MIN / MAX actuels). L’historique des ventes et les prix de revient viennent encore de SAGE. Attention : les paramètres, décisions et MIN / MAX enregistrés ici sont réels et valent aussi pour l’écran actuel."
     >
       <AnalyseStockAgence />
     </PageBis>

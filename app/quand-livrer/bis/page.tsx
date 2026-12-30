@@ -14,7 +14,7 @@ export default function QuandLivrerBisPage() {
   return (
     <PageBis
       ecranActuel="/quand-livrer"
-      precision="Les devis, commandes clients et commandes fournisseurs viennent encore de SAGE."
+      precision="Une ligne de commande fournisseur sans date de réception dans BLG prend sa date SAGE ; sans date dans les deux, elle est affichée « date inconnue » et n’est pas comptée dans les dates de disponibilité. L’écran propose alors le délai d’appro. Les devis viennent encore de SAGE."
     >
       <QuandLivrerEcran bis />
     </PageBis>

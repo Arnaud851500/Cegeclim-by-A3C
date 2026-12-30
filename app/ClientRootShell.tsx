@@ -59,6 +59,7 @@ import { isLightReadyPath, tc, themed } from '@/lib/theme'
 import NewsTicker from '@/components/actualites/NewsTicker'
 import BlgLinkButton from '@/components/BlgLinkButton'
 import SourceBlgBadge from '@/components/SourceBlgBadge'
+import AssistantCompagnon from '@/components/assistant/AssistantCompagnon'
 import TaskAssignmentBanner from '@/components/TaskAssignmentBanner'
 import HotlineAssignmentBanner from '@/components/HotlineAssignmentBanner'
 // ÉVOLUTION (2026-09-15 soir) : Centre d'alertes.
@@ -508,6 +509,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
     nbClients: 0,
   })
   const [alertCenterOpen, setAlertCenterOpen] = useState(false)
+  const [photoSageSignal, setPhotoSageSignal] = useState<{ commandes: number; remises: number; impact: number } | null>(null)
   const [promessesSignal, setPromessesSignal] = useState<{ count: number; enAttente: number; nonConfirmee: number; indisponible: boolean }>({ count: 0, enAttente: 0, nonConfirmee: 0, indisponible: true })
   const [controleFraisPortSignal, setControleFraisPortSignal] = useState<ControleFraisPortSignal>({
     status: 'green',
@@ -581,7 +583,8 @@ function AppShell({ children }: { children: React.ReactNode }) {
     rights.show_alert_capacite_gaz ||
     rights.show_alert_todo ||
     showDataCoherence ||
-    rights.show_alert_dates_interdites
+    rights.show_alert_dates_interdites ||
+    rights.can_projetblg
 
   const visibleAlertCount = [
     rights.show_alert_cerfa_ko,
@@ -591,6 +594,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
     rights.show_alert_todo,
     showDataCoherence,
     rights.show_alert_dates_interdites,
+    rights.can_projetblg,
   ].filter(Boolean).length
 
   // Droits « historiques » (commercial, pilotage, admin), hors financement.
@@ -1558,6 +1562,15 @@ const lastAppliedScopeSignatureRef = useRef<string | null>(null)
     setPromessesSignal({ count: a.aTraiter, enAttente: a.enAttente, nonConfirmee: a.nonConfirmee, indisponible: a.indisponible })
   }
 
+  /** Alerte « Valeurs BLG ≠ Sage » (30/12/2026) : commandes dont le prix, la remise ou la quantité
+   * s'est écarté de la photo Sage. Masquée si le contrôle n'est pas installé en base. */
+  async function refreshPhotoSageSignal() {
+    const { data, error } = await supabase.rpc('compter_alertes_photo')
+    if (error || !data) { setPhotoSageSignal(null); return }
+    const d = data as { commandes: number; remises: number; impact: number }
+    setPhotoSageSignal({ commandes: Number(d.commandes), remises: Number(d.remises), impact: Number(d.impact) })
+  }
+
   function openPromessesInterdites() {
     router.push(`${PROMESSES_URL}&open=${Date.now()}`)
     window.dispatchEvent(new CustomEvent(PROMESSES_OPEN_EVENT))
@@ -1797,6 +1810,9 @@ const lastAppliedScopeSignatureRef = useRef<string | null>(null)
       setPromessesSignal({ count: 0, enAttente: 0, nonConfirmee: 0, indisponible: true })
     }
 
+    if (rights.can_projetblg) tasks.push(refreshPhotoSageSignal())
+    else setPhotoSageSignal(null)
+
     if (rights.show_alert_controle_frais_port) {
       tasks.push(refreshControleFraisPortSignal(profile))
     } else {
@@ -1935,6 +1951,23 @@ const lastAppliedScopeSignatureRef = useRef<string | null>(null)
     ],
     clickable: true,
     onOpen: openPromessesInterdites,
+  })
+  if (rights.can_projetblg && photoSageSignal) alertItems.push({
+    key: 'photo-sage',
+    label: 'Prix ou remises modifiés dans BLG',
+    description: `Commandes dont une ligne n'a plus la valeur de Sage dans BLG${photoSageSignal.remises > 0 ? `, dont ${photoSageSignal.remises} avec une remise perdue` : ''} (effet sur les prix : ${photoSageSignal.impact.toLocaleString('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 })} HT).`,
+    status: photoSageSignal.commandes > 0 ? 'red' : 'green',
+    count: photoSageSignal.commandes,
+    unit: 'commande(s)',
+    objective: '0',
+    objectiveLabel: 'commande avec une valeur différente de Sage',
+    expected: 'Pour chaque commande de la liste :',
+    expectedSteps: [
+      'Remettre dans BLG le prix ou la remise de Sage, indiqués ligne par ligne ;',
+      'ou choisir « Changement voulu » si la modification est normale.',
+    ],
+    clickable: true,
+    onOpen: () => router.push('/controle-sage-blg/portefeuille-blg-sage?vue=alertes'),
   })
   if (rights.show_alert_controle_frais_port) {
     alertItems.push({
@@ -2569,6 +2602,9 @@ const lastAppliedScopeSignatureRef = useRef<string | null>(null)
           {children}
         </main>
       </div>
+
+      {/* Comp’ (28/12/2026) : au premier plan de tous les écrans, pour les comptes de lib/assistant/acces.ts */}
+      {hasSession && !accessLoading && !isUnauthorizedPage && <AssistantCompagnon email={email} compact={isMobile || !isAccueilPage} />}
 
       <Analytics />
     </div>

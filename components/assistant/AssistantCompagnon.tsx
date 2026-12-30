@@ -3,7 +3,10 @@
 // ============================================================================
 // components/assistant/AssistantCompagnon.tsx — Assistant virtuel (18/12/2026)
 // ----------------------------------------------------------------------------
-// Bouton flottant « Assistant · Mon compagnon » sur l'accueil, qui ouvre une
+// Bouton flottant au premier plan de TOUS les écrans (28/12/2026, demande d'Arnaud ;
+// monté une seule fois dans app/ClientRootShell.tsx, la conversation suit donc
+// l'utilisateur d'un écran à l'autre). Hors accueil, le bouton est réduit à la
+// mascotte ; il se déplace à la souris ou au doigt et garde sa place. Il ouvre une
 // fenêtre de discussion branchée sur /api/assistant (API Claude) :
 //   - suggestions de questions au démarrage ;
 //   - réponse en direct (flux), étapes visibles : lecture de la mémoire,
@@ -14,15 +17,19 @@
 //   - VOIX (18/12/2026) : micro avec arrêt au silence, réponse lue au fil de
 //     l'eau, conversation orale continue (le micro se rouvre après la réponse,
 //     se coupe si personne ne parle), bouton 🔊 de lecture automatique.
+//   - CAPTURES D'ÉCRAN (28/12/2026) : coller (Ctrl/Cmd+V), glisser ou choisir
+//     jusqu'à 4 images ; Comp’ les lit et les vérifie dans les données.
 // Affiché uniquement pour les comptes de lib/assistant/acces.ts.
 // ============================================================================
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { supabase } from '@/lib/supabaseClient'
 import { peutUtiliserAssistant } from '@/lib/assistant/acces'
 import Markdown from '@/components/assistant/Markdown'
 import GraphiqueAssistant from '@/components/assistant/GraphiqueAssistant'
 import type { Graphique } from '@/lib/assistant/serveur'
+import { CAPTURES_MAX, preparerCapture, type CaptureLocale } from '@/lib/assistant/capturesCommun'
 import { useVoixAssistant } from '@/components/assistant/useVoixAssistant'
 
 type Tableau = { colonnes: string[]; lignes: Record<string, unknown>[]; nb_lignes: number; tronque: boolean; duree_ms: number }
@@ -43,6 +50,7 @@ type Etape = {
 type Message = {
   role: 'user' | 'assistant'
   contenu: string
+  captures?: string[] // images affichées avec la question
   etapes: Etape[]
   enCours?: boolean
   erreur?: string
@@ -234,9 +242,104 @@ function groupeDate(iso: string) {
   return 'Plus ancien'
 }
 
+// ── Bouton flottant déplaçable ─────────────────────────────────────────────
+
+const CLE_POSITION = 'assistantPosition'
+type Position = { droite: number; bas: number }
+
+/** Garde le bouton entièrement visible, quelle que soit la taille de la fenêtre. */
+function borner(p: Position, largeur: number, hauteur: number): Position {
+  return {
+    droite: Math.min(Math.max(p.droite, 6), Math.max(6, window.innerWidth - largeur - 6)),
+    bas: Math.min(Math.max(p.bas, 6), Math.max(6, window.innerHeight - hauteur - 6)),
+  }
+}
+
+function Lanceur({ compact, onOuvrir }: { compact: boolean; onOuvrir: () => void }) {
+  const ref = useRef<HTMLButtonElement | null>(null)
+  const geste = useRef<{ x: number; y: number; depart: Position; bouge: boolean } | null>(null)
+  const ignorerClic = useRef(false)
+  const [position, setPosition] = useState<Position | null>(() => {
+    try {
+      const p = JSON.parse(window.localStorage.getItem(CLE_POSITION) || 'null')
+      return p && Number.isFinite(p.droite) && Number.isFinite(p.bas) ? borner(p, 60, 60) : null
+    } catch {
+      return null
+    }
+  })
+
+  useEffect(() => {
+    const recaler = () => {
+      const r = ref.current?.getBoundingClientRect()
+      if (r) setPosition((p) => (p ? borner(p, r.width, r.height) : p))
+    }
+    recaler()
+    window.addEventListener('resize', recaler)
+    return () => window.removeEventListener('resize', recaler)
+  }, [compact])
+
+  return (
+    <button
+      ref={ref}
+      type="button"
+      className={`ast-lanceur ${compact ? 'compact' : ''}`}
+      style={position ? { right: position.droite, bottom: position.bas } : undefined}
+      title="Comp’, l’assistant du compagnon (glissez pour le déplacer)"
+      aria-label="Ouvrir Comp’, l’assistant du compagnon"
+      onPointerDown={(e) => {
+        if (e.button !== 0) return
+        ignorerClic.current = false
+        const r = e.currentTarget.getBoundingClientRect()
+        geste.current = { x: e.clientX, y: e.clientY, bouge: false, depart: { droite: window.innerWidth - r.right, bas: window.innerHeight - r.bottom } }
+        e.currentTarget.setPointerCapture(e.pointerId)
+      }}
+      onPointerMove={(e) => {
+        const g = geste.current
+        if (!g) return
+        const dx = e.clientX - g.x
+        const dy = e.clientY - g.y
+        if (!g.bouge && Math.hypot(dx, dy) < 6) return
+        g.bouge = true
+        const r = e.currentTarget.getBoundingClientRect()
+        setPosition(borner({ droite: g.depart.droite - dx, bas: g.depart.bas - dy }, r.width, r.height))
+      }}
+      onPointerUp={(e) => {
+        const g = geste.current
+        geste.current = null
+        if (!g?.bouge) return
+        ignorerClic.current = true
+        const r = e.currentTarget.getBoundingClientRect()
+        try {
+          window.localStorage.setItem(CLE_POSITION, JSON.stringify({ droite: Math.round(window.innerWidth - r.right), bas: Math.round(window.innerHeight - r.bottom) }))
+        } catch {
+          /* stockage indisponible */
+        }
+      }}
+      onPointerCancel={() => { geste.current = null }}
+      onClick={() => {
+        if (ignorerClic.current) {
+          ignorerClic.current = false
+          return
+        }
+        onOuvrir()
+      }}
+    >
+      <span className="ast-lanceur-mascotte">
+        <Mascotte taille={40} />
+      </span>
+      {!compact && (
+        <span className="ast-lanceur-texte">
+          <strong>Comp’</strong>
+          <small>Je t’aide ?</small>
+        </span>
+      )}
+    </button>
+  )
+}
+
 // ── Composant principal ────────────────────────────────────────────────────
 
-export default function AssistantCompagnon({ email }: { email: string | null }) {
+export default function AssistantCompagnon({ email, compact = false }: { email: string | null; compact?: boolean }) {
   const autorise = peutUtiliserAssistant(email)
   const [ouvert, setOuvert] = useState(false)
   const [grand, setGrand] = useState(false)
@@ -246,6 +349,12 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
   const [saisie, setSaisie] = useState('')
   const [conversationId, setConversationId] = useState<string | null>(null)
   const [enCours, setEnCours] = useState(false)
+  const [captures, setCaptures] = useState<CaptureLocale[]>([])
+  const [preparation, setPreparation] = useState(false)
+  const [erreurCapture, setErreurCapture] = useState<string | null>(null)
+  const [captureEcran, setCaptureEcran] = useState<string | null>(null)
+  const [survol, setSurvol] = useState(false)
+  const fichierRef = useRef<HTMLInputElement | null>(null)
   const [vueHistorique, setVueHistorique] = useState(false)
   const [pleinEcran, setPleinEcran] = useState<Etape | null>(null)
   const [grapheEcran, setGrapheEcran] = useState<Graphique | null>(null)
@@ -338,7 +447,7 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
       if (!res.ok) throw new Error(json.error || `Erreur ${res.status}`)
       setEtat(json)
       setErreurEtat(null)
-      return json as Etat & { messages: { role: 'user' | 'assistant'; contenu: string; outils: Omit<Etape, 'id' | 'enCours'>[] }[] }
+      return json as Etat & { messages: { role: 'user' | 'assistant'; contenu: string; outils: Omit<Etape, 'id' | 'enCours'>[]; captures?: string[] }[] }
     } catch (e) {
       setErreurEtat(e instanceof Error ? e.message : String(e))
       return null
@@ -360,14 +469,18 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.key === 'Escape') {
-        if (grapheEcran) setGrapheEcran(null)
+        if (captureEcran) setCaptureEcran(null)
+        else if (grapheEcran) setGrapheEcran(null)
         else if (pleinEcran) setPleinEcran(null)
         else if (ouvert && !enCours) setOuvert(false)
+        else return
+        // Échap ferme Comp’ seulement, pas la fenêtre de l'écran en dessous
+        e.stopImmediatePropagation()
       }
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [ouvert, enCours, pleinEcran, grapheEcran])
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [ouvert, enCours, pleinEcran, grapheEcran, captureEcran])
 
   const majDernier = (f: (m: Message) => Message) =>
     setMessages((prev) => {
@@ -398,9 +511,35 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
     voix.arreterLecture()
   }
 
+  async function ajouterCaptures(fichiers: File[]) {
+    const images = fichiers.filter((f) => f.type.startsWith('image/'))
+    if (!images.length) {
+      if (fichiers.length) setErreurCapture('Seules les images sont acceptées (PNG, JPEG…).')
+      return
+    }
+    const place = CAPTURES_MAX - captures.length
+    setErreurCapture(images.length > place ? `${CAPTURES_MAX} captures au maximum par question.` : null)
+    if (place <= 0) return
+    setPreparation(true)
+    try {
+      const pretes: CaptureLocale[] = []
+      for (const f of images.slice(0, place)) pretes.push(await preparerCapture(f))
+      setCaptures((p) => [...p, ...pretes].slice(0, CAPTURES_MAX))
+      setVueHistorique(false)
+      saisieRef.current?.focus()
+    } catch (e) {
+      setErreurCapture(e instanceof Error ? e.message : String(e))
+    }
+    setPreparation(false)
+  }
+
   async function envoyer(texte?: string, oral = false) {
-    const question = (texte ?? saisie).trim()
-    if (!question || enCours) return
+    if (enCours || preparation) return
+    const jointes = captures
+    const question = (texte ?? saisie).trim() || (jointes.length ? 'Explique-moi cette capture d’écran.' : '')
+    if (!question) return
+    setCaptures([])
+    setErreurCapture(null)
     const lire = oral || lectureAuto
     if (lire) {
       voix.debloquer()
@@ -423,7 +562,7 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
                 .join(' | ')}]`
             : m.contenu,
       }))
-    setMessages((prev) => [...prev, { role: 'user', contenu: question, etapes: [] }, { role: 'assistant', contenu: '', etapes: [], enCours: true }])
+    setMessages((prev) => [...prev, { role: 'user', contenu: question, captures: jointes.map((c) => c.apercu), etapes: [] }, { role: 'assistant', contenu: '', etapes: [], enCours: true }])
     setEnCours(true)
     const ctrl = new AbortController()
     abort.current = ctrl
@@ -432,7 +571,7 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
       const res = await fetch('/api/assistant', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await jeton()}` },
-        body: JSON.stringify({ question, historique, conversation_id: conversationId, mode, oral: lire }),
+        body: JSON.stringify({ question, historique, conversation_id: conversationId, mode, oral: lire, captures: jointes.map((c) => c.data) }),
         signal: ctrl.signal,
       })
       if (!res.ok || !res.body) {
@@ -564,6 +703,8 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
 
   function nouvelleConversation() {
     if (enCours) abort.current?.abort()
+    setCaptures([])
+    setErreurCapture(null)
     setMessages([])
     setConversationId(null)
     setSelectionId(null)
@@ -580,6 +721,7 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
       (r.messages || []).map((m, i) => ({
         role: m.role,
         contenu: m.contenu,
+        captures: m.captures,
         etapes: (m.outils || []).map((o, j) => ({ ...o, id: `h${i}-${j}`, enCours: false })),
       }))
     )
@@ -588,26 +730,36 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
 
   if (!autorise) return null
 
-  return (
-    <>
+  // Rendu directement dans <body> : aucun écran ne peut passer devant.
+  return createPortal(
+    <div className="ast-racine">
       <style>{CSS}</style>
 
-      {!ouvert && (
-        <button className="ast-lanceur" onClick={ouvrir} title="Comp’, l’assistant du compagnon">
-          <span className="ast-lanceur-mascotte">
-            <Mascotte taille={40} />
-          </span>
-          <span className="ast-lanceur-texte">
-            <strong>Comp’</strong>
-            <small>Je t’aide ?</small>
-          </span>
-        </button>
-      )}
+      {!ouvert && <Lanceur compact={compact} onOuvrir={ouvrir} />}
 
       {ouvert && grand && <div className="ast-fond" onClick={() => !enCours && setOuvert(false)} />}
 
       {ouvert && (
-        <div className={`ast-panneau ${grand ? 'grand' : ''}`} role="dialog" aria-label="Assistant du compagnon">
+        <div className={`ast-panneau ${grand ? 'grand' : ''}`} role="dialog" aria-label="Assistant du compagnon"
+          onPaste={(e) => {
+            const images = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith('image/'))
+            if (!images.length) return
+            e.preventDefault()
+            void ajouterCaptures(images)
+          }}
+          onDragOver={(e) => {
+            if (!Array.from(e.dataTransfer.types).includes('Files')) return
+            e.preventDefault()
+            setSurvol(true)
+          }}
+          onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setSurvol(false) }}
+          onDrop={(e) => {
+            e.preventDefault()
+            setSurvol(false)
+            void ajouterCaptures(Array.from(e.dataTransfer.files))
+          }}
+        >
+          {survol && <div className="ast-depot">Déposez votre capture ici</div>}
           <div className="ast-tete">
             <div className="ast-tete-gauche">
               <span className="ast-avatar">
@@ -705,7 +857,19 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
 
                 {messages.map((m, i) =>
                   m.role === 'user' ? (
-                    <div key={i} className="ast-msg-user">{m.contenu}</div>
+                    <div key={i} className="ast-msg-user">
+                      {!!m.captures?.length && (
+                        <div className="ast-msg-captures">
+                          {m.captures.map((c, j) => (
+                            <button key={j} type="button" onClick={() => setCaptureEcran(c)} title="Agrandir la capture">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img src={c} alt={`Capture ${j + 1}`} />
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {m.contenu}
+                    </div>
                   ) : (
                     <div key={i} className="ast-msg-assistant">
                       {/* 20/12/2026 (Arnaud) : ni réflexions ni requêtes d'exploration à l'écran ; seulement la réponse et les tableaux des requêtes finales */}
@@ -785,7 +949,34 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
                 )}
               </div>
             )}
+            {(captures.length > 0 || preparation || erreurCapture) && (
+              <div className="ast-captures">
+                {captures.map((c, j) => (
+                  <span key={c.id}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={c.apercu} alt={`Capture ${j + 1}`} onClick={() => setCaptureEcran(c.apercu)} />
+                    <button type="button" onClick={() => setCaptures((p) => p.filter((x) => x.id !== c.id))} aria-label={`Retirer la capture ${j + 1}`} title="Retirer">✕</button>
+                  </span>
+                ))}
+                {preparation && <small>Préparation…</small>}
+                {erreurCapture && <small className="err">{erreurCapture}</small>}
+              </div>
+            )}
             <div className="ast-saisie">
+              <input
+                ref={fichierRef}
+                type="file"
+                accept="image/*"
+                multiple
+                hidden
+                onChange={(e) => {
+                  void ajouterCaptures(Array.from(e.target.files || []))
+                  e.target.value = ''
+                }}
+              />
+              <button type="button" className="ast-micro" onClick={() => fichierRef.current?.click()} disabled={enCours || captures.length >= CAPTURES_MAX} title="Joindre une capture d’écran (ou la coller avec Ctrl+V / Cmd+V)" aria-label="Joindre une capture d’écran">
+                🖼
+              </button>
               <button
                 className={`ast-micro ${voix.enEcoute ? 'actif' : ''}`}
                 onClick={() => (voix.enEcoute ? voix.finirEcoute() : void lancerMicro())}
@@ -798,7 +989,7 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
                 ref={saisieRef}
                 value={saisie}
                 rows={1}
-                placeholder="Posez votre question… (Entrée pour envoyer, Maj+Entrée pour aller à la ligne)"
+                placeholder={captures.length ? 'Que voulez-vous savoir sur cette capture ?' : 'Posez votre question ou collez une capture d’écran…'}
                 onChange={(e) => {
                   setSaisie(e.target.value)
                   e.target.style.height = 'auto'
@@ -814,7 +1005,7 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
               {enCours ? (
                 <button className="ast-envoyer stop" onClick={() => abort.current?.abort()} title="Arrêter">■</button>
               ) : (
-                <button className="ast-envoyer" onClick={() => void envoyer()} disabled={!saisie.trim()} title="Envoyer">➤</button>
+                <button className="ast-envoyer" onClick={() => void envoyer()} disabled={preparation || (!saisie.trim() && !captures.length)} title="Envoyer">➤</button>
               )}
             </div>
           </div>
@@ -862,6 +1053,13 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
         </div>
       )}
 
+      {captureEcran && (
+        <div className="ast-modal-fond" onClick={() => setCaptureEcran(null)} title="Cliquer pour fermer">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img className="ast-capture-ecran" src={captureEcran} alt="Capture agrandie" />
+        </div>
+      )}
+
       {grapheEcran && (
         <div className="ast-modal-fond" onClick={() => setGrapheEcran(null)}>
           <div className="ast-modal" onClick={(e) => e.stopPropagation()}>
@@ -902,12 +1100,15 @@ export default function AssistantCompagnon({ email }: { email: string | null }) 
           </div>
         </div>
       )}
-    </>
+    </div>,
+    document.body
   )
 }
 
 const CSS = `
-.ast-lanceur{position:fixed;right:24px;bottom:24px;z-index:60;display:flex;align-items:center;gap:10px;padding:7px 18px 7px 9px;border-radius:999px;border:1px solid rgba(166,161,129,.55);background:linear-gradient(135deg,#7A5EA8,#3B2E5C);color:#F5F3EC;cursor:pointer;box-shadow:0 12px 32px rgba(11,18,32,.45);font-family:'Space Grotesk',system-ui,sans-serif;transition:transform .15s ease, box-shadow .15s ease}
+.ast-lanceur{position:fixed;right:24px;bottom:24px;z-index:30000;touch-action:none;user-select:none;-webkit-user-select:none;display:flex;align-items:center;gap:10px;padding:7px 18px 7px 9px;border-radius:999px;border:1px solid rgba(166,161,129,.55);background:linear-gradient(135deg,#7A5EA8,#3B2E5C);color:#F5F3EC;cursor:pointer;box-shadow:0 12px 32px rgba(11,18,32,.45);font-family:'Space Grotesk',system-ui,sans-serif;transition:transform .15s ease, box-shadow .15s ease}
+.ast-lanceur.compact{padding:5px}
+@media print{.ast-racine{display:none}}
 .ast-lanceur:hover{transform:translateY(-2px);box-shadow:0 16px 40px rgba(11,18,32,.55)}
 .ast-lanceur-mascotte{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:rgba(245,243,236,.14);animation:astFlotte 3.2s ease-in-out infinite}
 .ast-lanceur:hover .ast-lanceur-mascotte{animation:astCoucou .6s ease-in-out 2}
@@ -923,9 +1124,9 @@ const CSS = `
 .ast-lanceur-texte strong{font-size:15px;font-weight:600}
 .ast-lanceur-texte small{font-size:11.5px;opacity:.8}
 @keyframes astPulse{0%,100%{box-shadow:0 0 0 0 rgba(245,243,236,.35)}50%{box-shadow:0 0 0 7px rgba(245,243,236,0)}}
-.ast-panneau{position:fixed;right:20px;bottom:20px;z-index:70;width:min(520px,calc(100vw - 40px));height:min(780px,calc(100vh - 100px));display:flex;flex-direction:column;background:#0F1626;color:#F5F3EC;border:1px solid rgba(166,161,129,.35);border-radius:18px;box-shadow:0 24px 64px rgba(0,0,0,.5);font-family:'IBM Plex Sans',system-ui,sans-serif;overflow:hidden}
+.ast-panneau{position:fixed;right:20px;bottom:20px;z-index:30020;width:min(520px,calc(100vw - 40px));height:min(780px,calc(100vh - 100px));display:flex;flex-direction:column;background:#0F1626;color:#F5F3EC;border:1px solid rgba(166,161,129,.35);border-radius:18px;box-shadow:0 24px 64px rgba(0,0,0,.5);font-family:'IBM Plex Sans',system-ui,sans-serif;overflow:hidden}
 .ast-panneau.grand{width:min(1480px,calc(100vw - 48px));height:calc(100vh - 48px);right:24px;bottom:24px;border-radius:22px}
-.ast-fond{position:fixed;inset:0;z-index:69;background:rgba(5,8,15,.55)}
+.ast-fond{position:fixed;inset:0;z-index:30010;background:rgba(5,8,15,.55)}
 .ast-corps{flex:1;min-height:0;display:flex}
 .ast-centre{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
 .ast-panneau.grand .ast-corps{display:grid;grid-template-columns:250px minmax(0,1fr) minmax(380px,40%);grid-template-rows:minmax(0,1fr)}
@@ -1020,6 +1221,16 @@ const CSS = `
 .ast-mode button{padding:4px 10px;border-radius:999px;border:1px solid rgba(245,243,236,.16);background:transparent;color:rgba(245,243,236,.75);font-size:11.5px;cursor:pointer}
 .ast-mode button.actif{background:#7A5EA8;border-color:#7A5EA8;color:#fff}
 .ast-mode button:disabled{opacity:.6;cursor:default}
+.ast-captures{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:10px 14px 2px;background:rgba(11,18,32,.5)}
+.ast-captures span{position:relative;display:block}
+.ast-captures img{display:block;height:64px;max-width:130px;object-fit:cover;border-radius:8px;border:1px solid rgba(166,161,129,.45);cursor:zoom-in}
+.ast-captures button{position:absolute;top:-7px;right:-7px;width:22px;height:22px;border-radius:50%;border:none;background:#B0442E;color:#fff;font-size:12px;line-height:1;cursor:pointer}
+.ast-captures small{font-size:12.5px}.ast-captures .err{color:#F0A58F}
+.ast-msg-captures{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:7px}
+.ast-msg-captures button{padding:0;border:none;background:none;cursor:zoom-in}
+.ast-msg-captures img{display:block;max-width:220px;max-height:140px;border-radius:9px}
+.ast-capture-ecran{max-width:94vw;max-height:92vh;border-radius:10px;object-fit:contain;cursor:zoom-out}
+.ast-depot{position:absolute;inset:8px;z-index:5;display:grid;place-items:center;border:2px dashed #7FE0C4;border-radius:14px;background:rgba(11,18,32,.88);font-size:17px;pointer-events:none}
 .ast-saisie{display:flex;gap:8px;align-items:flex-end;padding:8px 12px 10px;background:rgba(11,18,32,.5)}
 .ast-saisie textarea{flex:1;resize:none;min-height:42px;max-height:160px;padding:11px 13px;border-radius:12px;border:1px solid rgba(166,161,129,.35);background:#141C2E;color:#F5F3EC;font-family:'IBM Plex Sans',system-ui,sans-serif;font-size:13.5px;line-height:1.4;outline:none}
 .ast-saisie textarea:focus{border-color:#7A5EA8}
@@ -1039,7 +1250,7 @@ const CSS = `
 .ast-histo{display:flex;justify-content:space-between;gap:10px;text-align:left;padding:9px 11px;border-radius:10px;border:1px solid rgba(166,161,129,.22);background:rgba(245,243,236,.03);color:#F5F3EC;font-size:13px;cursor:pointer}
 .ast-histo small{color:rgba(245,243,236,.5);white-space:nowrap}
 .ast-histo:hover,.ast-histo.actif{background:rgba(122,94,168,.22)}
-.ast-modal-fond{position:fixed;inset:0;z-index:80;background:rgba(5,8,15,.7);display:grid;place-items:center;padding:24px}
+.ast-modal-fond{position:fixed;inset:0;z-index:30030;background:rgba(5,8,15,.7);display:grid;place-items:center;padding:24px}
 .ast-modal{width:min(1400px,100%);height:min(900px,100%);display:flex;flex-direction:column;gap:10px;padding:16px;border-radius:16px;background:#0F1626;color:#F5F3EC;border:1px solid rgba(166,161,129,.35);font-family:'IBM Plex Sans',system-ui,sans-serif}
 .ast-modal-tete{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
 .ast-modal .ast-table-wrap{flex:1;border:1px solid rgba(166,161,129,.2);border-radius:10px}
@@ -1059,5 +1270,5 @@ const CSS = `
 .amd-table{border-collapse:collapse;width:100%;font-size:12.5px;font-variant-numeric:tabular-nums}
 .amd-table th{background:#1A2236;padding:6px 9px;border-bottom:1px solid rgba(166,161,129,.3);font-weight:600;white-space:nowrap}
 .amd-table td{padding:5px 9px;border-bottom:1px solid rgba(245,243,236,.06)}
-@media (max-width:640px){.ast-panneau,.ast-panneau.grand{right:0;bottom:0;width:100vw;height:100dvh;border-radius:0;padding-top:env(safe-area-inset-top)}.ast-saisie{padding-bottom:calc(10px + env(safe-area-inset-bottom))}.ast-lanceur{right:14px;bottom:calc(16px + env(safe-area-inset-bottom));padding:8px;gap:0}.ast-lanceur-texte{display:none}.ast-fond,.ast-cote,.ast-droite{display:none}.ast-saisie textarea{font-size:16px}.ast-tete-actions button[title^="Agrandir"],.ast-tete-actions button[title^="Réduire"]{display:none}}
+@media (max-width:640px){.ast-panneau,.ast-panneau.grand{right:0;bottom:0;width:100vw;height:100dvh;border-radius:0;padding-top:env(safe-area-inset-top)}.ast-saisie{padding-bottom:calc(10px + env(safe-area-inset-bottom))}.ast-lanceur{right:14px;bottom:calc(98px + env(safe-area-inset-bottom));padding:5px;gap:0}.ast-lanceur-texte{display:none}.ast-fond,.ast-cote,.ast-droite{display:none}.ast-saisie textarea{font-size:16px}.ast-tete-actions button[title^="Agrandir"],.ast-tete-actions button[title^="Réduire"]{display:none}}
 `

@@ -95,7 +95,7 @@ export default function DetailBl({ bl, params, onClose }: { bl: BlTransport; par
           <Info label={bl.date_planifiee_saisie ? 'Livraison planifiée (saisie compagnon)' : 'Livraison planifiée'}><b>{bl.date_planifiee ? fmtDate(bl.date_planifiee) : 'à planifier'}</b></Info>
           <Info label="Livraison demandée">{fmtDate(bl.date_demandee)}</Info>
           <Info label="Créé le">{fmtDate(bl.created_at)}</Info>
-          <Info label="Enlèvement">{fmtDate(bl.date_enlevement)}</Info>
+          <Info label="Enlèvement">{[fmtDate(bl.date_enlevement), bl.depot_libelle].filter(Boolean).join(' · ')}</Info>
           <div className="col-span-2">
             <Info label={`Adresse de livraison${bl.adresse_differente ? ' (≠ adresse client)' : ''}`}>
               {bl.livraison_nom && bl.livraison_nom !== bl.client_nom ? <b>{bl.livraison_nom}<br /></b> : null}{bl.adresse}
@@ -121,9 +121,10 @@ export default function DetailBl({ bl, params, onClose }: { bl: BlTransport; par
           </div>
         </div>
 
-        {(lu.consigne || lu.dimensionnement || bl.commentaire_public) && (
+        {(lu.consigne || bl.contrainte || lu.dimensionnement || bl.commentaire_public) && (
           <div className="mt-3 space-y-1 whitespace-pre-line rounded bg-[#FAF9F5] p-2">
             {lu.consigne && <div><b>Consigne de livraison :</b> {lu.consigne}</div>}
+            {bl.contrainte && <div><b>Contrainte de livraison (client) :</b> {bl.contrainte}</div>}
             {lu.dimensionnement && <div><b>Dimensionnement palettes :</b> {lu.dimensionnement}</div>}
             {bl.commentaire_public && <div><b>Commentaire du BL :</b> {bl.commentaire_public}</div>}
           </div>
