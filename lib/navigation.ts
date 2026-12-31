@@ -28,6 +28,7 @@
 // ÉVOLUTION (2026-10-26) : entrée de menu « Allocation AirH2O 600 / 800 »
 // rattachée au droit can_dashboard (au lieu de can_allocation_ro).
 // 21/12/2026 : écran « Plan d’expédition FMS » supprimé (nettoyage, sans usage) ; la vue agence reste.
+// 31/12/2026 : « Plan d’expédition – vue agence » et « Projection stock » supprimés à la demande d’Arnaud.
 // ÉVOLUTION (2026-11-04) : « Plan d’expédition FMS » (/stock/plan-expedition-fms) ajouté sous
 // Portefeuille commandes fournisseurs (droit can_superuser ; page et RPC réservées à Arnaud).
 // ÉVOLUTION (2026-11-19) : « Tarifs fournisseurs » (/stock/tarifs-fournisseurs, can_appro) — tarif d'achat SAGE
@@ -329,8 +330,6 @@ export const NAV_BLOCS: NavBloc[] = [
       { section: 'Appro & Log', label: 'Reconstitution Stock', path: '/stock/reconstruction', domaines: ['stock', 'cdc_bl', 'cdf', 'factures', 'referentiels'], accessKey: 'can_appro', description: 'Reconstruction du stock projeté et vérification des promesses.' },
       { section: 'Appro & Log', label: 'Vision dispo par groupe d article', path: '/stock/groupes', domaines: ['stock', 'cdc_bl', 'cdf', 'referentiels'], accessKey: 'can_appro', description: 'Visibilité de la dispo à venir et des livraisons possibles.' },
       { section: 'Appro & Log', label: 'Contrôle stock FMS – MyStock', path: '/stock/controle-mystock', activeLabel: 'Contrôle stock FMS – MyStock', accessKey: 'can_appro', description: 'Image de stock MyStock du prestataire FMS comparée au stock SAGE du dépôt FMS de fin de journée J : écarts, BL du jour, valeur, suivi des écarts.' },
-      { section: 'Appro & Log', label: 'Plan d’expédition – vue agence', path: '/stock/plan-expedition-fms/agences', domaines: ['stock', 'cdc_bl', 'cdf', 'referentiels'], activeLabel: 'Plan d’expédition – vue agence', accessKey: 'can_stocks', description: 'Par agence (commercial) : commandes rangées par dépôt de départ, frise des livraisons avec GE / UI / palettes, manques et complétude, glisser-déposer date ou dépôt, scission des envois — limité aux agences de l’utilisateur.' },
-      { section: 'Appro & Log', label: 'Projection stock', path: '/stocks-disponibilites2', domaines: ['stock', 'cdc_bl', 'cdf', 'factures', 'referentiels'], accessKey: 'can_appro', description: 'Stock projeté par référence, hypothèses mensuelles et substitutions.' },
     ],
   },
   {

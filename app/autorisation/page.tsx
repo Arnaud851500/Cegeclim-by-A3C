@@ -254,7 +254,6 @@ const LANDING_PAGES = [
   { value: '/tableaux-de-bord/vision-tci', label: 'One Page' },
   { value: '/atelier-analyse', label: 'Tableaux de bord' },
   { value: '/focus_mensuel2', label: 'Activité Quotidienne' },
-  { value: '/stocks-disponibilites2', label: 'Projection stock' },
   { value: '/stock', label: 'Stocks' },
   { value: '/stock/calcul-besoin', label: 'Calcul de besoin - Appro' },
   { value: '/Indicateurs', label: 'Indicateurs' },
