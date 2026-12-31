@@ -573,7 +573,7 @@ export async function excelEcarts(
   })
   totB.font = { bold: true }
   // Ligne 1 : lien direct vers la liste des articles BLG (17/12/2026), en-têtes décalés en ligne 2.
-  const URL_BLG_ARTICLES = 'https://app.blgcloud.com/dakar-11-test/?app/article/part#'
+  const URL_BLG_ARTICLES = 'https://app.blgcloud.com/dakar-11/?app/article/part#'
   wsB.insertRow(1, [])
   const lien = wsB.getRow(1)
   lien.getCell(1).value = { text: `Ouvrir BLG – Articles : ${URL_BLG_ARTICLES}`, hyperlink: URL_BLG_ARTICLES }
