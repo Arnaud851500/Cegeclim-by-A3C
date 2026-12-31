@@ -242,7 +242,7 @@ export default function ReconstructionPage() {
           <div style={styles.kicker}>Stocks &amp; logistique · analyse rétrospective</div>
           <h1 style={styles.title}>Reconstruction du stock projeté</h1>
           <div style={styles.lead}>
-            Depuis l'image du jour SAGE (tous dépôts), le stock physique est déroulé à rebours avec les sorties BL clients et les réceptions fournisseurs réelles (lignes de CDF BLG). Pour chaque commande client créée depuis la date de départ, on rejoue la fin de journée de saisie : chaque promesse plus ancienne consomme le stock à sa propre date de livraison, chaque arrivage le recrée à la sienne. Une promesse est à problème si elle ne peut pas être livrée à sa date, ou si elle prend le stock d'une promesse plus lointaine qu'aucun arrivage ne recouvre à temps. Au-delà d'aujourd'hui, la courbe est prolongée avec les portefeuilles clients et fournisseurs.
+            Depuis le stock BLG du jour (tous dépôts), le stock physique est déroulé à rebours avec les sorties BL clients et les réceptions fournisseurs réelles (lignes de CDF BLG). Pour chaque commande client créée depuis la date de départ, on rejoue la fin de journée de saisie : chaque promesse plus ancienne consomme le stock à sa propre date de livraison, chaque arrivage le recrée à la sienne. Une promesse est à problème si elle ne peut pas être livrée à sa date, ou si elle prend le stock d'une promesse plus lointaine qu'aucun arrivage ne recouvre à temps. Au-delà d'aujourd'hui, la courbe est prolongée avec les portefeuilles clients et fournisseurs.
           </div>
         </div>
         <div style={styles.params}>
@@ -299,7 +299,7 @@ export default function ReconstructionPage() {
           <div style={styles.card}>
             <div style={styles.cardTitle}>Stock physique et stock projeté — réel jusqu'au {formatDateCourte(data.aujourdhui)}, puis projection du portefeuille jusqu'au {formatDateCourte(data.fin)}</div>
             <div style={styles.muted}>
-              Stock projeté = stock physique − toutes les commandes clients créées et non livrées (quelle que soit leur date). Points bleus : réceptions fournisseurs (réelles, puis CDF SAGE attendues). En pointillés : stock du jour + CDF attendues − CDC ouvertes à leur date de livraison ({formatNumber(meta.futur_cdc_nb)} CDC · {formatNumber(meta.futur_cdc_pieces)} pièces, dont {formatNumber(meta.futur_cdc_en_retard_pieces)} déjà en retard positionnées à demain). Zone orange : stock projeté négatif ; zone rouge : rupture physique à venir.
+              Stock projeté = stock physique − toutes les commandes clients créées et non livrées (quelle que soit leur date). Points bleus : réceptions fournisseurs (réelles, puis CDF BLG attendues). En pointillés : stock du jour + CDF attendues − CDC ouvertes à leur date de livraison ({formatNumber(meta.futur_cdc_nb)} CDC · {formatNumber(meta.futur_cdc_pieces)} pièces, dont {formatNumber(meta.futur_cdc_en_retard_pieces)} déjà en retard positionnées à demain). Zone orange : stock projeté négatif ; zone rouge : rupture physique à venir.
             </div>
             <ReconstructionChart serie={data.serie} aujourdhui={data.aujourdhui} />
           </div>
@@ -524,7 +524,7 @@ function ReconstructionChart({ serie, aujourdhui }: { serie: PointSerie[]; aujou
       <div style={styles.legend}>
         <span style={styles.legendItem}><span style={{ ...styles.legendDot, background: '#E9E5D6' }} />Stock physique (reconstruit, puis projeté en pointillés)</span>
         <span style={styles.legendItem}><span style={{ ...styles.legendDot, background: '#8FC7DA' }} />Stock projeté (physique − promesses ouvertes)</span>
-        <span style={styles.legendItem}><span style={{ ...styles.legendDot, background: '#101A2E', border: '1.5px solid #8FC7DA', boxSizing: 'border-box' }} />Réception attendue (CDF SAGE)</span>
+        <span style={styles.legendItem}><span style={{ ...styles.legendDot, background: '#101A2E', border: '1.5px solid #8FC7DA', boxSizing: 'border-box' }} />Réception attendue (CDF BLG)</span>
         <span style={styles.legendItem}><span style={{ ...styles.legendDot, background: 'rgba(193,104,60,0.5)' }} />Stock projeté négatif</span>
         <span style={styles.legendItem}><span style={{ ...styles.legendDot, background: 'rgba(200,60,60,0.6)' }} />Rupture physique à venir</span>
       </div>

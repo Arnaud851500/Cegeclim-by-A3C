@@ -158,7 +158,7 @@ export default function CorrectionsFinales({ depot, onFermer, onEnregistre }: Pr
             <h2 className="text-[17px] font-bold">✎ Corrections finales — {depot.depot_libelle}</h2>
             <p className="mt-0.5 max-w-[800px] text-[12px] text-[#8A8474]">
               Toutes les références de la liste, recomptées ou non. Cliquez sur une référence pour saisir sa quantité finale :
-              elle remplace le dernier comptage dans l’écart et l’export SAGE, et l’écart restant est validé avec le motif.
+              elle remplace le dernier comptage dans l’écart et l’export BLG, et l’écart restant est validé avec le motif.
             </p>
           </div>
           <button type="button" className={btn} onClick={onFermer}>✕</button>
@@ -184,7 +184,7 @@ export default function CorrectionsFinales({ depot, onFermer, onEnregistre }: Pr
         {ajoutOuvert && ajoutPossible && (
           <form className="flex flex-wrap items-end gap-2 border-b border-[#EFECE4] bg-[#F5F2FB] px-5 py-3" onSubmit={(e) => { e.preventDefault(); void ajouterReference() }}>
             <label className="text-[11px] font-bold uppercase tracking-wide text-[#8A8474]">Référence CEGECLIM
-              <input value={ajoutRef} onChange={(e) => setAjoutRef(e.target.value)} autoFocus placeholder="Réf. SAGE"
+              <input value={ajoutRef} onChange={(e) => setAjoutRef(e.target.value)} autoFocus placeholder="Référence"
                 className={`${ctl} mt-1 block w-48 font-bold uppercase`} />
             </label>
             <label className="text-[11px] font-bold uppercase tracking-wide text-[#8A8474]">Quantité finale{depot.statut === 'analyse' ? '' : ' (facultative)'}

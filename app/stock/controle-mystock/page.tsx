@@ -31,6 +31,7 @@ import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'reac
 import { useRouter, useSearchParams } from 'next/navigation'
 import ExcelJS from 'exceljs'
 import { supabase } from '@/lib/supabaseClient'
+import { sourceStock } from '@/lib/sourcesBlg'
 import {
   analyserRapprochement, resumerRapprochement, fmtDateHeureCourt,
   type Analyse, type DonneesRapprochement, type Explication, type Groupe, type LigneBase, type ResumeRapprochement,
@@ -66,7 +67,7 @@ const GROUPES: Record<Groupe, { libelle: string; court: string; bg: string; fg: 
 }
 const SUIVIS: Record<Suivi, string> = { a_analyser: 'À analyser', explique: 'Expliqué', corrige: 'Corrigé' }
 const TYPES_MVT: Record<TypeMouvement, { titre: string; aide: string }> = {
-  expedition: { titre: 'Préparations / expéditions', aide: 'reporting_commandes à la ligne : N° commande (BL SAGE ou transfert 28xxx), Référence, Quantité, date' },
+  expedition: { titre: 'Préparations / expéditions', aide: 'reporting_commandes à la ligne : N° commande (BL ou transfert), Référence, Quantité, date' },
   reception: { titre: 'Réceptions', aide: 'reporting_arrivages à la ligne : N° réception, Nom, Retour, Référence, Quantité, Date de validation' },
 }
 
@@ -172,11 +173,11 @@ function LigneExplication({ e }: { e: Explication }) {
 function resumeExplications(a: Analyse | undefined): string {
   if (!a || a.groupe === 'ok') return ''
   const lib: Record<string, string> = {
-    expedie_apres: 'BL expédié après l’image', pas_encore_expedie: 'BL pas encore expédié', expedie_avant_bl: 'expédié avant le BL SAGE',
-    retour_transit: 'retour en TRANSIT FMS', reception_sage_tard: 'réception SAGE après J', transfert_sage_tard: 'transfert SAGE après J',
+    expedie_apres: 'BL expédié après l’image', pas_encore_expedie: 'BL pas encore expédié', expedie_avant_bl: 'expédié avant le BL',
+    retour_transit: 'retour en TRANSIT FMS', reception_sage_tard: 'réception enregistrée après J', transfert_sage_tard: 'transfert enregistré après J',
     jamais_expedie: 'BL jamais expédié par FMS', prepare_avant: 'préparé avant l’image', depot_agence: 'BL sur dépôt agence',
-    bl_sans_ligne: 'référence absente du BL SAGE', retour: 'retour non entré', reception_non_vue: 'réception non vue dans SAGE',
-    transfert_avant: 'transfert non vu dans SAGE', transfert_apres: 'transfert après l’image', reception_sage_avance: 'réception SAGE en avance',
+    bl_sans_ligne: 'référence absente du BL', retour: 'retour non entré', reception_non_vue: 'réception non vue en stock',
+    transfert_avant: 'transfert non vu en stock', transfert_apres: 'transfert après l’image', reception_sage_avance: 'réception enregistrée en avance',
     qte_differente: 'quantité BL différente', bl_recents: 'BL récents non expédiés', hors_fichier: 'BL antérieur au fichier', unite: 'unité différente',
   }
   const parCode = new Map<string, { n: number; q: number }>()
@@ -197,7 +198,7 @@ async function exporterExcel(d: Donnees, analyses: Map<string, Analyse>) {
     { header: 'Désignation', key: 'designation', width: 40 },
     { header: 'Classement', key: 'groupe', width: 20 },
     { header: 'MyStock', key: 'my', width: 10, style: { numFmt: qte } },
-    { header: `SAGE fin ${fmtDate(d.controle.date_image)}`, key: 'sage', width: 11, style: { numFmt: qte } },
+    { header: `${sourceStock(d.controle.date_image)} fin ${fmtDate(d.controle.date_image)}`, key: 'sage', width: 11, style: { numFmt: qte } },
     { header: 'Écart', key: 'ecart', width: 9, style: { numFmt: qte } },
     { header: 'Valeur écart', key: 'val', width: 12, style: { numFmt: euro } },
     { header: 'Reste inexpliqué', key: 'residu', width: 10, style: { numFmt: qte } },
@@ -483,9 +484,9 @@ function ControleMyStock() {
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E5E1D8] bg-white px-4 py-2.5">
           <div className="min-w-0">
             <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#B4761A]">CEGECLIM — Stocks & logistique · Appro</p>
-            <h1 className="text-[20px] font-bold leading-tight tracking-tight">Contrôle stock FMS — SAGE ↔ MyStock</h1>
+            <h1 className="text-[20px] font-bold leading-tight tracking-tight">Contrôle stock FMS — BLG ↔ MyStock</h1>
             <p className="text-[11.5px] text-[#8A8474]">
-              L’image MyStock est comparée au stock réel SAGE du dépôt FMS (PL comprises) de la dernière photo SAGE prise avant l’heure de l’image ; les écarts sont expliqués par les mouvements SAGE et MyStock.
+              L’image MyStock est comparée au stock réel BLG du dépôt FMS (PL comprises) de la dernière photo prise avant l’heure de l’image (SAGE avant le 30/12/2026) ; les écarts sont expliqués par les mouvements BLG et MyStock.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -551,8 +552,8 @@ function ControleMyStock() {
                 </div>
                 <div className={`rounded-lg px-3 py-2 text-[12.5px] font-semibold ${photoRetenue ? 'bg-[#E9F5EA] text-[#2F6F33]' : 'bg-[#FCEFD9] text-[#96600F]'}`}>
                   {!fichier.heure ? 'Indiquez la date et l’heure de l’image.'
-                    : photoRetenue ? `Stock SAGE comparé : photo du ${fmtDate(photoRetenue.date_stock)} (import SAGE du ${fmtDateHeure(photoRetenue.loaded_at)}), dernière photo avant l’image.`
-                    : 'Aucune photo SAGE avant cette heure (photos quotidiennes depuis le 11/11/2026) : le stock SAGE sera reconstitué (partiel).'}
+                    : photoRetenue ? `Stock ${sourceStock(photoRetenue.date_stock)} comparé : photo du ${fmtDate(photoRetenue.date_stock)} (données du ${fmtDateHeure(photoRetenue.loaded_at)}), dernière photo avant l’image.`
+                    : 'Aucune photo de stock avant cette heure (photos quotidiennes depuis le 11/11/2026) : le stock sera reconstitué (partiel).'}
                 </div>
                 {apercu ? (
                   <div className="flex flex-wrap gap-4 text-[12.5px] text-[#3A362E]">
@@ -634,7 +635,7 @@ function ControleMyStock() {
             <table className="w-full text-[12.5px]">
               <thead className="bg-[#F4F3F0] text-left text-[10.5px] uppercase tracking-wide text-[#8A8474]">
                 <tr>
-                  <th className="px-3 py-1.5">Image du</th><th className="px-3 py-1.5">Stock SAGE du</th><th className="px-3 py-1.5">Fichier</th>
+                  <th className="px-3 py-1.5">Image du</th><th className="px-3 py-1.5">Stock du</th><th className="px-3 py-1.5">Fichier</th>
                   <th className="px-3 py-1.5 text-right">Expliqués</th><th className="px-3 py-1.5 text-right">À valider</th><th className="px-3 py-1.5 text-right">Sans explication</th>
                   <th className="px-3 py-1.5">Créé</th><th />
                 </tr>
@@ -669,7 +670,7 @@ function ControleMyStock() {
             <section className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E5E1D8] bg-white px-4 py-2.5 text-[12.5px]">
               <div>
                 <b>Image MyStock du {T ? fmtDateHeure(donnees.controle.heure_image) : fmtDate(donnees.controle.date_image)}</b> · {donnees.controle.fichier_nom}
-                {' · '}stock SAGE {donnees.meta.source_sage === 'photo' ? `photo du ${fmtDate(donnees.controle.date_image)} (import du ${fmtDateHeure(donnees.meta.photo_loaded_at)})` : 'reconstitué (partiel)'}
+                {' · '}stock {sourceStock(donnees.controle.date_image)} {donnees.meta.source_sage === 'photo' ? `photo du ${fmtDate(donnees.controle.date_image)} (données du ${fmtDateHeure(donnees.meta.photo_loaded_at)})` : 'reconstitué (partiel)'}
               </div>
               <div className="flex flex-wrap gap-1.5">
                 <span className={`rounded-full px-2.5 py-1 text-[11.5px] font-bold ${expOk ? 'bg-[#E9F5EA] text-[#2F6F33]' : 'bg-[#FCEFD9] text-[#96600F]'}`}>
@@ -715,7 +716,7 @@ function ControleMyStock() {
                       <th className="px-2 py-1.5">Désignation</th>
                       <th className="px-2 py-1.5">Classement</th>
                       <th className="px-2 py-1.5 text-right">MyStock</th>
-                      <th className="px-2 py-1.5 text-right" title="Stock réel SAGE du dépôt FMS, PL comprises, à la photo retenue">SAGE</th>
+                      <th className="px-2 py-1.5 text-right" title="Stock réel du dépôt FMS, PL comprises, à la photo retenue">{sourceStock(donnees.controle.date_image)}</th>
                       <th className="px-2 py-1.5 text-right">Écart</th>
                       <th className="px-2 py-1.5 text-right">Valeur</th>
                       <th className="px-2 py-1.5">Explications</th>
@@ -772,7 +773,7 @@ function ControleMyStock() {
 
             <div className="mt-3 grid grid-cols-3 gap-2">
               <Kpi label="MyStock (image)" value={fmtQte(fiche.qte_mystock)} sub={fiche.nb_lignes_fichier > 1 ? `${fiche.nb_lignes_fichier} lignes additionnées` : undefined} />
-              <Kpi label={`SAGE ${fmtDate(donnees.controle.date_image)} (stock réel)`} value={fmtQte(fiche.qte_sage)} sub={fiche.prepa_fin_j ? `PL comprises : ${fmtQte(fiche.prepa_fin_j)}` : undefined} />
+              <Kpi label={`${sourceStock(donnees.controle.date_image)} ${fmtDate(donnees.controle.date_image)} (stock réel)`} value={fmtQte(fiche.qte_sage)} sub={fiche.prepa_fin_j ? `PL comprises : ${fmtQte(fiche.prepa_fin_j)}` : undefined} />
               <Kpi label="Écart" value={signe(n0(fiche.ecart))} sub={n0(fiche.ecart_valeur) ? fmtEuro(n0(fiche.ecart_valeur)) : undefined} tone={n0(fiche.ecart) === 0 ? 'ok' : 'alerte'} />
             </div>
 
@@ -793,14 +794,14 @@ function ControleMyStock() {
               </div>
             )}
 
-            <h3 className="mt-4 text-[12px] font-bold uppercase tracking-wide text-[#8A8474]">BL SAGE et mouvements MyStock (J − 21 j → aujourd’hui)</h3>
+            <h3 className="mt-4 text-[12px] font-bold uppercase tracking-wide text-[#8A8474]">BL et mouvements MyStock (J − 21 j → aujourd’hui)</h3>
             <table className="mt-1 w-full text-[12px]">
               <thead className="text-left text-[10.5px] uppercase tracking-wide text-[#8A8474]">
                 <tr><th className="py-1">Date</th><th className="py-1">Source</th><th className="py-1">Document</th><th className="py-1">Tiers / dépôt</th><th className="py-1 text-right">Qté</th></tr>
               </thead>
               <tbody>
                 {[
-                  ...donnees.bl.filter((b) => b[0] === fiche.reference).map((b) => ({ tri: `${b[2]}T12:00`, date: fmtDate(b[2]), src: 'BL SAGE', doc: b[1], tiers: `${b[6] || ''} · ${b[4] || 'sans dépôt'}${b[5] ? ` · ${b[5]}` : ''}`, q: n0(b[3]) })),
+                  ...donnees.bl.filter((b) => b[0] === fiche.reference).map((b) => ({ tri: `${b[2]}T12:00`, date: fmtDate(b[2]), src: 'BL', doc: b[1], tiers: `${b[6] || ''} · ${b[4] || 'sans dépôt'}${b[5] ? ` · ${b[5]}` : ''}`, q: n0(b[3]) })),
                   ...donnees.mvt.filter((m) => m[0] === fiche.reference).map((m) => ({ tri: m[3], date: fmtDateHeureCourt(m[3]), src: m[1] === 'expedition' ? 'Expé. MyStock' : m[7] ? 'Retour MyStock' : 'Récep. MyStock', doc: m[2], tiers: m[5] || '', q: n0(m[4]) })),
                 ].sort((a, b) => a.tri.localeCompare(b.tri)).map((x, i) => (
                   <tr key={i} className={`border-t border-[#EFECE5] ${x.src.startsWith('BL') ? '' : 'bg-[#FAF9F6]'}`}>
@@ -815,7 +816,7 @@ function ControleMyStock() {
             </table>
             {donnees.photos.some((p) => p[0] === fiche.reference) && (
               <div className="mt-2 flex flex-wrap gap-1.5 text-[12px]">
-                <span className="font-bold text-[#8A8474]">Stock SAGE en fin de journée :</span>
+                <span className="font-bold text-[#8A8474]">Stock en fin de journée :</span>
                 {donnees.photos.filter((p) => p[0] === fiche.reference).map((p) => (
                   <span key={p[1]} className={`rounded-full border px-2 py-0.5 ${p[1] === donnees.controle.date_image ? 'border-[#111820] font-bold' : 'border-[#E5E1D8]'}`}>
                     {fmtDate(p[1])} : {fmtQte(n0(p[2]))}{n0(p[3]) ? ` (+${fmtQte(n0(p[3]))} transit)` : ''}
@@ -836,7 +837,7 @@ function ControleMyStock() {
                   ))}
                 </div>
                 <textarea value={annot.commentaire} onChange={(e) => setAnnot({ ...annot, commentaire: e.target.value })} rows={3}
-                  placeholder="Explication, action menée (dépôt du BL corrigé, régularisation SAGE, demande à FMS…)"
+                  placeholder="Explication, action menée (dépôt du BL corrigé, régularisation BLG, demande à FMS…)"
                   className="mt-2 w-full rounded-lg border border-[#E5E1D8] px-2.5 py-2 text-[13px] outline-none focus:border-[#B4761A]" />
                 {fiche.suivi_par && <div className="text-[11px] text-[#8A8474]">Dernière mise à jour : {fiche.suivi_par} · {fmtDateHeure(fiche.suivi_le)}</div>}
                 <div className="mt-2 flex justify-end gap-2">

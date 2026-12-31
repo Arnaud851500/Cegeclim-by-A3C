@@ -248,7 +248,7 @@ export default function StockGroupesPage() {
       header(ws1); data.periodes.forEach((p, i) => ws1.addRow({ p: libs[i], atp: p.atp, cdc: ventilGroupe[i]?.cumALivrer ?? 0, nl: ventilGroupe[i]?.cumNonLivrable ?? 0, cdcc: p.cdc_livrables, rec: p.receptions }))
 
       const ws2 = wb.addWorksheet('Par référence')
-      ws2.columns = [{ header: 'Référence', key: 'ref', width: 16 }, { header: 'Désignation', key: 'des', width: 40 }, { header: 'Stock Sage − PL', key: 'dispo', width: 16 }, { header: '1ʳᵉ pièce disponible', key: 'pd', width: 18 }, ...periodes.flatMap((p, i) => [{ header: `À livrer ${libs[i]}`, key: `liv${i}`, width: 16 }, { header: `dont non livrables ${libs[i]}`, key: `nl${i}`, width: 20 }, { header: `À recevoir ${libs[i]}`, key: `rec${i}`, width: 16 }, { header: `Stock projeté ${libs[i]}`, key: `sp${i}`, width: 18 }, { header: `Dispo nouvelles CDC ${libs[i]}`, key: `atp${i}`, width: 22 }])]
+      ws2.columns = [{ header: 'Référence', key: 'ref', width: 16 }, { header: 'Désignation', key: 'des', width: 40 }, { header: 'Stock BLG − PL', key: 'dispo', width: 16 }, { header: '1ʳᵉ pièce disponible', key: 'pd', width: 18 }, ...periodes.flatMap((p, i) => [{ header: `À livrer ${libs[i]}`, key: `liv${i}`, width: 16 }, { header: `dont non livrables ${libs[i]}`, key: `nl${i}`, width: 20 }, { header: `À recevoir ${libs[i]}`, key: `rec${i}`, width: 16 }, { header: `Stock projeté ${libs[i]}`, key: `sp${i}`, width: 18 }, { header: `Dispo nouvelles CDC ${libs[i]}`, key: `atp${i}`, width: 22 }])]
       header(ws2, 4); // Freeze after column D (index 3)
       data.references.forEach((r) => {
         const v = ventilParRef[r.ref] || []
@@ -388,13 +388,13 @@ export default function StockGroupesPage() {
             <span style={styles.legendItem}><span style={{ ...styles.legendDot, background: '#8fd4a8' }} />Vert : des pièces peuvent être promises à cette échéance</span>
             <span style={styles.legendItem}><span style={{ ...styles.legendDot, background: C_NONLIV }} />Rouge : rien de promissible (stock consommé par les CDC déjà prises)</span>
             <span style={styles.legendItem}><span style={{ ...styles.legendDot, background: C_LIV }} />Orange : CDC déjà en base, à leur date de livraison demandée</span>
-            <span style={styles.legendItem}><span style={{ ...styles.legendDot, background: C_REC }} />Bleu : commandes fournisseurs SAGE à recevoir</span>
+            <span style={styles.legendItem}><span style={{ ...styles.legendDot, background: C_REC }} />Bleu : commandes fournisseurs BLG à recevoir</span>
           </div>
 
           {/* ── Entrées / sorties par période (barres miroir) ── */}
           <div style={styles.card}>
             <div style={styles.cardHeaderRow}>
-              <div style={styles.cardTitle}>CDF à recevoir et CDC à livrer, période par période <span style={styles.muted}>(au-dessus : réceptions SAGE, CDF en retard ou sans date → demain · en dessous : CDC à leur date de livraison demandée)</span></div>
+              <div style={styles.cardTitle}>CDF à recevoir et CDC à livrer, période par période <span style={styles.muted}>(au-dessus : réceptions BLG, CDF en retard ou sans date → demain · en dessous : CDC à leur date de livraison demandée)</span></div>
               <div style={styles.muted}>{formatNumber(receptionsHorizon.reduce((s, r) => s + r.q, 0))} pièces à recevoir · {formatNumber(ventilGroupe.reduce((s, v) => s + v.aLivrer, 0))} à livrer sur l'horizon, dont <span style={{ color: C_NONLIV }}>{formatNumber(ventilGroupe.reduce((s, v) => s + v.nonLivrable, 0))} non livrables à leur date</span></div>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: `repeat(${ventilGroupe.length}, minmax(0, 1fr))`, gap: 10 }}>
@@ -435,7 +435,7 @@ export default function StockGroupesPage() {
                 <thead><tr>
                   <th style={styles.th}>Référence</th>
                   <th style={styles.th}>Ligne</th>
-                  <th style={{ ...styles.th, textAlign: 'right' }}>Stock Sage − PL</th>
+                  <th style={{ ...styles.th, textAlign: 'right' }}>Stock BLG − PL</th>
                   {data.periodes.map((p, i) => <th key={p.p} style={{ ...styles.th, textAlign: 'right' }}>{i === 0 ? "Auj. (+ retard)" : libellePeriode(p.p, i)}</th>)}
                   <th style={styles.th}>1ʳᵉ pièce disponible</th>
                 </tr></thead>
@@ -482,7 +482,7 @@ export default function StockGroupesPage() {
               </table>
             </div>
             <div style={{ ...styles.muted, marginTop: 8 }}>
-              « Stock Sage − PL » = stock tous dépôts moins les préparations de livraison, avant les CDC en retard (comptées dans la colonne « Auj. »). « CDC à livrer » à la date de livraison demandée ; « non livr. » = part qui ne sera pas complète à la fin de la période avec les réceptions connues. « Stock projeté » = Stock Sage − PL + reçu − à livrer en cumul. « Dispo nouvelles CDC » = plus bas niveau du stock projeté à partir de l'échéance : ce qu'on peut promettre sans repousser une CDC déjà prise.
+              « Stock BLG − PL » = stock tous dépôts moins les préparations de livraison, avant les CDC en retard (comptées dans la colonne « Auj. »). « CDC à livrer » à la date de livraison demandée ; « non livr. » = part qui ne sera pas complète à la fin de la période avec les réceptions connues. « Stock projeté » = Stock BLG − PL + reçu − à livrer en cumul. « Dispo nouvelles CDC » = plus bas niveau du stock projeté à partir de l'échéance : ce qu'on peut promettre sans repousser une CDC déjà prise.
             </div>
           </div>
 

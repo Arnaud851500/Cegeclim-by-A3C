@@ -17,6 +17,7 @@
  * Sources : RPC inv_* (supabase/migrations/20261101_inventaire_annuel.sql).
  */
 
+import { sourceStock } from '@/lib/sourcesBlg'
 import jsPDF from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import ExcelJS from 'exceljs'
@@ -299,11 +300,11 @@ export function commentairesLigne(l: LignePilotage): string {
  * référence CEGECLIM ; l'intertitre « Stock du dépôt » n'apparaît qu'après une section transit.
  */
 export function sectionLigne(l: { transit?: boolean; famille_macro?: string | null; depot_stock?: string | null; depot_stock_libelle?: string | null }): string {
-  if (l.transit) return `En transit — ${l.depot_stock_libelle || 'dépôt transit'} (dépôt SAGE n° ${l.depot_stock || '?'})`
+  if (l.transit) return `En transit — ${l.depot_stock_libelle || 'dépôt transit'} (dépôt n° ${l.depot_stock || '?'})`
   return 'Stock du dépôt'
 }
 
-export const AIDE_TRANSIT = 'Expédié par FMS, pas encore réceptionné dans SAGE : compter ce qui est physiquement arrivé à l’agence (0 si rien).'
+export const AIDE_TRANSIT = 'Expédié par FMS, pas encore réceptionné dans BLG : compter ce qui est physiquement arrivé à l’agence (0 si rien).'
 
 export function libelleDecision(d: Decision): string {
   return d === 'valide' ? 'Écart validé' : d === 'refuse' ? 'Écart refusé' : '—'
@@ -489,7 +490,7 @@ export async function excelEcarts(
 
   // 1. Écarts validés : une ligne par article et dépôt, quantité signée
   const valides = lignes.filter((l) => l.decision === 'valide' && n0(l.ecart) !== 0)
-  const ws1 = wb.addWorksheet('Écarts à passer SAGE')
+  const ws1 = wb.addWorksheet('Écarts validés')
   ws1.columns = [
     { header: 'N° dépôt', key: 'depot_num', width: 9 },
     { header: 'Dépôt', key: 'depot', width: 24 },
@@ -711,7 +712,7 @@ export function pdfListeComptageV2(
   const h = doc.internal.pageSize.getHeight()
   const titre = `${liste.campagne?.libelle || 'Inventaire'} - ${liste.depot_libelle}`
   const code = codeListe(liste.id, numero)
-  const sousTitre = `${ORDINAL[numero]} comptage - inventaire du ${fmtDate(liste.campagne?.date_inventaire)} - stock SAGE du ${fmtDateHeure(liste.stock_sage_le)}`
+  const sousTitre = `${ORDINAL[numero]} comptage - inventaire du ${fmtDate(liste.campagne?.date_inventaire)} - stock ${sourceStock(liste.stock_sage_le)} du ${fmtDateHeure(liste.stock_sage_le)}`
   const avec = !!opts.avecSaisies
 
   // Page 1 : en-tête complet. Titre, contexte et tri restent à gauche de l'encart équipe

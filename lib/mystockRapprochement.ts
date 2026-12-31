@@ -22,6 +22,7 @@
  * Convention de signe : chaque explication porte la quantité qu'elle apporte à l'écart
  * (MyStock − SAGE) ; la somme des explications retenues = écart.
  */
+import { sourceStock } from '@/lib/sourcesBlg'
 
 export type Niveau = 'sur' | 'avalider'
 export type Groupe = 'ok' | 'sur' | 'avalider' | 'inexplique'
@@ -146,6 +147,7 @@ function sousEnsemble(cands: Explication[], cible: number): Explication[] | null
 export function analyserRapprochement(d: DonneesRapprochement): Map<string, Analyse> {
   const out = new Map<string, Analyse>()
   const d0 = d.controle.date_image
+  const erp = sourceStock(d0) // stock comparé : BLG depuis le 30/12/2026, SAGE avant
   const T = d.controle.heure_image ? new Date(d.controle.heure_image) : finJourParis(d0)
   const jourT = jourParis(T)
   const debutFenetre = new Date(new Date(`${d0}T12:00:00Z`).getTime() - 21 * JOUR)
@@ -246,7 +248,7 @@ export function analyserRapprochement(d: DonneesRapprochement): Map<string, Anal
               const a = Math.min(reste, apres)
               if (a > 0) {
                 sur.push({ niveau: 'sur', code: 'expedie_apres', qte: a, documents: [b.bl],
-                  libelle: `BL ${b.bl} du ${fmtDateCourt(b.date)}${client} : sorti de SAGE, expédié par FMS le ${fmtDateHeureCourt(m!.ts.toISOString())}, après l'image` })
+                  libelle: `BL ${b.bl} du ${fmtDateCourt(b.date)}${client} : sorti de ${erp}, expédié par FMS le ${fmtDateHeureCourt(m!.ts.toISOString())}, après l'image` })
                 if (jourParis(m!.ts) === jourT) {
                   cands.push({ niveau: 'avalider', code: 'prepare_avant', qte: -a, documents: [b.bl],
                     libelle: `BL ${b.bl} : sans doute déjà préparé (sorti de MyStock) avant l'image, expédié le ${fmtDateHeureCourt(m!.ts.toISOString())}` })
@@ -257,15 +259,15 @@ export function analyserRapprochement(d: DonneesRapprochement): Map<string, Anal
                 const recent = finExp && new Date(`${b.date}T12:00:00Z`).getTime() > finExp.getTime() - 3 * JOUR
                 if (recent) {
                   sur.push({ niveau: 'sur', code: 'pas_encore_expedie', qte: r2, documents: [b.bl],
-                    libelle: `BL ${b.bl} du ${fmtDateCourt(b.date)}${client} : sorti de SAGE, pas encore expédié par FMS (fin du fichier des préparations)` })
+                    libelle: `BL ${b.bl} du ${fmtDateCourt(b.date)}${client} : sorti de ${erp}, pas encore expédié par FMS (fin du fichier des préparations)` })
                 } else {
                   cands.push({ niveau: 'avalider', code: 'jamais_expedie', qte: r2, documents: [b.bl],
-                    libelle: `BL ${b.bl} du ${fmtDateCourt(b.date)}${client}${b.mode ? `, ${b.mode}` : ''} : sorti du dépôt FMS dans SAGE mais jamais expédié par FMS → vérifier le dépôt du BL` })
+                    libelle: `BL ${b.bl} du ${fmtDateCourt(b.date)}${client}${b.mode ? `, ${b.mode}` : ''} : sorti du dépôt FMS dans ${erp} mais jamais expédié par FMS → vérifier le dépôt du BL` })
                 }
               }
             } else if (reste < 0) {
               cands.push({ niveau: 'avalider', code: 'qte_differente', qte: reste, documents: [b.bl],
-                libelle: `BL ${b.bl} : FMS a expédié ${q(avant)} pour ${q(b.fms)} dans SAGE` })
+                libelle: `BL ${b.bl} : FMS a expédié ${q(avant)} pour ${q(b.fms)} dans ${erp}` })
             }
           } else if (avant > 0) {
             const a = Math.min(avant, b.fms)
@@ -277,7 +279,7 @@ export function analyserRapprochement(d: DonneesRapprochement): Map<string, Anal
           const a = Math.min(b.autre, m.q - Math.max(0, b.fms))
           if (a > 0) {
             cands.push({ niveau: 'avalider', code: 'depot_agence', qte: -a, documents: [b.bl],
-              libelle: `BL ${b.bl}${client} sur le dépôt ${[...b.depots].join(', ')} dans SAGE mais expédié par FMS le ${fmtDateHeureCourt(m.ts.toISOString())} → corriger le dépôt` })
+              libelle: `BL ${b.bl}${client} sur le dépôt ${[...b.depots].join(', ')} dans ${erp} mais expédié par FMS le ${fmtDateHeureCourt(m.ts.toISOString())} → corriger le dépôt` })
           }
         }
       }
@@ -292,30 +294,30 @@ export function analyserRapprochement(d: DonneesRapprochement): Map<string, Anal
         if (m.ts <= T && m.ts >= debutFenetre) {
           if (!estTransfert) {
             cands.push({ niveau: 'avalider', code: 'bl_sans_ligne', qte: -m.q, documents: [doc],
-              libelle: `${doc}${dest} : FMS a expédié cette référence le ${quand}, absente de ce BL dans SAGE (substitution ?)` })
+              libelle: `${doc}${dest} : FMS a expédié cette référence le ${quand}, absente de ce BL dans ${erp} (substitution ?)` })
             continue
           }
           const jour = consommerDelta(-1, m.q, m.ts)
           if (jour && jour.proche) {
             sur.push({ niveau: 'sur', code: 'transfert_sage_tard', qte: -m.q, documents: [doc],
-              libelle: `Transfert ${doc}${dest} expédié par FMS le ${quand}, enregistré dans SAGE le ${fmtDateCourt(jour.jour)}` })
+              libelle: `Transfert ${doc}${dest} expédié par FMS le ${quand}, enregistré dans ${erp} le ${fmtDateCourt(jour.jour)}` })
           } else if (jour) {
             cands.push({ niveau: 'avalider', code: 'transfert_sage_tard', qte: -m.q, documents: [doc],
-              libelle: `Transfert ${doc}${dest} expédié par FMS le ${quand} ; une sortie SAGE de même quantité apparaît le ${fmtDateCourt(jour.jour)}` })
+              libelle: `Transfert ${doc}${dest} expédié par FMS le ${quand} ; une sortie ${erp} de même quantité apparaît le ${fmtDateCourt(jour.jour)}` })
           } else if (m.ts.getTime() >= new Date(`${d0}T00:00:00Z`).getTime() - 2 * JOUR) {
             cands.push({ niveau: 'avalider', code: 'transfert_avant', qte: -m.q, documents: [doc],
-              libelle: `Transfert ${doc}${dest} expédié par FMS le ${quand} : sortie SAGE non retrouvée après J` })
+              libelle: `Transfert ${doc}${dest} expédié par FMS le ${quand} : sortie ${erp} non retrouvée après J` })
           }
         } else if (estTransfert && m.ts > T && m.ts.getTime() <= T.getTime() + 3 * JOUR && !consommerDelta(-1, m.q, m.ts, true)) {
           cands.push({ niveau: 'avalider', code: 'transfert_apres', qte: m.q, documents: [doc],
-            libelle: `Transfert ${doc}${dest} expédié par FMS le ${quand} (après l'image) : déjà sorti de SAGE avant J ?` })
+            libelle: `Transfert ${doc}${dest} expédié par FMS le ${quand} (après l'image) : déjà sorti de ${erp} avant J ?` })
         }
       }
     } else {
       // Sans fichier des préparations couvrant l'image : hypothèse des BL SAGE récents non expédiés.
       if (Number(ligne.bl_non_expedies ?? 0) !== 0) {
         cands.push({ niveau: 'avalider', code: 'bl_recents', qte: Number(ligne.bl_non_expedies),
-          libelle: `BL SAGE datés depuis le ${ligne.bl_depuis ? fmtDateCourt(ligne.bl_depuis) : '?'} probablement pas encore expédiés (importer le fichier des préparations pour le confirmer)` })
+          libelle: `BL ${erp} datés depuis le ${ligne.bl_depuis ? fmtDateCourt(ligne.bl_depuis) : '?'} probablement pas encore expédiés (importer le fichier des préparations pour le confirmer)` })
       }
     }
 
@@ -329,23 +331,23 @@ export function analyserRapprochement(d: DonneesRapprochement): Map<string, Anal
           const a = Math.min(r.q, transitRestant)
           transitRestant -= a
           sur.push({ niveau: 'sur', code: 'retour_transit', qte: a, documents: [r.doc],
-            libelle: `Retour d'agence n° ${r.doc}${de} reçu par FMS le ${fmtDateHeureCourt(r.ts.toISOString())}, encore en TRANSIT ${d.meta.depot} dans SAGE` })
+            libelle: `Retour d'agence n° ${r.doc}${de} reçu par FMS le ${fmtDateHeureCourt(r.ts.toISOString())}, encore en TRANSIT ${d.meta.depot} dans ${erp}` })
           if (a < r.q) cands.push({ niveau: 'avalider', code: 'retour', qte: r.q - a, documents: [r.doc],
-            libelle: `Retour d'agence n° ${r.doc}${de} reçu le ${fmtDateHeureCourt(r.ts.toISOString())} : entrée SAGE non retrouvée` })
+            libelle: `Retour d'agence n° ${r.doc}${de} reçu le ${fmtDateHeureCourt(r.ts.toISOString())} : entrée ${erp} non retrouvée` })
           continue
         }
         const jour = consommerDelta(1, r.q, r.ts)
         if (jour) {
           const e: Explication = { niveau: jour.proche ? 'sur' : 'avalider', code: 'reception_sage_tard', qte: r.q, documents: [r.doc],
-            libelle: `Réception n° ${r.doc}${de} validée par FMS le ${fmtDateHeureCourt(r.ts.toISOString())}, ${jour.proche ? 'enregistrée' : 'une entrée SAGE de même quantité apparaît'} dans SAGE le ${fmtDateCourt(jour.jour)}` }
+            libelle: `Réception n° ${r.doc}${de} validée par FMS le ${fmtDateHeureCourt(r.ts.toISOString())}, ${jour.proche ? 'enregistrée' : `une entrée ${erp} de même quantité apparaît`} dans ${erp} le ${fmtDateCourt(jour.jour)}` }
           if (jour.proche) sur.push(e); else cands.push(e)
         } else if (r.ts.getTime() >= new Date(`${d0}T00:00:00Z`).getTime() - 7 * JOUR) {
           cands.push({ niveau: 'avalider', code: 'reception_non_vue', qte: r.q, documents: [r.doc],
-            libelle: `Réception n° ${r.doc}${de} validée par FMS le ${fmtDateHeureCourt(r.ts.toISOString())} : entrée en stock SAGE non retrouvée après J` })
+            libelle: `Réception n° ${r.doc}${de} validée par FMS le ${fmtDateHeureCourt(r.ts.toISOString())} : entrée en stock ${erp} non retrouvée après J` })
         }
       } else if (r.ts > T && r.ts.getTime() <= T.getTime() + 7 * JOUR && !consommerDelta(1, r.q, r.ts, true)) {
         cands.push({ niveau: 'avalider', code: 'reception_sage_avance', qte: -r.q, documents: [r.doc],
-          libelle: `Réception n° ${r.doc}${de} validée par FMS le ${fmtDateHeureCourt(r.ts.toISOString())}, après l'image : déjà entrée dans SAGE avant ?` })
+          libelle: `Réception n° ${r.doc}${de} validée par FMS le ${fmtDateHeureCourt(r.ts.toISOString())}, après l'image : déjà entrée dans ${erp} avant ?` })
       }
     }
 
@@ -372,7 +374,7 @@ export function analyserRapprochement(d: DonneesRapprochement): Map<string, Anal
       const k = sage > my ? sage / my : my / sage
       if (Number.isInteger(k) && k >= 2 && Math.abs(residu) === Math.abs(ecart)) {
         const u: Explication = { niveau: 'avalider', code: 'unite', qte: residu,
-          libelle: `Stock SAGE ${sage > my ? `= ${k} × MyStock` : `= MyStock / ${k}`} : unité de gestion différente entre SAGE et MyStock ?` }
+          libelle: `Stock ${erp} ${sage > my ? `= ${k} × MyStock` : `= MyStock / ${k}`} : unité de gestion différente entre ${erp} et MyStock ?` }
         cands.push(u)
         choix = [u]
       }

@@ -53,6 +53,7 @@ import {
   libelleDecision, libelleStatut, messageErreur, n0, pdfEcarts, pdfListeComptageV2, LIB_TRI, type TriListe,
   type Campagne, type CorrespondancesBlg, type InvDepot, type LignePilotage, type ListeSaisie, type SuiviDepot,
 } from '@/lib/inventaire'
+import { sourceStock } from '@/lib/sourcesBlg'
 import ImportFeuilles from '@/components/inventaire/ImportFeuilles'
 import CorrectionsFinales from '@/components/inventaire/CorrectionsFinales'
 
@@ -284,7 +285,7 @@ function PilotageInventaire() {
   const validerDepot = (id: string, valider: boolean) => executer('valider', async () => {
     await rpc('inv_depot_valider', { p_inv_depot_id: id, p_valider: valider })
     await rafraichirTout()
-    return valider ? 'Inventaire du dépôt validé : ses écarts validés sont prêts pour l’export SAGE.' : 'Validation annulée.'
+    return valider ? 'Inventaire du dépôt validé : ses écarts validés sont prêts pour l’export BLG.' : 'Validation annulée.'
   })
 
   // ── Éditions ───────────────────────────────────────────────────────────
@@ -311,7 +312,7 @@ function PilotageInventaire() {
       } catch { blg = null }
       await excelEcarts(lignes, suivi, { campagne: campagne.libelle, dateInventaire: campagne.date_inventaire, blg })
       const nbVal = valides.length
-      return `Export : ${nbVal} écart(s) validé(s) à passer dans SAGE / BLG, ${lignes.length} écart(s) au total.${blg ? '' : ' Correspondances BLG indisponibles : références BLG non renseignées.'}`
+      return `Export : ${nbVal} écart(s) validé(s) à passer dans BLG, ${lignes.length} écart(s) au total.${blg ? '' : ' Correspondances BLG indisponibles : références BLG non renseignées.'}`
     })
   }
 
@@ -410,7 +411,7 @@ function PilotageInventaire() {
             <h1 className="text-[20px] font-bold leading-tight tracking-tight">Inventaire — pilotage</h1>
             <p className="text-[11.5px] text-[#8A8474]">
               {campagne ? `${campagne.libelle} · inventaire du ${fmtDate(campagne.date_inventaire)}${campagne.statut === 'cloturee' ? ' · clôturée' : ''}` : 'Aucune campagne'}
-              {' · '}écart = dernier comptage − stock théorique SAGE, valorisé au PUMP du dépôt
+              {' · '}écart = dernier comptage − stock théorique, valorisé au PUMP du dépôt
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -426,7 +427,7 @@ function PilotageInventaire() {
             <button type="button" className={`${btnNoir} h-10`} disabled={!campagne || !suivi.some((d) => d.statut === 'comptage')} onClick={() => setImportOuvert(true)}
               title="Feuilles de comptage scannées de tous les dépôts : la liste est retrouvée par l'en-tête, saisie proposée à valider">📄 Intégrer des feuilles PDF</button>
             <button type="button" className={`${btn} h-10`} disabled={!campagne || occupe !== null || totaux.ecarts === 0} onClick={() => void imprimerEcarts(null)}>🖨 Écarts (PDF)</button>
-            <button type="button" className={`${btnNoir} h-10`} disabled={!campagne || occupe !== null || totaux.ecarts === 0} onClick={() => void exporterExcel()}>{occupe === 'excel' ? 'Export…' : '⬇ Excel écarts SAGE'}</button>
+            <button type="button" className={`${btnNoir} h-10`} disabled={!campagne || occupe !== null || totaux.ecarts === 0} onClick={() => void exporterExcel()}>{occupe === 'excel' ? 'Export…' : '⬇ Excel écarts BLG'}</button>
             <button type="button" className={`${btn} h-10`} onClick={() => void rafraichirTout()} title="Actualiser">↻</button>
           </div>
         </section>
@@ -448,7 +449,7 @@ function PilotageInventaire() {
               <Kpi label="Dépôts" value={fmtNum(suivi.length)} sub={`${totaux.prep} prép. · ${totaux.comptage} comptage · ${totaux.analyse} analyse · ${totaux.valide} validé(s)`} />
               <Kpi label="Lignes à inventorier" value={fmtNum(totaux.lignes)} sub={`valeur théorique ${fmtEuro(totaux.valeur)}`} />
               <Kpi label="Unités à compter" value={fmtQte(totaux.unites)}
-                sub={totaux.unitesTransit ? `stock théorique SAGE, dont ${fmtQte(totaux.unitesTransit)} en transit` : 'stock théorique SAGE des listes'} />
+                sub={totaux.unitesTransit ? `stock théorique, dont ${fmtQte(totaux.unitesTransit)} en transit` : 'stock théorique des listes'} />
               <Kpi label="Saisies en cours" value={totaux.aCompter ? `${fmtNum(totaux.saisies)} / ${fmtNum(totaux.aCompter)}` : '—'} sub={totaux.aCompter ? `références saisies · ${Math.round((totaux.saisies / totaux.aCompter) * 100)} % des comptages ouverts` : 'aucun comptage ouvert'} />
               <Kpi label="Écarts" value={fmtNum(totaux.ecarts)} sub={`${fmtNum(totaux.aDecider)} à décider`} tone={totaux.aDecider ? 'warn' : undefined} />
               <Kpi label="Écarts positifs" value={fmtEuro(totaux.plus)} tone="ok" />
@@ -461,7 +462,7 @@ function PilotageInventaire() {
               <button type="button" onClick={() => { setVoirPrep((v) => !v); void chargerOptions() }}
                 className="flex w-full items-center justify-between px-4 py-2.5 text-left">
                 <span className="text-[14px] font-bold">{voirPrep ? '▾' : '▸'} Préparer les listes d’inventaire</span>
-                <span className="text-[12px] text-[#8A8474]">dépôts × familles macro × familles × fournisseurs — photo du stock SAGE</span>
+                <span className="text-[12px] text-[#8A8474]">dépôts × familles macro × familles × fournisseurs — photo du stock BLG</span>
               </button>
               {voirPrep && (
                 <div className="space-y-3 border-t border-[#EFECE4] px-4 py-3">
@@ -533,7 +534,7 @@ function PilotageInventaire() {
                         <div className="flex flex-col gap-1">
                           <label className="flex items-center gap-2 text-[12.5px]">
                             <input type="checkbox" checked={prepTransit} onChange={(e) => setPrepTransit(e.target.checked)} />
-                            Inclure le stock en transit vers le dépôt (dépôt SAGE « TRANSIT … » : expédié par FMS, non réceptionné) — compté par l’agence, écart passé sur le dépôt transit
+                            Inclure le stock en transit vers le dépôt (dépôt BLG « TRANSIT … » : expédié par FMS, non réceptionné) — compté par l’agence, écart passé sur le dépôt transit
                           </label>
                           <label className="flex items-center gap-2 text-[12.5px]">
                             <input type="checkbox" checked={prepStockNul} onChange={(e) => setPrepStockNul(e.target.checked)} />
@@ -580,9 +581,9 @@ function PilotageInventaire() {
                     <tr>
                       <th className="px-3 py-2">Dépôt</th><th className="px-2 py-2">Statut</th><th className="px-2 py-2">Périmètre</th>
                       <th className="px-2 py-2">Comptages</th><th className="px-2 py-2">Avancement</th>
-                      <th className="px-2 py-2 text-right">Lignes</th><th className="px-2 py-2 text-right" title="Unités à compter : somme du stock théorique SAGE des lignes (transit compris)">Unités</th><th className="px-2 py-2 text-right">Valeur théo.</th>
+                      <th className="px-2 py-2 text-right">Lignes</th><th className="px-2 py-2 text-right" title="Unités à compter : somme du stock théorique des lignes (transit compris)">Unités</th><th className="px-2 py-2 text-right">Valeur théo.</th>
                       <th className="px-2 py-2 text-right">Écarts</th><th className="px-2 py-2 text-right">À décider</th>
-                      <th className="px-2 py-2 text-right">Écart net</th><th className="px-2 py-2">Stock SAGE du</th><th className="px-2 py-2" />
+                      <th className="px-2 py-2 text-right">Écart net</th><th className="px-2 py-2">Stock du</th><th className="px-2 py-2" />
                     </tr>
                   </thead>
                   <tbody>
@@ -642,7 +643,7 @@ function PilotageInventaire() {
                       <span className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${couleurStatut(detail.statut)}`}>{libelleStatut(detail)}</span>
                     </div>
                     <p className="mt-0.5 text-[12px] text-[#8A8474]">
-                      Stock SAGE du {fmtDateHeure(detail.stock_sage_le)} (photo prise le {fmtDateHeure(detail.stock_charge_le)})
+                      Stock {sourceStock(detail.stock_sage_le)} du {fmtDateHeure(detail.stock_sage_le)} (photo prise le {fmtDateHeure(detail.stock_charge_le)})
                       {detail.comptages.map((c) => ` · C${c.numero} ${c.initiales || '—'} ${c.statut === 'termine' ? `terminé ${fmtDateHeure(c.termine_le)}` : 'en cours'}`).join('')}
                       {detail.valide_le ? ` · validé le ${fmtDateHeure(detail.valide_le)} par ${detail.valide_par}` : ''}
                     </p>
@@ -660,7 +661,7 @@ function PilotageInventaire() {
                     )}
                     {suiviDetail && suiviDetail.nb_ecarts > 0 && <button type="button" className={btn} disabled={occupe !== null} onClick={() => void imprimerEcarts([detail.id])}>🖨 Écarts du dépôt</button>}
                     {(detail.statut === 'preparation' || (detail.statut === 'comptage' && detail.comptage_courant === 1)) && (
-                      <button type="button" className={btn} disabled={occupe !== null} onClick={() => void rafraichirStock(detail.id)} title="Recharger quantités et PUMP depuis la dernière synchro SAGE (saisies conservées)">
+                      <button type="button" className={btn} disabled={occupe !== null} onClick={() => void rafraichirStock(detail.id)} title="Recharger quantités et PUMP depuis la dernière lecture de BLG (saisies conservées)">
                         {occupe === 'stock' ? '…' : '↻ Rafraîchir le stock théorique'}
                       </button>
                     )}
@@ -690,7 +691,7 @@ function PilotageInventaire() {
                         </button>
                         <button type="button" className={btnNoir} disabled={occupe !== null || nbADeciderDetail > 0}
                           title={nbADeciderDetail > 0 ? `${nbADeciderDetail} écart(s) sans décision` : ''}
-                          onClick={() => setConfirmation({ titre: 'Valider l’inventaire du dépôt', bouton: 'Valider', texte: `Les écarts validés de ${detail.depot_libelle} seront prêts pour l’export SAGE.`, action: () => validerDepot(detail.id, true) })}>
+                          onClick={() => setConfirmation({ titre: 'Valider l’inventaire du dépôt', bouton: 'Valider', texte: `Les écarts validés de ${detail.depot_libelle} seront prêts pour l’export BLG.`, action: () => validerDepot(detail.id, true) })}>
                           ✓ Valider l’inventaire du dépôt
                         </button>
                       </>
@@ -706,7 +707,7 @@ function PilotageInventaire() {
                   <div className="grid grid-cols-2 gap-2 px-4 py-3 md:grid-cols-4 xl:grid-cols-8">
                     <Kpi label="Lignes" value={fmtNum(suiviDetail.nb_lignes)} sub={suiviDetail.nb_hors_liste ? `dont ${suiviDetail.nb_hors_liste} hors liste` : undefined} />
                     <Kpi label="Unités à compter" value={fmtQte(suiviDetail.qte_theorique)}
-                      sub={suiviDetail.qte_transit ? `stock théorique SAGE, dont ${fmtQte(suiviDetail.qte_transit)} en transit` : 'stock théorique SAGE'} />
+                      sub={suiviDetail.qte_transit ? `stock théorique, dont ${fmtQte(suiviDetail.qte_transit)} en transit` : 'stock théorique'} />
                     <Kpi label="Valeur théorique" value={fmtEuro(suiviDetail.valeur_theorique)} />
                     <Kpi label="Saisies" value={suiviDetail.nb_a_compter ? `${fmtNum(suiviDetail.nb_saisies)} / ${fmtNum(suiviDetail.nb_a_compter)}` : '—'}
                       sub={detail.statut === 'comptage' && suiviDetail.nb_a_compter ? `références · ${ORDINAL[detail.comptage_courant]} comptage · ${Math.round((suiviDetail.nb_saisies / suiviDetail.nb_a_compter) * 100)} %` : undefined} />
@@ -750,7 +751,7 @@ function PilotageInventaire() {
                       <button type="button" className={btn} disabled={occupe !== null}
                         onClick={() => setConfirmation({
                           titre: 'Valider tous les écarts restants', bouton: 'Tout valider',
-                          texte: `${nbADeciderDetail} écart(s) sans décision seront validés (passés dans SAGE).`,
+                          texte: `${nbADeciderDetail} écart(s) sans décision seront validés (à passer dans BLG).`,
                           action: () => decider(detail.lignes.filter((l) => aDecider(l, detail)).map((l) => l.id), 'valide'),
                         })}>Tout valider</button>
                     )}
@@ -796,7 +797,7 @@ function PilotageInventaire() {
                             <td className="whitespace-nowrap px-2 py-1.5 font-bold">
                               {l.reference}
                               {l.hors_liste && <span className="ml-1 rounded bg-[#FDF3E3] px-1 text-[10px] font-bold text-[#96600F]">hors liste</span>}
-                              {l.transit && <span className="ml-1 rounded bg-[#E8F0FB] px-1 text-[10px] font-bold text-[#1D4F91]" title={`${l.depot_stock_libelle} (dépôt SAGE n° ${l.depot_stock})`}>transit</span>}
+                              {l.transit && <span className="ml-1 rounded bg-[#E8F0FB] px-1 text-[10px] font-bold text-[#1D4F91]" title={`${l.depot_stock_libelle} (dépôt n° ${l.depot_stock})`}>transit</span>}
                             </td>
                             <td className="whitespace-nowrap px-2 py-1.5 text-[#5E5A44]">{l.ref_fournisseur || '—'}</td>
                             <td className="max-w-[320px] truncate px-2 py-1.5" title={`${l.designation || ''} · ${l.famille || ''} · ${l.fournisseur_nom || l.fournisseur || ''}`}>{l.designation}</td>

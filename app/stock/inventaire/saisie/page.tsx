@@ -40,6 +40,7 @@ import {
   lireQuantite, membresCommuns, messageErreur, normaliserEquipe, pdfListeComptageV2, sectionLigneV2, trierLignes,
   type InvDepot, type LigneSaisie, type ListeSaisie, type SaisieEquipe, type TriListe,
 } from '@/lib/inventaire'
+import { sourceStock } from '@/lib/sourcesBlg'
 import ImportFeuilles from '@/components/inventaire/ImportFeuilles'
 
 type InvAgence = InvDepot & { nb_a_compter: number; nb_saisies: number }
@@ -330,7 +331,7 @@ function SaisieInventaire() {
     setBrouillons((cur) => ({ ...cur, [l.id]: { qte: '', com: '', etat: 'idle' } }))
     setAjoutRef('')
     setSearch(l.reference); choisirFiltre('tous')
-    setInfo(`${l.reference} ajoutée à la liste (stock SAGE ${fmtQte(l.qte_theorique)}) : saisir la quantité trouvée.`)
+    setInfo(`${l.reference} ajoutée à la liste (stock théorique ${fmtQte(l.qte_theorique)}) : saisir la quantité trouvée.`)
     setTimeout(() => {
       const el = tableRef.current?.querySelector<HTMLInputElement>(`input[data-champ="qte"][data-id="${l.id}"]`)
       el?.focus()
@@ -358,7 +359,7 @@ function SaisieInventaire() {
             </h1>
             {liste && (
               <p className="text-[12px] text-[#8A8474]">
-                {liste.campagne?.libelle} · inventaire du {fmtDate(liste.campagne?.date_inventaire)} · stock SAGE du {fmtDateHeure(liste.stock_sage_le)}
+                {liste.campagne?.libelle} · inventaire du {fmtDate(liste.campagne?.date_inventaire)} · stock {sourceStock(liste.stock_sage_le)} du {fmtDateHeure(liste.stock_sage_le)}
               </p>
             )}
           </div>
@@ -623,7 +624,7 @@ function SaisieInventaire() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setCorrection(null)}>
           <div className="w-full max-w-lg rounded-xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
             <h2 className="text-[17px] font-bold">{correction.ligne.reference} — saisies par équipe</h2>
-            <p className="mt-0.5 text-[12.5px] text-[#5E5A44]">{correction.ligne.designation} · stock SAGE {fmtQte(correction.ligne.qte_theorique)}</p>
+            <p className="mt-0.5 text-[12.5px] text-[#5E5A44]">{correction.ligne.designation} · stock théorique {fmtQte(correction.ligne.qte_theorique)}</p>
             <table className="mt-3 w-full text-[13.5px]">
               <thead className="text-left text-[11px] font-bold uppercase tracking-wide text-[#8A8474]">
                 <tr><th className="py-1">Équipe</th><th className="py-1 text-center">Qté</th><th className="py-1">Commentaire</th><th /></tr>

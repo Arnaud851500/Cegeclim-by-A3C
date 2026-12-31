@@ -29,3 +29,9 @@ const PAGES_BIS: Record<string, DomaineDonnees[]> = {
 export function domainesBis(pathname: string): DomaineDonnees[] {
   return PAGES_BIS[pathname.replace(/\/+$/, '')] ?? []
 }
+
+/** Origine d'une photo de stock : BLG depuis la bascule du 30/12/2026, SAGE avant. */
+export const BASCULE_STOCK_BLG = '2026-12-30'
+export function sourceStock(le: string | null | undefined): 'BLG' | 'SAGE' {
+  return le && le.slice(0, 10) < BASCULE_STOCK_BLG ? 'SAGE' : 'BLG'
+}
