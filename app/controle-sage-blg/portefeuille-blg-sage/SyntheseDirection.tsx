@@ -174,7 +174,7 @@ export default function SyntheseDirection({ refreshTick, onData, onSelect }: {
         <div>
           <h2 style={s.title}>Synthèse direction — SAGE et BLG, toutes agences</h2>
           <span style={s.small}>
-            Commandes : calcul du {fmtDateTime(portefeuilles?.refreshed_at)} · Stock : photo SAGE du {fmtDateTime(stock?.photo_sage_le)}, synchro BLG du {fmtDateTime(stock?.blg_synchro_le)}
+            Commandes : SAGE figé au dernier import du 28/12/2026, calcul du {fmtDateTime(portefeuilles?.refreshed_at)} · Stock : photo SAGE du {fmtDateTime(stock?.photo_sage_le)}, synchro BLG du {fmtDateTime(stock?.blg_synchro_le)}
           </span>
         </div>
         <button type="button" style={s.btn} aria-expanded={!replie} onClick={() => setReplie((v) => !v)}>{replie ? 'Afficher' : 'Replier'}</button>

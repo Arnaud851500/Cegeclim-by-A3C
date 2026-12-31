@@ -1010,7 +1010,7 @@ function PortefeuilleBlgSageContent() {
           {domaine === 'ACHAT' ? 'Calcul' : 'Statuts'} : {fmtDateTime(matrice?.refreshed_at)}{domaine === 'ACHAT' ? '' : ' · écarts de valeur : toutes les 5 min'}
           {loadingMatrice ? ' · chargement…' : ''}
           <br />
-          Synchro BLG : {fmtDateTime(matrice?.blg_synchro)} · Import SAGE : {fmtDateTime(matrice?.sage_import)}
+          Synchro BLG : {fmtDateTime(matrice?.blg_synchro)} · SAGE figé, dernier import : {fmtDateTime(matrice?.sage_import)}
         </div>
       </div>
 
