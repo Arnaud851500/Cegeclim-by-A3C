@@ -346,7 +346,7 @@ export function getFirstAllowedPath(rights: AccessRights) {
   if (rights.can_documents) return '/documents'
   if (rights.can_stocks) return '/stock'
   if (rights.can_appro) return '/stock/calcul-besoin'
-  if (rights.can_projetblg) return '/controle-sage-blg/rapprochement-sage-blg'
+  if (rights.can_projetblg) return '/controle-sage-blg/portefeuille-blg-sage'
   if (rights.can_demarrage_blg) return '/demarrage-blg/monitoring'
   if (rights.can_transport) return '/logistique/transport'
   if (rights.can_paiement) return '/retards-paiement'

@@ -3,6 +3,7 @@ titre: Rapprochement SAGE ↔ BLG
 description: Nettoyage avant bascule BLG — rapprochement SAGE ↔ BLG des stocks par dépôt, CDF et CDC, règles d'écart
 aliases: [rapprochement SAGE BLG, /rapprochement-sage-blg, nettoyage SAGE BLG, Portefeuille BLG SAGE]
 ---
+- Écran « Rapprochement SAGE-BLG » supprimé du compagnon le 31/12/2026 : renvoyer vers « Portefeuille BLG – SAGE » et « Stock & PUMP SAGE – BLG »
 - Comparer stocks dépôt par dépôt, CDF et CDC dans SAGE et BLG ; identifier vite le type d'écart et comment nettoyer
 - Écarts connus : lignes soldées / supprimées dans SAGE non remontées dans BLG ; statuts (en cours BLG / finalisé SAGE) ; comparaison des entêtes séparée de celle des lignes
 - Articles « Matériel » BLG : repris à la bascule en éclatant les quantités en pièces (n° de série factice) ; d'ici là comparer au stock pièce BLG

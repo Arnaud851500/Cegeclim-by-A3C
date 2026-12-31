@@ -196,7 +196,7 @@ const PERMISSION_GROUPS: Array<{
     family: 'Projet BLG',
     hint: 'Cohérence SAGE ↔ BLG',
     items: [
-      { key: 'can_projetblg', label: 'Projet BLG', description: 'Contrôles articles, clients, fournisseurs et rapprochement SAGE ↔ BLG.' },
+      { key: 'can_projetblg', label: 'Projet BLG', description: 'Contrôles articles, clients, fournisseurs, stock et portefeuille SAGE ↔ BLG.' },
     ],
   },
   {

@@ -29,6 +29,7 @@
 // rattachée au droit can_dashboard (au lieu de can_allocation_ro).
 // 21/12/2026 : écran « Plan d’expédition FMS » supprimé (nettoyage, sans usage) ; la vue agence reste.
 // 31/12/2026 : « Plan d’expédition – vue agence » et « Projection stock » supprimés à la demande d’Arnaud.
+// 31/12/2026 : « Rapprochement SAGE-BLG » supprimé (le contrôle reste dans Portefeuille BLG – SAGE et Stock & PUMP).
 // ÉVOLUTION (2026-11-04) : « Plan d’expédition FMS » (/stock/plan-expedition-fms) ajouté sous
 // Portefeuille commandes fournisseurs (droit can_superuser ; page et RPC réservées à Arnaud).
 // ÉVOLUTION (2026-11-19) : « Tarifs fournisseurs » (/stock/tarifs-fournisseurs, can_appro) — tarif d'achat SAGE
@@ -381,7 +382,6 @@ export const NAV_BLOCS: NavBloc[] = [
       { label: 'Articles SAGE – BLG', path: '/controle-sage-blg/articles', activeLabel: 'Contrôle cohérence Articles SAGE-BLG', accessKey: 'can_projetblg', description: 'Contrôle de cohérence des articles entre SAGE et BLG.' },
       { label: 'Clients SAGE – BLG', path: '/controle-sage-blg/clients', activeLabel: 'Contrôle cohérence Client SAGE-BLG', accessKey: 'can_projetblg', description: 'Contrôle de cohérence des tiers, contacts et adresses de livraison.' },
       { label: 'Fournisseurs SAGE – BLG', path: '/controle-sage-blg/fournisseur-sage-blg', activeLabel: 'Contrôle cohérence Fournisseur SAGE-BLG', accessKey: 'can_projetblg', description: 'Contrôle de cohérence fournisseurs et articles entre SAGE et BLG.' },
-      { label: 'Rapprochement SAGE-BLG', path: '/controle-sage-blg/rapprochement-sage-blg', activeLabel: 'Rapprochement Sage-BLG, CDC, CDF, Stocks', accessKey: 'can_projetblg', description: 'Contrôle de cohérence SAGE-BLG CDC, CDF, Stock' },
       { label: 'Stock & PUMP SAGE – BLG', path: '/controle-sage-blg/stock-pump-sage-blg', activeLabel: 'Stock & PUMP SAGE ↔ BLG', accessKey: 'can_projetblg', description: 'Photo du stock SAGE du soir (23h20) comparée au stock BLG, par dépôt : écarts de quantité et de PUMP, synthèse par dépôt et export Excel.' },
       { label: 'Portefeuille BLG – SAGE', path: '/controle-sage-blg/portefeuille-blg-sage', activeLabel: 'Portefeuille BLG ↔ SAGE', accessKey: 'can_projetblg', description: 'Ventes (CDC) et achats (CDF) : commandes BLG ouvertes, terminées encore ouvertes dans SAGE et archivées × situation dans SAGE, plus les commandes SAGE absentes de BLG et les PL / BL / BR sans CDC — cases à corriger chaque jour, listes et export. Onglet « Corrections à faire » : liste à jour des lignes à corriger dans BLG avant la bascule, avec ce qu’il faut faire.' },
       { label: 'Flux des CDC SAGE', path: '/controle-sage-blg/flux-cdc-sage', activeLabel: 'Flux des CDC SAGE (suppressions / modifications)', accessKey: 'can_projetblg', description: 'Suppressions et modifications des commandes clients SAGE, datées à chaque import, et leur répercussion dans BLG.' },
