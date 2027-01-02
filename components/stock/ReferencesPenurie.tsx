@@ -349,7 +349,7 @@ function ArticleModal({ ligne, position, onPrev, onNext, onClose }: {
           <div className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
             <Kpi label="Prochaine dispo (nouvelle CDC)" value={ligne.date_prochaine_dispo ? fmtDate(ligne.date_prochaine_dispo) : 'Jamais'} sub={ligne.qte_prochaine_dispo !== null ? `${fmtNum(ligne.qte_prochaine_dispo)} promettable(s) à cette date` : DISPO_STYLE[ligne.dispo_par].label} tone={ligne.dispo_par === 'JAMAIS' ? 'violet' : 'warn'} />
             <Kpi label="Fin de période figée" value={finFenetre ? fmtDate(finFenetre) : '—'} sub={`délai ${fmtNum(ligne.delai_appro_jours)} j · ${DELAI_SOURCE[ligne.delai_source] || ligne.delai_source}`} />
-            <Kpi label="Stock dispo SAGE" value={fmtNum(ligne.stock_disponible)} sub={`réel ${fmtNum(ligne.stock_reel)} · réservé ${fmtNum(ligne.stock_reserve)}`} />
+            <Kpi label="Stock dispo BLG" value={fmtNum(ligne.stock_disponible)} sub={`réel ${fmtNum(ligne.stock_reel)} · réservé ${fmtNum(ligne.stock_reserve)}`} />
             <Kpi label="CDC période figée" value={fmtNum(ligne.besoin_periode_figee)} sub={`${fmtNum(ligne.nb_cdc_periode_figee)} CDC · ${fmtNum(ligne.besoin_cdc_total)} p. au total`} />
             <Kpi label="CDF en cours" value={fmtNum(ligne.receptions_total)} sub={`${fmtNum(ligne.nb_cdf)} CDF · ${fmtNum(ligne.receptions_periode_figee)} p. dans la période figée`} />
             <Kpi label="Manque période figée" value={fmtNum(ligne.manque_periode_figee)} sub={ligne.date_rupture ? `rupture le ${fmtDate(ligne.date_rupture)}` : 'pas de rupture projetée'} tone={ligne.manque_periode_figee > 0 ? 'alerte' : 'ok'} />
@@ -437,7 +437,7 @@ function ArticleModal({ ligne, position, onPrev, onNext, onClose }: {
                       <tr key={`${r.numero_cdf}-${i}`} className="border-t border-[#F0EDE6]">
                         <td className="whitespace-nowrap px-2 py-1">
                           {r.date_reception_retenue ? fmtDate(r.date_reception_retenue) : <span className="font-semibold text-amber-800" title="Aucune date de réception saisie sur la commande fournisseur dans BLG">date inconnue</span>}
-                          {r.date_reception_retenue && r.hypothese_reception && r.hypothese_reception !== 'PREVUE' && <span className="ml-1 text-[10px] font-bold text-amber-800" title={`Date SAGE : ${fmtDate(r.date_livraison_sage)} — supposée reçue demain`}>{r.hypothese_reception === 'RETARD' ? 'retard' : 'sans date'}</span>}
+                          {r.date_reception_retenue && r.hypothese_reception && r.hypothese_reception !== 'PREVUE' && <span className="ml-1 text-[10px] font-bold text-amber-800" title={`Date BLG : ${fmtDate(r.date_livraison_sage)} — supposée reçue demain`}>{r.hypothese_reception === 'RETARD' ? 'retard' : 'sans date'}</span>}
                         </td>
                         <td className="whitespace-nowrap px-2 py-1 font-semibold">{r.numero_cdf}</td>
                         <td className="whitespace-nowrap px-2 py-1">{fmtDate(r.date_commande)}</td>
@@ -786,7 +786,7 @@ function ReferencesPenurie() {
                   <Th k="attente" right title="Jours entre aujourd'hui et la prochaine dispo">Attente</Th>
                   <th className="sticky top-0 z-10 whitespace-nowrap bg-[#F4F3F0] px-2 py-2 text-right font-bold" title="Quantité promettable à la date de prochaine dispo (CDF en cours) — au-delà, selon l'appro lancé">Qté à cette date</th>
                   <th className="sticky top-0 z-10 whitespace-nowrap bg-[#F4F3F0] px-2 py-2 text-left font-bold">Dispo par</th>
-                  <Th k="stock_disponible" right title="Stock SAGE tous dépôts, réel − préparé">Stock dispo</Th>
+                  <Th k="stock_disponible" right title="Stock BLG tous dépôts, réel − préparé">Stock dispo</Th>
                   <Th k="nb_cdc_periode_figee" right title="Commandes clients livrables dans la période figée">CDC pér. figée</Th>
                   {vue === 'appro' && (
                     <>

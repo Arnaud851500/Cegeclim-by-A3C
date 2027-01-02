@@ -2338,7 +2338,7 @@ export default function PortefeuilleLivraisonPage() {
               </select>
             </label>
             {enlevementsApplicables && (access.allowedAgences.length > 0 || selectedAgence) && (
-              <label className="col-span-2 space-y-0.5" title="Commandes SAGE en « COMPTOIR AGENCE » dont le dépôt d'enlèvement est dans votre agence, pour des clients rattachés à d'autres agences / commerciaux.">
+              <label className="col-span-2 space-y-0.5" title="Commandes BLG en « COMPTOIR AGENCE » dont le dépôt d'enlèvement est dans votre agence, pour des clients rattachés à d'autres agences / commerciaux.">
                 <span className={labelCls}>Enlèvements d&apos;autres agences</span>
                 <select value={selectedEnlevement} onChange={(e) => { setSelectedEnlevement(e.target.value as EnlevementMode); applyDetailSelection(null) }} className={inputCls}>
                   <option value="INCLURE">Inclus (enlèvement dans mon agence){nbDocsEnlevementExterne ? ` · ${nbDocsEnlevementExterne}` : ''}</option>
@@ -3176,7 +3176,7 @@ export default function PortefeuilleLivraisonPage() {
         <footer className="space-y-1 px-1 pt-2 text-[11px] leading-snug text-slate-400">
           <p>Contrôle groupé des BL : un seul forfait par Date BL / N° tiers / Mode d'expédition / Lieu de livraison. Les BL à corriger sont identifiés avec une action Ajouter, Supprimer ou Vérifier.</p>
           <p>Les CDC en retard de livraison ({getCdcRetardDescription()}) sont surlignées en rouge.</p>
-          <p>Couverture stock des CDC : stock global tous dépôts + réceptions fournisseurs attendues (commandes SAGE non réceptionnées), besoins servis par date de livraison puis date de création ; les commandes fournisseurs en retard ou sans date sont supposées reçues demain. Une ligne livrable après la période figée (aujourd'hui + délai d'appro de la référence) n'est pas en alerte : elle est « à couvrir par appro ». Dates de prochaine dispo par référence : écran Références en pénurie. « Hors contrôle » : référence non gérée en stock (prestation, article divers) ou quantité nulle.</p>
+          <p>Couverture stock des CDC : stock global tous dépôts + réceptions fournisseurs attendues (commandes BLG non réceptionnées), besoins servis par date de livraison puis date de création ; les commandes fournisseurs en retard ou sans date sont supposées reçues demain. Une ligne livrable après la période figée (aujourd'hui + délai d'appro de la référence) n'est pas en alerte : elle est « à couvrir par appro ». Dates de prochaine dispo par référence : écran Références en pénurie. « Hors contrôle » : référence non gérée en stock (prestation, article divers) ou quantité nulle.</p>
           <p>⛔ Date interdite : commande repérée au moins une fois par le contrôle des dates de livraison interdites (date promise sans tenir compte du stock : intenable, ou prise sur le stock d'une commande plus ancienne), mémorisée sans limite de durée depuis le 24/11/2026 ; « corrigée » = le dernier contrôle ne la voit plus en défaut. Une commande peut être « couverte » aujourd'hui tout en ayant été saisie à une date interdite. L'historique des dates de livraison est photographié toutes les heures depuis le 24/11/2026.</p>
           <p>Par défaut, la sélection couvre les livraisons jusqu'à aujourd'hui + 2 mois (retards inclus).</p>
         </footer>

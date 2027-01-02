@@ -1246,9 +1246,9 @@ function EquivalencesRO() {
             ))}
             {!loading && (
               <p className="px-1 text-[10.5px] text-[#8A8474]">
-                Dispo auj. = quantité promettable immédiatement (point bas du stock projeté : stock SAGE réel − préparé + CDF − CDC, toutes dates connues) ; dispo fin déc. = même calcul à partir du 31/12, arrivages de novembre-décembre compris.
+                Dispo auj. = quantité promettable immédiatement (point bas du stock projeté : stock BLG réel − préparé + CDF − CDC, toutes dates connues) ; dispo fin déc. = même calcul à partir du 31/12, arrivages de novembre-décembre compris.
                 Bloc = min(dispo du composant ÷ quantité) sur les composants de la solution.
-                Un composant ×2, ×3… est utilisé dans plusieurs solutions : son stock est partagé. Prix = prix public SAGE. Arrivages = CDF SAGE en cours, à leur date de réception retenue.
+                Un composant ×2, ×3… est utilisé dans plusieurs solutions : son stock est partagé. Prix = prix public SAGE. Arrivages = CDF BLG en cours, à leur date de réception retenue.
                 Aides = note « ACTION 2 » aux commerciaux (chèque énergie Hitachi 500 €, remise complémentaire jusqu’à 10 % selon la gamme, tarif promo Yutaki H).
                 Bilan client = écart de prix net + perte de prime CEE − chèque énergie − remise complémentaire ; ≤ 0 : le client n’y perd pas.
               </p>

@@ -411,7 +411,7 @@ export default function FinancementDossierPage() {
       const { data, error } = await supabase.rpc('cee_sync_sage', cle ? { p_dossier: dossierId, p_cle: cle } : { p_dossier: dossierId })
       setSyncBusy(false)
       if (error) {
-        if (!silencieux) setToast({ tone: 'error', text: `Synchronisation SAGE impossible : ${error.message}` })
+        if (!silencieux) setToast({ tone: 'error', text: `Synchronisation BLG impossible : ${error.message}` })
         return
       }
       const res = data as SyncResultat
@@ -421,13 +421,13 @@ export default function FinancementDossierPage() {
           tone: 'success',
           text:
             res.mode === 'auto'
-              ? `Parcours SAGE « ${res.parcours || '—'} » rattaché automatiquement (référence chantier). Devis, commande, BL, facture et échéance mis à jour.`
-              : 'Données SAGE mises à jour (devis, commande, BL, facture, CEE Premium, échéance).',
+              ? `Parcours BLG « ${res.parcours || '—'} » rattaché automatiquement (référence chantier). Devis, commande, BL, facture et échéance mis à jour.`
+              : 'Données BLG mises à jour (devis, commande, BL, facture, CEE Premium, échéance).',
         })
       } else if (res.candidats && res.candidats.length > 1) {
         setCandidats(res.candidats)
       } else if (!silencieux) {
-        setToast({ tone: 'error', text: res.message || 'Aucune donnée SAGE trouvée.' })
+        setToast({ tone: 'error', text: res.message || 'Aucune donnée BLG trouvée.' })
       }
       await charger()
     },
@@ -635,7 +635,7 @@ export default function FinancementDossierPage() {
               </div>
             </div>
             <p className="mt-1 text-xs text-slate-500">
-              Chaque caractéristique est comparée entre la saisie, les pièces contrôlées et SAGE. L&apos;adresse de l&apos;avis d&apos;imposition doit être recopiée à l&apos;identique sur la note de
+              Chaque caractéristique est comparée entre la saisie, les pièces contrôlées et BLG. L&apos;adresse de l&apos;avis d&apos;imposition doit être recopiée à l&apos;identique sur la note de
               dimensionnement, le devis et la facture. Les passages 2 → 3 et 7 → 8 sont bloqués tant qu&apos;un écart n&apos;est pas corrigé ou accepté.
             </p>
 
@@ -770,7 +770,7 @@ export default function FinancementDossierPage() {
                 }`}
               />
               {dossier.date_echeance_libelle && <div className="-mt-1 text-right text-[11px] text-slate-400">{dossier.date_echeance_libelle}</div>}
-              <Ligne label="Mention CEE Premium SAGE" value={dossier.mention_cee_sage === null || dossier.mention_cee_sage === undefined ? '—' : dossier.mention_cee_sage ? 'Oui' : 'Non'} />
+              <Ligne label="Mention CEE Premium BLG" value={dossier.mention_cee_sage === null || dossier.mention_cee_sage === undefined ? '—' : dossier.mention_cee_sage ? 'Oui' : 'Non'} />
             </div>
             <button
               type="button"
@@ -778,11 +778,11 @@ export default function FinancementDossierPage() {
               onClick={() => void synchroniserSage()}
               className="mt-4 h-10 w-full rounded-xl border-2 border-[#111820] text-sm font-semibold text-[#111820] hover:bg-[#111820] hover:text-white disabled:opacity-50"
             >
-              {syncBusy ? 'Lecture de SAGE…' : 'Synchroniser avec SAGE'}
+              {syncBusy ? 'Lecture de BLG…' : 'Synchroniser avec BLG'}
             </button>
             <div className="mt-2 text-xs text-slate-400">
               {dossier.sage_synchro_le ? `Dernière synchronisation : ${formatDateHeure(dossier.sage_synchro_le)}` : 'Jamais synchronisé'} · rapprochement par n° pro + n° devis ou commande CEGECLIM, à défaut par
-              la référence chantier SAGE ↔ nom du bénéficiaire
+              la référence chantier BLG ↔ nom du bénéficiaire
             </div>
           </section>
 
@@ -801,7 +801,7 @@ export default function FinancementDossierPage() {
               </div>
             </div>
             <p className="mt-1 text-xs text-slate-500">
-              La valeur retenue est celle saisie ; à défaut, la première valeur lue sur une pièce ou dans SAGE. Les valeurs relevées sur chaque pièce sont affichées en dessous.
+              La valeur retenue est celle saisie ; à défaut, la première valeur lue sur une pièce ou dans BLG. Les valeurs relevées sur chaque pièce sont affichées en dessous.
             </p>
 
             <div className="mt-4 space-y-4">
@@ -1077,10 +1077,10 @@ export default function FinancementDossierPage() {
 
       {/* Choix du parcours SAGE quand plusieurs correspondent -------------- */}
       {candidats && (
-        <Modale titre="Rattacher le dossier à un parcours SAGE" onClose={() => setCandidats(null)}>
+        <Modale titre="Rattacher le dossier à un parcours BLG" onClose={() => setCandidats(null)}>
           <p className="text-sm text-slate-600">
             Plusieurs parcours de vente de {dossier.pro_raison_sociale || 'ce client'} portent une référence chantier proche de « {dossier.beneficiaire_nom || dossier.chantier_nom} ». Choisissez celui qui
-            correspond à ce dossier : devis, commande, BL et facture seront repris de SAGE.
+            correspond à ce dossier : devis, commande, BL et facture seront repris de BLG.
           </p>
           <div className="mt-4 space-y-2">
             {candidats.map((c) => (

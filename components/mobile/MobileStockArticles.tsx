@@ -526,7 +526,7 @@ export default function MobileStockArticles({
             color: dispoFiltre !== 'tous' ? '#8FC7DA' : 'rgba(255,255,255,0.7)', fontSize: 12.5, fontWeight: 600,
           }}
         >
-          Stock Sage − PL : {dispoFiltre === 'tous' ? 'Tous' : dispoFiltre === 'oui' ? '> 0' : '≤ 0'}
+          Stock BLG − PL : {dispoFiltre === 'tous' ? 'Tous' : dispoFiltre === 'oui' ? '> 0' : '≤ 0'}
         </button>
         {filtresActifs && (
           <button
@@ -574,7 +574,7 @@ export default function MobileStockArticles({
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {depot && (
             <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)', lineHeight: 1.4 }}>
-              « Sage − PL » = stock du dépôt {depotCourt(depot)}. « Dispo immédiate » = nouvelle commande, tous dépôts confondus.
+              « BLG − PL » = stock du dépôt {depotCourt(depot)}. « Dispo immédiate » = nouvelle commande, tous dépôts confondus.
             </div>
           )}
           {results.map((r) => {
@@ -614,7 +614,7 @@ export default function MobileStockArticles({
                     value={d ? formatNumber(d.qte_immediate) : '…'}
                     accent={d ? couleurDispo(d.qte_immediate) : 'rgba(255,255,255,0.35)'}
                   />
-                  <MiniStat label={depot ? 'Sage − PL dépôt' : 'Sage − PL'} value={formatNumber(r.stock_disponible)} accent={couleurStock(r.stock_disponible)} />
+                  <MiniStat label={depot ? 'BLG − PL dépôt' : 'BLG − PL'} value={formatNumber(r.stock_disponible)} accent={couleurStock(r.stock_disponible)} />
                   <MiniStat label="Réel" value={formatNumber(r.stock_reel)} />
                   <MiniStat
                     label="À terme"
@@ -775,7 +775,7 @@ function PanneauDepot({ depot, onChoisir, onClose }: { depot: string | null; onC
         <div style={{ width: 36, height: 4, borderRadius: 2, background: 'rgba(255,255,255,0.2)', margin: '0 auto 6px' }} />
         <div style={{ fontSize: 16, fontWeight: 700, color: '#fff' }}>Dépôt</div>
         <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.45)', marginBottom: 4 }}>
-          Choisir un dépôt affiche directement son stock Sage − PL, sans avoir besoin de taper une recherche. La dispo pour nouvelle commande reste calculée tous dépôts confondus.
+          Choisir un dépôt affiche directement son stock BLG − PL, sans avoir besoin de taper une recherche. La dispo pour nouvelle commande reste calculée tous dépôts confondus.
         </div>
         <PanneauChoix label="Tous les dépôts (global)" actif={!depot} onClick={() => { onChoisir(null); onClose() }} />
         {DEPOTS_PROPOSES.map((d) => (
@@ -1036,7 +1036,7 @@ function StockArticleDetailSheet({
           {/* ── Par dépôt ── */}
           <div>
             <div style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'rgba(255,255,255,0.4)' }}>
-              Stock Sage − PL au départ du dépôt
+              Stock BLG − PL au départ du dépôt
             </div>
             <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.35)', margin: '3px 0 8px', lineHeight: 1.4 }}>
               Stock physique du dépôt moins ses préparations de livraison. Les commandes clients ne sont pas rattachées à un dépôt : la dispo pour nouvelle commande ne se calcule que tous dépôts confondus.
@@ -1211,7 +1211,7 @@ function BandeauTousDepots({
         </div>
         {/* Stock Sage − PL */}
         <div style={{ borderRadius: 12, border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(255,255,255,0.03)', padding: '10px 12px', minWidth: 0 }}>
-          <div style={{ ...libelle, color: 'rgba(255,255,255,0.5)' }}>Stock Sage − PL<br />avant CDC en portefeuille</div>
+          <div style={{ ...libelle, color: 'rgba(255,255,255,0.5)' }}>Stock BLG − PL<br />avant CDC en portefeuille</div>
           {stockLoading && !dispo ? (
             <div style={{ marginTop: 8, fontSize: 12.5, color: 'rgba(255,255,255,0.35)' }}>Chargement…</div>
           ) : (
@@ -1254,7 +1254,7 @@ function BandeauTousDepots({
 
       {!dispoLoading && dispo && stockSagePL > immediate && (
         <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.45)', lineHeight: 1.4 }}>
-          Sur les {formatNumber(stockSagePL)} en stock Sage − PL, {formatNumber(stockSagePL - Math.max(0, immediate))} sont déjà promis aux commandes clients en portefeuille. Seule la dispo nouvelle commande peut être promise sans retarder une CDC.
+          Sur les {formatNumber(stockSagePL)} en stock BLG − PL, {formatNumber(stockSagePL - Math.max(0, immediate))} sont déjà promis aux commandes clients en portefeuille. Seule la dispo nouvelle commande peut être promise sans retarder une CDC.
         </div>
       )}
     </div>

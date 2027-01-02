@@ -57,7 +57,7 @@ export const STOCK_COLONNES: Array<{ key: StockColonne; label: string }> = [
   { key: 'stock', label: 'Stock' },
   { key: 'reserve', label: 'Réservé (CDC + PL)' },
   { key: 'commande', label: 'En commande' },
-  { key: 'arrivages', label: 'Arrivages (dates SAGE)' },
+  { key: 'arrivages', label: 'Arrivages (dates BLG)' },
 ]
 export const STOCK_COLONNES_DEFAUT: StockColonne[] = ['stock', 'reserve', 'commande', 'arrivages']
 

@@ -274,24 +274,24 @@ export default function FinancementDashboardPage() {
               type="button"
               disabled={syncBusy}
               onClick={() => void rapprocherSageTous()}
-              title="Synchronise avec SAGE tous les dossiers non clôturés : devis, commande, BL, facture et échéance"
+              title="Synchronise avec BLG tous les dossiers non clôturés : devis, commande, BL, facture et échéance"
               className="h-10 rounded-xl bg-[#9EAD43] px-4 text-sm font-semibold text-[#111820] hover:brightness-110 disabled:opacity-50"
             >
-              {syncBusy ? 'Rapprochement SAGE en cours…' : 'Rapprocher SAGE (dossiers en cours)'}
+              {syncBusy ? 'Rapprochement BLG en cours…' : 'Rapprocher BLG (dossiers en cours)'}
             </button>
           </div>
         </div>
       </header>
 
       <main className="mx-auto w-full max-w-[1760px] px-4 py-6 md:px-8">
-        {syncErreur && <div className="mb-4 rounded-xl border border-[#E7B7A6] bg-[#FBE9E9] px-4 py-3 text-sm text-[#A32C2C]">Rapprochement SAGE impossible : {syncErreur}</div>}
+        {syncErreur && <div className="mb-4 rounded-xl border border-[#E7B7A6] bg-[#FBE9E9] px-4 py-3 text-sm text-[#A32C2C]">Rapprochement BLG impossible : {syncErreur}</div>}
         {syncResultat && (
           <div className="mb-4 rounded-xl border border-[#BEDCC2] bg-[#EAF3E8] px-4 py-3 text-sm text-[#2E6B3E]">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span>
-                Rapprochement SAGE : {syncResultat.rapproches} / {syncResultat.total} dossier(s) mis à jour
+                Rapprochement BLG : {syncResultat.rapproches} / {syncResultat.total} dossier(s) mis à jour
                 {syncResultat.a_choisir ? ` · ${syncResultat.a_choisir} à choisir sur la fiche` : ''}
-                {syncResultat.non_trouves ? ` · ${syncResultat.non_trouves} sans parcours SAGE trouvé` : ''}
+                {syncResultat.non_trouves ? ` · ${syncResultat.non_trouves} sans parcours BLG trouvé` : ''}
                 {syncResultat.sans_pro ? ` · ${syncResultat.sans_pro} sans n° pro` : ''}
                 {syncResultat.erreurs ? ` · ${syncResultat.erreurs} en erreur` : ''}
               </span>

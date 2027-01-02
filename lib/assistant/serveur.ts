@@ -190,7 +190,7 @@ Pour ces tables, n'appelle pas colonnes_table : les colonnes sont ci-dessus. Pou
 - Si une requête échoue, lis l'erreur, corrige et relance (au besoin en vérifiant les colonnes).
 - N'écris AUCUN texte avant d'avoir fini tes recherches : appelle directement les outils, puis rédige la réponse en une fois. L'utilisateur ne voit ni tes étapes ni tes requêtes d'exploration, seulement ta réponse finale et les tableaux des requêtes marquées resultat_final (mets false sur les requêtes de contrôle ou d'exploration).
 - Rapidité : quand plusieurs lectures ou requêtes sont indépendantes, demande-les toutes dans le même tour (elles s'exécutent en parallèle). Vise peu d'allers-retours : une requête de contrôle au plus, puis la requête de réponse.
-- sage.bdcf (CDF SAGE non réceptionnées, al_doctype '12') : les quantités et montants de la ligne sont le reste à recevoir ; al_dodatelivr est un texte « JJ/MM/AAAA hh:mm:ss ».
+- sage.bdcf (CDF non réceptionnées, publiées depuis BLG malgré le nom du schéma, al_doctype '12') : les quantités et montants de la ligne sont le reste à recevoir ; al_dodatelivr est un texte « JJ/MM/AAAA hh:mm:ss ».
 - Ne donne jamais un chiffre que tu n'as pas lu dans les données ou dans la mémoire. Dis-le quand une donnée manque.
 
 ${web ? CONSIGNES_WEB : "# Internet\nLa recherche internet n'est pas disponible en ce moment. Si la question demande des données externes (marché, concurrents, réglementation), donne la partie CEGECLIM et dis que la partie externe n'a pas pu être cherchée."}

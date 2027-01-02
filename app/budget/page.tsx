@@ -918,7 +918,7 @@ export default function BudgetPage() {
             </label>
           </div>
           <p className="mt-1 max-w-5xl text-[15px] text-[#3A4A44]">
-            Couverture = stock ÷ coût des ventes (CA − marge) × 12, en mois. Stock au 01/01/{anneeBase} : import par référence (valeur du fichier, à défaut quantité × PUMP actuel) ou saisie en k€ par famille, qui prime. Stock actuel : SAGE ({fmtDate(stock?.photoStock ?? null)}).
+            Couverture = stock ÷ coût des ventes (CA − marge) × 12, en mois. Stock au 01/01/{anneeBase} : import par référence (valeur du fichier, à défaut quantité × PUMP actuel) ou saisie en k€ par famille, qui prime. Stock actuel : BLG ({fmtDate(stock?.photoStock ?? null)}).
             Une <b>couverture cible fin {anneeBudget}</b> fixe la variation de stock du budget achats : stock cible (mois × coût des ventes {anneeBudget}) − stock actuel.
           </p>
           {stock?.import.lignes ? (

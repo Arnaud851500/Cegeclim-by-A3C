@@ -559,7 +559,7 @@ function ArticleModal({ depotNum, depuis, ligne, delaiImm, depotFige, position, 
                   <span className={`text-right font-semibold ${ligne.ecart_fige ? 'text-[#C1683C]' : ''}`}>{DECISION_STYLE[ligne.prop_decision]?.label ?? ligne.prop_decision} · {fmtNum(ligne.prop_min)} / {fmtNum(ligne.prop_max)}</span>
                 </>}
                 <span className="text-[#8A8474]">MIN / MAX calculés</span><span className="text-right">{fmtNum(ligne.min_calc)} / {fmtNum(ligne.max_calc)}</span>
-                <span className="text-[#8A8474]">MIN / MAX SAGE</span><span className="text-right">{fmtNum(ligne.sage_min)} / {fmtNum(ligne.sage_max)}</span>
+                <span className="text-[#8A8474]">MIN / MAX BLG</span><span className="text-right">{fmtNum(ligne.sage_min)} / {fmtNum(ligne.sage_max)}</span>
                 <span className="text-[#8A8474]">Délai couvert L</span><span className="text-right">{fmtNum(ligne.l_jours, 1)} j{ligne.mystock ? ' (MYSTOCK)' : ''}</span>
                 <span className="text-[#8A8474]">Cycle de réappro R</span><span className="text-right">{fmtNum(ligne.r_jours, 1)} j</span>
                 {ligne.nb_sem_sup_min !== null && <><span className="text-[#8A8474]">Semaines &gt; MIN</span><span className="text-right">{fmtNum(ligne.nb_sem_sup_min)} / 52</span></>}
@@ -850,10 +850,10 @@ function AnalyseStockAgence() {
       { h: 'Nouveau MIN', f: (r) => r.new_min },
       { h: 'Nouveau MAX', f: (r) => r.new_max },
       { h: 'Action BLG', f: (r) => r.action_blg, w: 18 },
-      { h: 'MIN actuel SAGE', f: (r) => r.sage_min ?? 0 },
-      { h: 'MAX actuel SAGE', f: (r) => r.sage_max ?? 0 },
-      { h: 'Action SAGE', f: (r) => r.action_sage, w: 14 },
-      { h: 'Stock SAGE dépôt', f: (r) => r.stock_sage },
+      { h: 'MIN actuel BLG', f: (r) => r.sage_min ?? 0 },
+      { h: 'MAX actuel BLG', f: (r) => r.sage_max ?? 0 },
+      { h: 'Action BLG', f: (r) => r.action_sage, w: 14 },
+      { h: 'Stock BLG dépôt', f: (r) => r.stock_sage },
       { h: 'Décision figée', f: (r) => DECISION_STYLE[r.decision as Decision]?.label ?? r.decision, w: 15 },
       { h: 'Saisie manuelle', f: (r) => (r.manuel ? 'Oui' : '') },
       { h: 'Blocage appro', f: (r) => (r.blocage_appro ? 'Oui' : 'Non'), w: 10 },
@@ -1019,7 +1019,7 @@ function AnalyseStockAgence() {
         { h: 'MIN calculé', f: (r) => r.min_calc }, { h: 'MAX calculé', f: (r) => r.max_calc },
         { h: fige ? 'MIN figé' : 'MIN retenu', f: (r) => r.smin }, { h: fige ? 'MAX figé' : 'MAX retenu', f: (r) => r.smax },
         { h: 'Écart calcul du jour / figé', f: (r) => (r.ecart_fige ? `${DECISION_STYLE[r.prop_decision]?.label ?? r.prop_decision} ${r.prop_min} / ${r.prop_max}` : '') },
-        { h: 'MIN SAGE', f: (r) => r.sage_min }, { h: 'MAX SAGE', f: (r) => r.sage_max },
+        { h: 'MIN BLG', f: (r) => r.sage_min }, { h: 'MAX BLG', f: (r) => r.sage_max },
         { h: 'Excédent qté', f: (r) => r.excedent_qte }, { h: 'Excédent valeur', f: (r) => r.excedent_valeur },
         { h: 'À approvisionner qté', f: (r) => r.manque_qte }, { h: 'À approvisionner valeur', f: (r) => r.manque_valeur },
         { h: 'Commentaire', f: (r) => r.commentaire, w: 30 },
@@ -1051,7 +1051,7 @@ function AnalyseStockAgence() {
             {meta && (
               <p className="text-[11.5px] text-[#8A8474]">
                 Ventes au départ du dépôt « {meta.depot} » · {meta.nb_semaines} semaines du {fmtDate(meta.semaines_debut)} au {fmtDate(meta.semaines_fin)} ·
-                stock SAGE du {fmtDateHeure(meta.stock_charge_le)}
+                stock BLG du {fmtDateHeure(meta.stock_charge_le)}
               </p>
             )}
           </div>
@@ -1252,7 +1252,7 @@ function AnalyseStockAgence() {
                   <Th k="pic_sem" right title="Plus forte semaine de ventes immédiates — en dessous : pics exceptionnels écrêtés">Pic</Th>
                   <Th k="couv_sem" right title="Dispo / μ hebdomadaire">Couv.</Th>
                   <Th k="statut" bord>Décision / statut</Th>
-                  <Th k="smin" right title={fige ? 'MIN / MAX figés — en orange dessous : le calcul du jour s’il diffère ; en gris : SAGE' : 'MIN / MAX retenus (calculés si rien n’est saisi) — en dessous : SAGE'}>MIN / MAX</Th>
+                  <Th k="smin" right title={fige ? 'MIN / MAX figés — en orange dessous : le calcul du jour s’il diffère ; en gris : BLG' : 'MIN / MAX retenus (calculés si rien n’est saisi) — en dessous : BLG'}>MIN / MAX</Th>
                   <Th k="excedent_valeur" right title="Sur-stock au-delà du MAX ou stock libre à déstocker">Excédent</Th>
                   <Th k="manque_valeur" right title="Quantité pour remonter au MAX quand le stock à terme passe sous le MIN">À appro.</Th>
                   <Th k="dernier_mvt" right bord title="Dernier mouvement : sortie BL ou réception de commande fournisseur au dépôt">Dern. mvt</Th>
@@ -1301,7 +1301,7 @@ function AnalyseStockAgence() {
                       <td className={`${td} text-right`}>
                         {r.decision === 'STOCKER' ? <span className={`font-bold ${r.min_retenu !== null || r.max_retenu !== null ? 'text-[#8A5A08]' : ''}`}>{fmtNum(r.smin)} / {fmtNum(r.smax)}</span> : <span className="text-[#C9C4B8]">0 / 0</span>}
                         {r.ecart_fige && <div className="text-[10px] font-semibold text-[#C1683C]" title="Calcul du jour (non figé)">calc. {r.prop_decision === 'STOCKER' ? `${fmtNum(r.prop_min)} / ${fmtNum(r.prop_max)}` : DECISION_STYLE[r.prop_decision]?.label.toLowerCase()}</div>}
-                        {(r.sage_min || r.sage_max) ? <div className="text-[10px] text-[#8A8474]">SAGE {fmtNum(r.sage_min)} / {fmtNum(r.sage_max)}</div> : null}
+                        {(r.sage_min || r.sage_max) ? <div className="text-[10px] text-[#8A8474]">BLG {fmtNum(r.sage_min)} / {fmtNum(r.sage_max)}</div> : null}
                       </td>
                       <td className={`${td} text-right`}>{r.excedent_valeur > 0 ? <span className="font-semibold text-[#8A5A08]">{fmtEuro(r.excedent_valeur)}<div className="text-[10px] font-normal text-[#8A8474]">{fmtNum(r.excedent_qte)} p.</div></span> : '—'}</td>
                       <td className={`${td} text-right`}>{r.manque_qte > 0 ? <span className="font-semibold text-red-700">{fmtNum(r.manque_qte)} p.<div className="text-[10px] font-normal text-[#8A8474]">{fmtEuro(r.manque_valeur)}</div></span> : '—'}</td>

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabaseClient'
+import type { SourceDomaine } from '@/lib/sourcesBlg'
 
 type SyncStatus = {
   last_synced_at: string | null
@@ -60,7 +61,7 @@ function formatDateTime(iso: string | null | undefined): string {
 }
 
 /**
- * Badge de fraîcheur des données SAGE.
+ * Badge de fraîcheur des données : BLG depuis la bascule du 30/12/2026, sinon SAGE.
  *
  * Depuis le 20/10/2026, les données SAGE sont publiées par LOT complet et
  * cohérent (stock, CDF, portefeuille CDC et tables d'activité visibles
@@ -86,15 +87,17 @@ export default function LastSyncBadge({
 }) {
   const [sync, setSync] = useState<SyncStatus | null>(null)
   const [lots, setLots] = useState<ImportStatut | null>(null)
+  const [sources, setSources] = useState<SourceDomaine[]>([])
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
     let cancelled = false
 
     async function load() {
-      const [syncRes, lotsRes] = await Promise.all([
+      const [syncRes, lotsRes, sourcesRes] = await Promise.all([
         supabase.rpc('get_sage_sync_status'),
         supabase.rpc('get_sage_import_statut'),
+        supabase.rpc('get_sources_domaines'),
       ])
       if (cancelled) return
       if (!syncRes.error && syncRes.data) {
@@ -104,6 +107,7 @@ export default function LastSyncBadge({
       if (!lotsRes.error && lotsRes.data) {
         setLots(lotsRes.data as ImportStatut)
       }
+      if (!sourcesRes.error && sourcesRes.data) setSources(sourcesRes.data as SourceDomaine[])
       setLoading(false)
     }
 
@@ -119,6 +123,29 @@ export default function LastSyncBadge({
   }, [])
 
   if (loading) return null
+
+  // ---- Commandes et stock lus dans BLG (bascule du 30/12/2026) : heure des données BLG ----
+  const commandes = sources.find((s) => s.domaine === 'cdc_bl')
+  if (commandes?.source === 'BLG' && commandes.donnees_du) {
+    const ageBlg = minutesSince(commandes.donnees_du)
+    const maintenant = new Date()
+    const ouvre = maintenant.getDay() >= 1 && maintenant.getDay() <= 5 && maintenant.getHours() >= 8 && maintenant.getHours() < 20
+    const ancienBlg = ouvre && (ageBlg ?? 0) > 180
+    const blg = sources.filter((s) => s.source === 'BLG' && s.donnees_du)
+    return (
+      <Badge
+        className={className}
+        compact={compact}
+        color={ancienBlg ? 'var(--cg-warn)' : 'rgba(var(--cg-ink-rgb), 0.4)'}
+        dotColor={ancienBlg ? '#D69A4A' : '#3F9142'}
+        label={compact ? `BLG ${formatTime(commandes.donnees_du)}` : `Données BLG : ${formatTime(commandes.donnees_du)} (${formatRelative(ageBlg)})`}
+        title={[
+          ...blg.map((s) => `${s.libelle} : ${formatDateTime(s.donnees_du)}`),
+          ...(ancienBlg ? ['Données BLG de plus de 3 h : vérifier la synchronisation.'] : []),
+        ].join('\n')}
+      />
+    )
+  }
 
   const publie = lots?.dernier_lot_publie ?? null
   const dernier = lots?.dernier_lot ?? null

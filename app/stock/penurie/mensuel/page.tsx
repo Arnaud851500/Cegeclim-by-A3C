@@ -686,7 +686,7 @@ function PenurieMensuelle() {
                     <Th k="famille_macro">Fam. macro</Th>
                     <Th k="famille">Famille</Th>
                     <Th k="fournisseur">Fournisseur</Th>
-                    <Th k="stock" right title="Stock SAGE tous dépôts, réel − préparé">Stock dispo</Th>
+                    <Th k="stock" right title="Stock BLG tous dépôts, réel − préparé">Stock dispo</Th>
                     {moisListe.map((m, i) => (
                       <Th key={m} k={`m${i}`} right title={`Trier par solde fin ${libMois(m)}${i === 0 ? ' (CDC et CDF en retard comptées ici)' : ''}`}>{libMois(m)}{i === 0 ? '*' : ''}</Th>
                     ))}

@@ -1072,7 +1072,7 @@ export default function QuandLivrer({ compact = false, initialDevis, initialList
           <div className="qlKicker">AIDE À LA COMMANDE</div>
           <h1 className="qlTitre">Quand puis-je livrer ?</h1>
           <p className="qlLead">
-            Avant de créer la commande dans SAGE ou BLG : la <b>date de livraison client au plus tôt</b> = date de mise à disposition au dépôt
+            Avant de créer la commande dans BLG : la <b>date de livraison client au plus tôt</b> = date de mise à disposition au dépôt
             (stock projeté : stock − commandes clients déjà prises + commandes fournisseurs) <b>+ {DELAI_LOGISTIQUE_JOURS} jours calendaires de logistique</b>,
             ligne à ligne, et les points à revoir sur un devis ancien. Contrôlez un devis créé au plus tard la veille, ou une liste d’articles
             collée, photographiée ou en capture d’écran.

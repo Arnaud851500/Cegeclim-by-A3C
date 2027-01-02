@@ -1910,14 +1910,14 @@ const lastAppliedScopeSignatureRef = useRef<string | null>(null)
       unit: 'commande(s)',
       objective: '0',
       objectiveLabel: 'commande avec une date de livraison passée',
-      expected: 'Appeler le client et recaler la date de livraison de la commande dans SAGE / BLG.',
+      expected: 'Appeler le client et recaler la date de livraison de la commande dans BLG.',
       clickable: cdcLivAvant2026Signal.count > 0,
       onOpen: openCdcLivAvant2026,
     })
     alertItems.push({
       key: 'couverture-stock',
       label: COUVERTURE_ALERT_LABEL,
-      description: `Commandes clients à livrer dans les ${COUVERTURE_HORIZON_MOIS} mois dont au moins une ligne n'est pas disponible à la date de livraison saisie dans SAGE / BLG (rupture ou réception fournisseur tardive) — ${couvertureStockSignal.nbLignes} ligne(s), ${couvertureStockSignal.nbClients} client(s).`,
+      description: `Commandes clients à livrer dans les ${COUVERTURE_HORIZON_MOIS} mois dont au moins une ligne n'est pas disponible à la date de livraison saisie dans BLG (rupture ou réception fournisseur tardive) — ${couvertureStockSignal.nbLignes} ligne(s), ${couvertureStockSignal.nbClients} client(s).`,
       status: couvertureStockSignal.status,
       count: couvertureStockSignal.count,
       unit: 'commande(s)',
@@ -1927,7 +1927,7 @@ const lastAppliedScopeSignatureRef = useRef<string | null>(null)
       expectedSteps: [
         'Voir si une substitution est possible (autre référence).',
         'Voir si une autre commande client peut être dépriorisée.',
-        'Contacter le client pour valider la solution envisagée, puis modifier ou recaler la date de livraison de la commande dans SAGE / BLG.',
+        'Contacter le client pour valider la solution envisagée, puis modifier ou recaler la date de livraison de la commande dans BLG.',
       ],
       clickable: couvertureStockSignal.count > 0,
       onOpen: openCouvertureStock,
@@ -1945,8 +1945,8 @@ const lastAppliedScopeSignatureRef = useRef<string | null>(null)
     objectiveLabel: 'commande avec une date de livraison interdite',
     expected: 'Pour chaque commande de la liste (Portefeuille livraison), dès sa saisie :',
     expectedSteps: [
-      'Décaler la date de livraison dans SAGE / BLG — au plus tôt la « date proposée » (si elle suppose un appro, le faire lancer le jour même) — après accord du client ;',
-      'ou déprioriser une autre commande de votre portefeuille (liste d’aide) en lui donnant une date de livraison tenable dans SAGE / BLG ;',
+      'Décaler la date de livraison dans BLG — au plus tôt la « date proposée » (si elle suppose un appro, le faire lancer le jour même) — après accord du client ;',
+      'ou déprioriser une autre commande de votre portefeuille (liste d’aide) en lui donnant une date de livraison tenable dans BLG ;',
       'Saisir l’action et un commentaire : la vérification se fait à la synchro suivante.',
     ],
     clickable: true,
@@ -2265,7 +2265,7 @@ const lastAppliedScopeSignatureRef = useRef<string | null>(null)
                   <div style={styles.alertCenterNote}>
                     <span style={styles.alertCenterNoteIcon}>↻</span>
                     <span>
-                      Les corrections se font dans <strong>SAGE / BLG</strong>. Une fois l'action réalisée, l'alerte disparaît de cet écran
+                      Les corrections se font dans <strong>BLG</strong>. Une fois l'action réalisée, l'alerte disparaît de cet écran
                       à la synchronisation suivante — il n'y a rien à « clôturer » ici.
                     </span>
                   </div>

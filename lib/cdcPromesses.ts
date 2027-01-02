@@ -139,14 +139,14 @@ export const VERDICT_INFO: Record<PromesseVerdict, { label: string; court: strin
 }
 
 export const ACTION_INFO: Record<PromesseAction, { label: string; aide: string }> = {
-  decaler: { label: 'Décaler la date de livraison', aide: 'Nouvelle date à saisir dans SAGE / BLG — au plus tôt la date proposée (stock et arrivages connus, ou appro lancé aujourd’hui).' },
-  deprioriser: { label: 'Déprioriser une autre commande', aide: 'Une autre CDC de votre portefeuille prend une date plus tardive (à saisir dans SAGE / BLG) pour laisser passer celle-ci.' },
+  decaler: { label: 'Décaler la date de livraison', aide: 'Nouvelle date à saisir dans BLG — au plus tôt la date proposée (stock et arrivages connus, ou appro lancé aujourd’hui).' },
+  deprioriser: { label: 'Déprioriser une autre commande', aide: 'Une autre CDC de votre portefeuille prend une date plus tardive (à saisir dans BLG) pour laisser passer celle-ci.' },
   autre: { label: 'Autre (commentaire)', aide: 'Substitution, livraison partielle, accord client… à préciser dans le commentaire.' },
 }
 
 export const STATUT_INFO: Record<PromesseStatut, { label: string; aide: string }> = {
   a_traiter: { label: 'À traiter', aide: 'Aucune action saisie.' },
-  en_attente: { label: 'En attente synchro', aide: 'Action saisie : vérification à la prochaine synchronisation SAGE.' },
+  en_attente: { label: 'En attente synchro', aide: 'Action saisie : vérification à la prochaine synchronisation BLG.' },
   non_confirmee: { label: 'Non confirmée', aide: 'Une synchro est passée : la date est toujours interdite (ou la CDC dépriorisée n’est pas couverte à sa date).' },
   resolue: { label: 'Résolue', aide: 'Vérifiée après synchro.' },
 }

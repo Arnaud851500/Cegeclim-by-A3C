@@ -146,7 +146,7 @@ export default function CdcPromessesInterdites({
         <div className="min-w-0">
           <h2 className="text-lg font-semibold text-slate-900">Commandes à date de livraison interdite</h2>
           <p className="mt-1 max-w-5xl text-sm text-slate-500">
-            CDC ouvertes créées depuis {PROMESSES_FENETRE_JOURS} jours dont la date de livraison promise ne tient pas compte du stock : <b className="text-rose-700">intenable</b> (le stock n’y sera pas à la date, même avec les arrivages) ou <b className="text-amber-700">crée un retard</b> (livrable, mais sur le stock d’une commande plus ancienne qu’aucun arrivage ne recouvre à temps). Même calcul que l’écran Reconstruction du stock projeté, refait après chaque synchro SAGE{calculeLe ? ` (dernier calcul ${new Date(calculeLe).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })})` : ''}.
+            CDC ouvertes créées depuis {PROMESSES_FENETRE_JOURS} jours dont la date de livraison promise ne tient pas compte du stock : <b className="text-rose-700">intenable</b> (le stock n’y sera pas à la date, même avec les arrivages) ou <b className="text-amber-700">crée un retard</b> (livrable, mais sur le stock d’une commande plus ancienne qu’aucun arrivage ne recouvre à temps). Même calcul que l’écran Reconstruction du stock projeté, refait après chaque synchro BLG{calculeLe ? ` (dernier calcul ${new Date(calculeLe).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })})` : ''}.
             {' '}Ne sont pas retenues, comme dans le reste du portefeuille : les références non gérées en stock, et les commandes dont la rupture créée tombe après le délai d'appro (un appro passé à la saisie la couvre).
             {' '}Pour chaque commande : <b>décaler la date</b> (au plus tôt la date proposée, qui suppose au besoin un appro lancé le jour même) ou <b>déprioriser une autre commande</b> de votre portefeuille, avec un commentaire. L’action est vérifiée à la synchro suivante.
           </p>
@@ -467,7 +467,7 @@ export function EditionAction({ commande, onClose, onSaved }: { commande: Promes
           </div>
         </div>
         <div className="border-t border-slate-100 px-5 py-2 text-[11px] text-slate-500">
-          L’action ne modifie pas SAGE : faites la modification dans SAGE / BLG, la vérification se fait à la synchro suivante. D’ici là la commande reste « en attente synchro » (masquable avec le bouton « Masquer les commandes avec action »).
+          L’action ne modifie pas BLG : faites la modification dans BLG, la vérification se fait à la synchro suivante. D’ici là la commande reste « en attente synchro » (masquable avec le bouton « Masquer les commandes avec action »).
         </div>
       </div>
     </div>

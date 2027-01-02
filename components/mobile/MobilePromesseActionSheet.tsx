@@ -126,7 +126,7 @@ export default function MobilePromesseActionSheet({
 
         {action === 'deprioriser' && (
           <div>
-            <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.55)', marginBottom: 6 }}>Commande à déprioriser (elle devra prendre une date tenable dans SAGE / BLG)</div>
+            <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.55)', marginBottom: 6 }}>Commande à déprioriser (elle devra prendre une date tenable dans BLG)</div>
             <input value={cdcDepriorisee} onChange={(e) => setCdcDepriorisee(e.target.value.toUpperCase())} placeholder="N° de CDC" style={{ ...champ, fontFamily: 'var(--font-mono)' }} />
             <div style={{ marginTop: 8, borderRadius: 10, border: '1px solid rgba(255,255,255,0.10)', maxHeight: 240, overflowY: 'auto' }}>
               {candidats === null && <div style={{ padding: 10, fontSize: 12.5, color: 'rgba(255,255,255,0.45)' }}>Chargement de la liste d’aide…</div>}
@@ -179,7 +179,7 @@ export default function MobilePromesseActionSheet({
           Annuler
         </button>
         <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.4)' }}>
-          L’action ne modifie pas SAGE : faites la modification dans SAGE / BLG ; la vérification se fait à la synchro suivante.
+          L’action ne modifie pas BLG : faites la modification dans BLG ; la vérification se fait à la synchro suivante.
         </div>
       </div>
     </div>

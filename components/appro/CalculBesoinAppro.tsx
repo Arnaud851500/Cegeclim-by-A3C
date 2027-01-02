@@ -836,7 +836,7 @@ function PyramideClasseur({ rows, toutes, articles, loading, strategieActive, on
           <span>Projection FMS sur {fmtNum(artSynthese.refs)} refs MYSTOCK : <b className={artSynthese.aCommander ? 'text-[#F2B8A2]' : ''}>{fmtNum(artSynthese.aCommander)}</b> à commander ({fmtNum(artSynthese.qteACommander)} pièces)</span>
           <span><b className={artSynthese.rupture ? 'text-[#F2B8A2]' : ''}>{fmtNum(artSynthese.rupture)}</b> rupture avant réception</span>
           <span>{fmtNum(artSynthese.avecEncours)} avec encours fournisseur · <b className={artSynthese.encoursRetard ? 'text-[#E9C982]' : ''}>{fmtNum(artSynthese.encoursRetard)}</b> en retard · {fmtNum(artSynthese.encoursDouteux)} douteux (exclus)</span>
-          <span>{fmtNum(artSynthese.dateParDefaut)} sans date de livraison (délai théorique) · {fmtNum(artSynthese.avecCdc)} avec réservé FMS (SAGE)</span>
+          <span>{fmtNum(artSynthese.dateParDefaut)} sans date de livraison (délai théorique) · {fmtNum(artSynthese.avecCdc)} avec réservé FMS (BLG)</span>
         </div>
       </div>
 
@@ -1169,7 +1169,7 @@ function FicheFournisseurModal({ selected, strategies, articles, onRowChange, on
                     <option value="">— défaut paramètre (sélecteur « Demande » du calcul de besoin) —</option>
                     {DEMANDE_MODES.map((m) => <option key={m.value} value={String(m.value)}>{m.label} — {m.detail}</option>)}
                   </select></label>
-                <span className="col-span-3 text-[11px] text-[#8A8474]">A : commande dès que le stock à réception passe sous le stock de sécurité, quantité = remontée au stock max. B : commande dès que la couverture à réception passe sous la couverture min, quantité = cible × μ − stock à réception. Demande : réservé SAGE daté jusqu’à la réception, conso μ × L / 30, ou le plus grand des deux. Méthode, couvertures, conso et demande se surchargent sur chaque référence de l'écran Calcul de besoin.</span>
+                <span className="col-span-3 text-[11px] text-[#8A8474]">A : commande dès que le stock à réception passe sous le stock de sécurité, quantité = remontée au stock max. B : commande dès que la couverture à réception passe sous la couverture min, quantité = cible × μ − stock à réception. Demande : réservé BLG daté jusqu’à la réception, conso μ × L / 30, ou le plus grand des deux. Méthode, couvertures, conso et demande se surchargent sur chaque référence de l'écran Calcul de besoin.</span>
               </div>
               <div className="px-2 py-1.5">
                 <textarea value={form.remarque} onChange={(e) => setForm({ ...form, remarque: e.target.value })} placeholder="Remarque…" rows={2} className="w-full rounded-lg border border-[#E5E1D8] px-2 py-1 text-[12px]" />
@@ -1209,7 +1209,7 @@ function FicheFournisseurModal({ selected, strategies, articles, onRowChange, on
               </DetailGroup>
             </div>
             <div>
-              <DetailGroup title="Volumes & activité (SAGE)">
+              <DetailGroup title="Volumes & activité">
                 <DetailRow label="Qualité" value={selected.sage_qualite} />
                 <DetailRow label="Références (total / actives)" value={`${fmtNum(selected.sage_nb_refs)} / ${fmtNum(selected.sage_nb_refs_actives)}`} />
                 <DetailRow label="Refs MYSTOCK actives (dont avec conso / avec stock min calculé / en stock FMS)" value={`${fmtNum(selected.sage_nb_refs_mystock)} (${fmtNum(selected.sage_nb_refs_mystock_conso)} / ${fmtNum(selected.sage_nb_refs_stock_min)} / ${fmtNum(selected.sage_nb_refs_mystock_stock_fms)})`} />
@@ -1230,7 +1230,7 @@ function FicheFournisseurModal({ selected, strategies, articles, onRowChange, on
 
               <DetailGroup title="Encours & projection FMS (références MYSTOCK actives)">
                 <DetailRow label="Encours fournisseur FMS (fiable / en retard / douteux exclu)" value={`${fmtNum(encoursFournisseur.encours)} / ${fmtNum(encoursFournisseur.retard)} / ${fmtNum(encoursFournisseur.douteux)} pièces`} />
-                <DetailRow label="Ventes réservées FMS (SAGE sto_res)" value={fmtNum(encoursFournisseur.cdc)} />
+                <DetailRow label="Ventes réservées FMS (BLG sto_res)" value={fmtNum(encoursFournisseur.cdc)} />
                 <DetailRow label="Références à commander (projeté < stock min)" value={encoursFournisseur.aCommander ? <span className="font-semibold text-red-700">{fmtNum(encoursFournisseur.aCommander)} — {fmtNum(encoursFournisseur.qte)} pièces suggérées</span> : '0'} />
                 <DetailRow label="Rupture avant réception" value={encoursFournisseur.rupture ? <span className="font-semibold text-red-700">{fmtNum(encoursFournisseur.rupture)}</span> : '0'} />
                 <DetailRow label="Commandes sans date de livraison (délai théorique)" value={fmtNum(encoursFournisseur.sansDate)} />
@@ -1963,7 +1963,7 @@ function calculerProposition(a: ArtRow, ctx: ContexteProposition): Proposition {
     `Méthode ${METHODE_PAR_CODE[methode].lettre} · ${METHODE_PAR_CODE[methode].label} (${source})`,
     `Délai L = ${fmtNum(delaiAppro)} j appro (${eff.delaiAppro.o}) + ${fmtNum(delaiSecu)} j sécurité (${eff.delaiSecu.o}) = ${delaiL} j → réception le ${fmtDate(dateReception)} · périmètre ${global ? 'global (tous dépôts)' : 'dépôt FMS'}`,
     `μ retenu = ${fmtNum(mu, 1)}/mois · ${libMu} (${eff.conso.o}) — μ 12 m ${fmtNum(mu12, 1)} · μ 3 m ${fmtNum(mu3, 1)} · 3 prochains mois N−1 ${fmtNum(muFut3, 1)}${pr && n0(pr.nb_mois_ecretes) > 0 ? ` · ${pr.nb_mois_ecretes} mois écrêté(s)` : ''}`,
-    `Stock disponible SAGE ${fmtNum(stockBase)} (physique − préparations de livraison) − demande ${fmtNum(demande, 1)} [${modeLib} · mode ${DEMANDE_MODES.find((m) => m.value === demandeMode)?.label.toLowerCase()} (${eff.demande.o})] + encours livré ≤ L ${fmtNum(encoursPeriode)} = stock à réception ${fmtNum(stockReception, 1)}`,
+    `Stock disponible BLG ${fmtNum(stockBase)} (physique − préparations de livraison) − demande ${fmtNum(demande, 1)} [${modeLib} · mode ${DEMANDE_MODES.find((m) => m.value === demandeMode)?.label.toLowerCase()} (${eff.demande.o})] + encours livré ≤ L ${fmtNum(encoursPeriode)} = stock à réception ${fmtNum(stockReception, 1)}`,
     `Couverture à réception = ${fmtNum(stockReception, 1)} / ${fmtNum(mu, 1)} = ${couvReception === null ? '— (μ = 0)' : fmtNum(couvReception, 1) + ' mois'}`,
     recalcule
       ? `SS / min / max recalculés (${[consoExplicite ? 'conso retenue' : null, delaisModifies ? 'délais' : null, statsModifiees ? 'écrêtage / mois glissant' : null].filter(Boolean).join(', ')}) : SS = z ${fmtNum(eff.z, 2)} × σ ${fmtNum(sigma, 1)} × √(${delaiL}/30) = ${fmtNum(ss, 1)} · min ${fmtNum(minEff)}${aValeur(a.stock_min_retenu) ? ' (retenu)' : ''} · max ${fmtNum(maxEff)}`
@@ -2360,7 +2360,7 @@ const FREQUENCES_APPRO: { value: number; label: string }[] = [
   { value: 0, label: 'Aucune' },
 ]
 const DEMANDE_MODES: { value: number; label: string; detail: string }[] = [
-  { value: 1, label: 'Réservé', detail: 'réservé SAGE (sto_res) uniquement' },
+  { value: 1, label: 'Réservé', detail: 'réservé BLG (sto_res) uniquement' },
   { value: 2, label: 'Conso', detail: 'μ × horizon / 30 uniquement' },
   { value: 3, label: 'Max', detail: 'le plus grand des deux (les réservations font partie de la conso attendue, on ne les additionne pas)' },
 ]
@@ -2409,7 +2409,7 @@ function ModeleProjectionLigne({ parametres, onParametresChange, onRecharger, lo
         <div className="flex shrink-0 items-center gap-1.5 border-r border-[#E5E1D8] pr-2.5">
           <span className="text-[12px] font-bold text-[#111820]">Calcul de besoin</span>
           <Info largeur={460}>
-            <b>Stock à réception</b> = stock disponible SAGE (physique − préparations de livraison, périmètre choisi) − demande sur le délai L + encours fournisseur livré ≤ L.
+            <b>Stock à réception</b> = stock disponible BLG (physique − préparations de livraison, périmètre choisi) − demande sur le délai L + encours fournisseur livré ≤ L.
             L = délai d’appro + délai de sécurité (article, sinon fournisseur, sinon défaut). μ = conso retenue de l’article (12 mois, 3 mois, 3 prochains mois N−1, ou N−1 × coef).
             <br /><b>Stock de sécurité</b> = z × σ × √(L/30) · <b>Stock min</b> = μ × L/30 + SS (arrondi au colisage) · <b>Stock max</b> = min + μ × période de revue / 30.
             Tant qu’aucun délai, conso ou écrêtage ne change, ce sont les valeurs du dernier « Recalculer les stocks min » ; sinon elles sont recalculées en direct sur la ligne.
@@ -3106,7 +3106,7 @@ const COLONNES_ARTICLES: { key: CleColArt; label: string; groupe: GroupeCol; tit
   { key: 'couv_min', label: 'Couv. min', groupe: 'Paramètres d’appro', title: 'Méthode B : couverture à réception (mois) en dessous de laquelle on commande', align: 'right', val: (a, c) => propDe(c, a)?.couvMin ?? null },
   { key: 'couv_cible', label: 'Couv. max', groupe: 'Paramètres d’appro', title: 'Méthode B : couverture cible (mois) à atteindre à réception', align: 'right', val: (a, c) => propDe(c, a)?.couvCible ?? null },
   { key: 'conso', label: 'Conso retenue', groupe: 'Paramètres d’appro', title: 'Conso utilisée pour le calcul : μ 12 mois, μ 3 mois, 3 prochains mois N−1, ou N−1 × coef (%). Valeur retenue en dessous.', align: 'left', val: (a, c) => propDe(c, a)?.mu ?? null },
-  { key: 'demande', label: 'Demande', groupe: 'Paramètres d’appro', title: 'Demande déduite du stock sur le délai L : réservé SAGE, conso (μ × L / 30) ou max des deux — paramètre global, surchargeable sur le fournisseur puis sur l\'article (en couleur)', align: 'left', placeholder: 'max…', val: (a, c) => { const p = propDe(c, a); return p ? DEMANDE_MODES.find((m) => m.value === p.demandeMode)?.label ?? '' : '' } },
+  { key: 'demande', label: 'Demande', groupe: 'Paramètres d’appro', title: 'Demande déduite du stock sur le délai L : réservé BLG, conso (μ × L / 30) ou max des deux — paramètre global, surchargeable sur le fournisseur puis sur l\'article (en couleur)', align: 'left', placeholder: 'max…', val: (a, c) => { const p = propDe(c, a); return p ? DEMANDE_MODES.find((m) => m.value === p.demandeMode)?.label ?? '' : '' } },
   { key: 'delai_appro', label: 'Délai appro', groupe: 'Paramètres d’appro', title: 'Délai d\'appro (jours calendaires) — fournisseur, surchargeable sur l\'article', align: 'right', val: (a, c) => propDe(c, a)?.eff.delaiAppro.v ?? null },
   { key: 'delai_secu', label: 'Sécu', groupe: 'Paramètres d’appro', title: 'Délai de sécurité (jours calendaires) — fournisseur, surchargeable sur l\'article', align: 'right', val: (a, c) => propDe(c, a)?.eff.delaiSecu.v ?? null },
   { key: 'delai_l', label: 'L', groupe: 'Paramètres d’appro', title: 'Délai L = délai d\'appro + délai de sécurité', align: 'right', val: (a, c) => propDe(c, a)?.delaiL ?? null },
@@ -3115,9 +3115,9 @@ const COLONNES_ARTICLES: { key: CleColArt; label: string; groupe: GroupeCol; tit
   { key: 'fut3', label: 'N−1 +3', groupe: 'Conso', title: 'Conso moyenne des 3 prochains mois, l\'an dernier (base N−1)', align: 'right', val: (a, c) => propDe(c, a)?.muFut3 ?? null },
   { key: 'sigma', label: 'σ', groupe: 'Conso', title: 'Écart-type mensuel sur 12 mois', align: 'right', val: (a, c) => propDe(c, a)?.sigma ?? null },
   { key: 'derniere_sortie', label: 'Dern. sortie', groupe: 'Conso', title: 'Dernière sortie BL (mois). Filtre au format AAAA-MM', align: 'right', placeholder: '2026-0', val: (a) => a.sage_derniere_sortie ? String(a.sage_derniere_sortie).slice(0, 7) : null },
-  { key: 'dispo', label: 'Dispo', groupe: 'Projection à réception', title: 'Stock disponible SAGE tous dépôts — entre parenthèses : dépôt FMS', align: 'right', val: (a) => a.sage_stock_dispo_total },
+  { key: 'dispo', label: 'Dispo', groupe: 'Projection à réception', title: 'Stock disponible BLG tous dépôts — entre parenthèses : dépôt FMS', align: 'right', val: (a) => a.sage_stock_dispo_total },
   { key: 'encours', label: 'Encours', groupe: 'Projection à réception', title: 'Encours fournisseur livré dans le délai L (compté) ; entre parenthèses : livré après L. ⏱ = en retard, ? = douteux (exclu)', align: 'right', val: (a, c) => propDe(c, a)?.encoursPeriode ?? null },
-  { key: 'reserve', label: 'Réservé', groupe: 'Projection à réception', title: 'Ventes réservées SAGE à livrer d\'ici la réception (déduites) ; entre parenthèses : après L', align: 'right', val: (a, c) => propDe(c, a)?.reservePeriode ?? null },
+  { key: 'reserve', label: 'Réservé', groupe: 'Projection à réception', title: 'Ventes réservées BLG à livrer d\'ici la réception (déduites) ; entre parenthèses : après L', align: 'right', val: (a, c) => propDe(c, a)?.reservePeriode ?? null },
   { key: 'projete', label: 'Stock récep.', groupe: 'Projection à réception', title: 'Stock juste avant la réception d\'une commande passée aujourd\'hui. Rouge = déclenche une proposition', align: 'right', val: (a, c) => propDe(c, a)?.stockReception ?? null },
   { key: 'couv', label: 'Couv.', groupe: 'Projection à réception', title: 'Couverture à réception = stock à réception / μ retenu (mois)', align: 'right', val: (a, c) => propDe(c, a)?.couvReception ?? null },
   { key: 'ss', label: 'SS', groupe: 'Stocks min / max', title: 'Stock de sécurité = z × σ × √(L/30) — en couleur quand recalculé sur la ligne', align: 'right', val: (a, c) => propDe(c, a)?.ss ?? null },
@@ -3338,7 +3338,7 @@ const LigneArticle = React.memo(function LigneArticle({ a, p, t, f, incs, colonn
       {c('sigma') && <td className="px-2 py-1 text-right text-[#8A8474]">{fmtNum(p.sigma, 1)}</td>}
       {c('derniere_sortie') && <td className="px-2 py-1 text-right text-[#5E5A50]">{fmtMois(a.sage_derniere_sortie)}</td>}
       {c('dispo') && (
-        <td className="px-2 py-1 text-right" title={`Disponible SAGE — global : ${fmtNum(a.sage_stock_dispo_total)} · FMS : ${fmtNum(a.stock_dispo_sage_fms)} · agences : ${fmtNum(a.stock_dispo_sage_agences)}\nPhysique — global : ${fmtNum(a.sage_stock_total)} · FMS : ${fmtNum(a.sage_stock_fms)}`}>
+        <td className="px-2 py-1 text-right" title={`Disponible BLG — global : ${fmtNum(a.sage_stock_dispo_total)} · FMS : ${fmtNum(a.stock_dispo_sage_fms)} · agences : ${fmtNum(a.stock_dispo_sage_agences)}\nPhysique — global : ${fmtNum(a.sage_stock_total)} · FMS : ${fmtNum(a.sage_stock_fms)}`}>
           <span className="font-semibold text-[#111820]">{fmtNum(a.sage_stock_dispo_total)}</span><span className="ml-1 text-[10px] text-[#8A8474]">({fmtNum(a.stock_dispo_sage_fms)})</span>
         </td>
       )}
@@ -3352,7 +3352,7 @@ const LigneArticle = React.memo(function LigneArticle({ a, p, t, f, incs, colonn
         </td>
       )}
       {c('reserve') && (
-        <td className="px-2 py-1 text-right" title={`Réservé SAGE daté à livrer d'ici le ${fmtDate(p.dateReception)} : ${fmtNum(p.reservePeriode)} · après : ${fmtNum(p.reserveApres)} · total : ${fmtNum(p.reserveTotal)}`}>
+        <td className="px-2 py-1 text-right" title={`Réservé BLG daté à livrer d'ici le ${fmtDate(p.dateReception)} : ${fmtNum(p.reservePeriode)} · après : ${fmtNum(p.reserveApres)} · total : ${fmtNum(p.reserveTotal)}`}>
           {p.reservePeriode > 0 || p.reserveApres > 0 ? <><span className="font-semibold text-[#111820]">{fmtNum(p.reservePeriode)}</span>{p.reserveApres > 0 ? <span className="ml-1 text-[10px] text-[#8A8474]">({fmtNum(p.reserveApres)})</span> : null}</> : <span className="text-[#D5D0C4]">—</span>}
         </td>
       )}
@@ -3907,7 +3907,7 @@ function OngletCalculBesoin({ articles, fournisseurs, paramsFourn, profils, prof
         { h: 'Délai appro (j)', f: (a) => P(a)?.eff.delaiAppro.v }, { h: 'Délai appro (origine)', f: (a) => P(a)?.eff.delaiAppro.o },
         { h: 'Délai sécurité (j)', f: (a) => P(a)?.eff.delaiSecu.v }, { h: 'Délai sécurité (origine)', f: (a) => P(a)?.eff.delaiSecu.o }, { h: 'Délai L (j)', f: (a) => P(a)?.delaiL },
         { h: 'Dernière sortie', f: (a) => fmtMois(a.sage_derniere_sortie) },
-        { h: 'Dispo global (SAGE)', f: (a) => a.sage_stock_dispo_total }, { h: 'Dispo FMS (SAGE)', f: (a) => a.stock_dispo_sage_fms },
+        { h: 'Dispo global (BLG)', f: (a) => a.sage_stock_dispo_total }, { h: 'Dispo FMS (BLG)', f: (a) => a.stock_dispo_sage_fms },
         { h: 'Encours ≤ L', f: (a) => P(a)?.encoursPeriode }, { h: 'Encours après L', f: (a) => P(a)?.encoursApres }, { h: 'Encours douteux (exclu)', f: (a) => P(a)?.encoursDouteux },
         { h: 'Réservé ≤ L', f: (a) => P(a)?.reservePeriode }, { h: 'Réservé après L', f: (a) => P(a)?.reserveApres },
         { h: 'Demande sur L', f: (a) => P(a)?.demande }, { h: 'Date réception', f: (a) => fmtDate(P(a)?.dateReception) },

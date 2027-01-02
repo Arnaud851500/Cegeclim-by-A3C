@@ -702,7 +702,7 @@ export default function PlanApproModal({ articles: articlesEntree, groupe, aujou
           <div className="min-w-0">
             <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#7A5EA8]">Calcul de besoin — simulation</p>
             <h2 className="text-[18px] font-bold leading-tight text-[#111820]">Plan d’appro & couverture de stock{groupe ? ` · ${groupe.nom}` : ''}</h2>
-            <p className="text-[11.5px] text-[#8A8474]">{articles.length} référence{articles.length > 1 ? 's' : ''}{refsExclues.length > 0 && <span className="font-semibold text-red-700" title={refsExclues.join(', ')}> · {refsExclues.length} en blocage / arrêt appro exclue{refsExclues.length > 1 ? 's' : ''}</span>}{chainagesAuto.length > 0 && <span className="font-semibold text-[#5B4387]" title={chainagesAuto.map((c) => `${c.source} → ${c.cible}`).join('\n')}> · ventes de {chainagesAuto.length} réf. obsolète{chainagesAuto.length > 1 ? 's' : ''} reprises par leur remplaçante</span>} · stock de départ = disponible SAGE du calcul de besoin · rien n’est écrit dans SAGE / BLG</p>
+            <p className="text-[11.5px] text-[#8A8474]">{articles.length} référence{articles.length > 1 ? 's' : ''}{refsExclues.length > 0 && <span className="font-semibold text-red-700" title={refsExclues.join(', ')}> · {refsExclues.length} en blocage / arrêt appro exclue{refsExclues.length > 1 ? 's' : ''}</span>}{chainagesAuto.length > 0 && <span className="font-semibold text-[#5B4387]" title={chainagesAuto.map((c) => `${c.source} → ${c.cible}`).join('\n')}> · ventes de {chainagesAuto.length} réf. obsolète{chainagesAuto.length > 1 ? 's' : ''} reprises par leur remplaçante</span>} · stock de départ = disponible BLG du calcul de besoin · rien n’est écrit dans BLG</p>
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
             {tablesOk ? (
@@ -754,7 +754,7 @@ export default function PlanApproModal({ articles: articlesEntree, groupe, aujou
                 <button type="button" onClick={() => appliquerCoefTousMois(Math.round(params.coefDefaut * 100))} className="h-6 rounded border border-[#E5E1D8] px-1.5 text-[10.5px] font-bold text-[#B4761A] hover:bg-[#FFF4DC]" title="Recopier ce coefficient sur tous les mois (efface les hypothèses mensuelles « toutes références »)">→ tous les mois</button>
               </span>
             </label>
-            <label className="flex items-center gap-1.5 self-center font-semibold text-[#3A362E]" title="Le réservé SAGE daté (lignes de commandes clients en reliquat) sert de plancher à la demande du mois">
+            <label className="flex items-center gap-1.5 self-center font-semibold text-[#3A362E]" title="Le réservé BLG daté (lignes de commandes clients en reliquat) sert de plancher à la demande du mois">
               <input type="checkbox" checked={params.inclureReserve} onChange={(e) => setParams((p) => ({ ...p, inclureReserve: e.target.checked }))} className="accent-[#B4761A]" /> Commandes clients fermes (plancher)
             </label>
             <span className="h-8 w-px bg-[#E5E1D8]" />
@@ -1129,7 +1129,7 @@ export default function PlanApproModal({ articles: articlesEntree, groupe, aujou
                               <td colSpan={2} />
                             </tr>
                             <tr className="bg-[#FFFBF3] text-[10.5px] text-[#B42318]">
-                              <td className="px-1.5 py-0.5" title="Réservé SAGE daté : plancher de la demande du mois (demande = le plus grand des deux)">Commandes fermes</td>
+                              <td className="px-1.5 py-0.5" title="Réservé BLG daté : plancher de la demande du mois (demande = le plus grand des deux)">Commandes fermes</td>
                               {pr.mois.map((l) => <td key={l.mois} className="px-1.5 py-0.5 text-right tabular-nums">{l.ferme ? fmtNum(l.ferme) : ''}</td>)}
                               <td colSpan={2} />
                             </tr>

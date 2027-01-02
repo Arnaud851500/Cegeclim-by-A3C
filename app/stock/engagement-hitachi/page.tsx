@@ -372,7 +372,7 @@ function EngagementHitachi() {
                         <th className={`${th} ${sep}`}>Reçu S1</th>
                         <th className={th}>S1</th>
                         <th className={th}>Reçu S2</th>
-                        <th className={th} title="CDF SAGE ouvertes à livrer d’ici le 31/12 (en retard ou sans date = demain)">Ferme</th>
+                        <th className={th} title="CDF BLG ouvertes à livrer d’ici le 31/12 (en retard ou sans date = demain)">Ferme</th>
                         <th className={th}>S2</th>
                         <th className={th}>Année</th>
                         <th className={`${th} ${sep}`}>BL S1</th>
@@ -570,7 +570,7 @@ function EngagementHitachi() {
               <p className="mb-1 text-[10.5px] font-bold uppercase tracking-[0.1em] text-[#8A8474]">Lecture</p>
               <ul className="list-disc space-y-0.5 pl-4">
                 <li><b>Unités</b> : articles comptés de chaque gamme (groupes extérieurs ; UI DRV pour System Free), comme le « Réalisé {annee - 1} » d’Hitachi. <b>Euros</b> : toutes les familles, articles non rattachés compris. Cliquer sur une gamme pour modifier ses familles et sous-familles.</li>
-                <li><b>Achats</b> : reçu = lignes de commandes fournisseur BLG livrées dans l’année (prix d’achat net) ; ferme = CDF SAGE ouvertes à livrer d’ici le 31/12, celles en retard ou sans date étant supposées livrées demain.</li>
+                <li><b>Achats</b> : reçu = lignes de commandes fournisseur BLG livrées dans l’année (prix d’achat net) ; ferme = CDF BLG ouvertes à livrer d’ici le 31/12, celles en retard ou sans date étant supposées livrées demain.</li>
                 <li><b>Ventes</b> : BL de l’année (valeur d’achat = CA − marge) et CDC à livrer d’ici le 31/12 (prix d’achat de l’article).</li>
                 <li><b>Verdicts</b> : « Atteint » sur le réel seul ; « Avec le ferme » si réel + ferme couvrent l’objectif ; « Manque » = ce qui reste à commander / vendre ; « Manqué » = semestre clos sous l’objectif.</li>
                 {data.engagement.conditions?.bfa_ca && <li>{data.engagement.conditions.bfa_ca}</li>}
@@ -578,7 +578,7 @@ function EngagementHitachi() {
                 {data.engagement.conditions?.bfa_setfree && <li>{data.engagement.conditions.bfa_setfree}</li>}
                 {data.refresh?.sources && (
                   <li>
-                    Sources : réceptions BLG synchronisées le {fmtDateHeure(data.refresh.sources.recus_blg)} · CDF SAGE chargées le {fmtDateHeure(data.refresh.sources.cdf_sage)} · BL le {fmtDateHeure(data.refresh.sources.bl_flux)}.
+                    Sources : réceptions BLG synchronisées le {fmtDateHeure(data.refresh.sources.recus_blg)} · CDF ouvertes chargées le {fmtDateHeure(data.refresh.sources.cdf_sage)} · BL le {fmtDateHeure(data.refresh.sources.bl_flux)}.
                   </li>
                 )}
               </ul>
@@ -1135,7 +1135,7 @@ function VueAnnexe6({ annee, engagement, gammes, parGamme, lignes, total, s1Clos
         <div className="mb-2 flex items-center justify-between gap-3">
           <p className="text-[11px] text-[#5E5A44]">
             Annexe 6 Hitachi — lignes <span className={`${ajout} rounded px-1 font-semibold text-[#245A9E]`}>en bleu</span> ajoutées par le compagnon au {dateJour}
-            {sources?.refreshed_at && <> (données du {fmtDateHeure(sources.refreshed_at)})</>} : achats reçus = commandes fournisseur BLG livrées ; ferme = CDF SAGE à recevoir d’ici la fin du semestre ; ventes = BL + CDC à livrer.
+            {sources?.refreshed_at && <> (données du {fmtDateHeure(sources.refreshed_at)})</>} : achats reçus = commandes fournisseur BLG livrées ; ferme = CDF BLG à recevoir d’ici la fin du semestre ; ventes = BL + CDC à livrer.
           </p>
           <div className="flex shrink-0 gap-2">
             <button type="button" onClick={() => window.print()} className="rounded-md border border-[#E5E1D8] px-3 py-1.5 text-[12px] font-semibold">Imprimer</button>
@@ -1323,17 +1323,17 @@ function OrigineDonnees({ sources, ouvert = false }: { sources: Record<string, s
     ],
     [
       'Achats ferme',
-      'SAGE — CDF non réceptionnées (bdcf, type 12)',
-      'Quantité restant à recevoir, montant HT net de la remise de la ligne, date de livraison SAGE ; CDF en retard ou sans date supposées reçues demain. Les CDF datées après le 31/12 sont mises à part.',
+      'BLG — CDF non réceptionnées',
+      'Quantité restant à recevoir, montant HT net de la remise de la ligne, date de livraison BLG ; CDF en retard ou sans date supposées reçues demain. Les CDF datées après le 31/12 sont mises à part.',
     ],
     [
       'Ventes BL',
-      'SAGE — bons de livraison de l’année (facturés ou non), flux articles du compagnon',
-      'CA HT net des remises client. Valeur d’achat = CA − marge SAGE (prix de revient de la ligne).',
+      'Bons de livraison de l’année (facturés ou non), flux articles du compagnon',
+      'CA HT net des remises client. Valeur d’achat = CA − marge (prix de revient de la ligne).',
     ],
     [
       'CDC à livrer',
-      'SAGE — bons de commande clients non livrés (portefeuille SAGE, pas BLG)',
+      'BLG — bons de commande clients non livrés',
       'Quantité restant à livrer, date de livraison d’ici le 31/12 (date passée = à livrer). CA HT de la ligne ; valeur d’achat = quantité × dernier prix d’achat de l’article (SAGE, à défaut BLG). Les préparations de livraison (PL) ne sont comptées ni en BL ni en CDC.',
     ],
     [
@@ -1358,7 +1358,7 @@ function OrigineDonnees({ sources, ouvert = false }: { sources: Record<string, s
       </table>
       {sources && (
         <p className="mt-1.5 text-[10.5px] text-[#8A8474]">
-          Fraîcheur : CDF BLG synchronisées le {fmtDateHeure(sources.recus_blg)} · CDF SAGE chargées le {fmtDateHeure(sources.cdf_sage)} · BL du flux articles le {fmtDateHeure(sources.bl_flux)} (CDC : portefeuille SAGE du dernier import).
+          Fraîcheur : CDF reçues synchronisées le {fmtDateHeure(sources.recus_blg)} · CDF ouvertes chargées le {fmtDateHeure(sources.cdf_sage)} · BL du flux articles le {fmtDateHeure(sources.bl_flux)} (CDC : portefeuille BLG de la dernière synchro).
         </p>
       )}
     </details>

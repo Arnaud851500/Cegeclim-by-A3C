@@ -3181,7 +3181,7 @@ function DevisTransformationSheet({
         {error && <div style={{ fontSize: 13, color: '#e0a685' }}>{error}</div>}
 
         <p style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.35)', lineHeight: 1.4, margin: 0 }}>
-          Génère un document « Devis à transformer en CDC » (consultable dans « Documents à traiter » sur la fiche client) et une tâche de suivi, avec le détail des lignes retirées/ajoutées en commentaire. La commande elle-même reste à saisir dans Sage ; une fois la tâche clôturée, ce document est automatiquement marqué comme traité.
+          Génère un document « Devis à transformer en CDC » (consultable dans « Documents à traiter » sur la fiche client) et une tâche de suivi, avec le détail des lignes retirées/ajoutées en commentaire. La commande elle-même reste à saisir dans BLG ; une fois la tâche clôturée, ce document est automatiquement marqué comme traité.
         </p>
 
         <button
@@ -3333,7 +3333,7 @@ export function CommandeModificationSheet({
         {error && <div style={{ fontSize: 13, color: '#e0a685' }}>{error}</div>}
 
         <p style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.35)', lineHeight: 1.4, margin: 0 }}>
-          Génère une demande (consultable dans « Documents à traiter ») et une tâche pour reporter ce changement dans Sage — la modification n'est pas appliquée automatiquement dans l'ERP.
+          Génère une demande (consultable dans « Documents à traiter ») et une tâche pour reporter ce changement dans BLG — la modification n'est pas appliquée automatiquement dans l'ERP.
         </p>
 
         <button

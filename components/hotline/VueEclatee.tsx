@@ -417,7 +417,7 @@ function BlocStock({ piece, simulation }: { piece: PieceVue; simulation: boolean
       <div className={`rounded-md px-2 py-1.5 font-semibold ${dispo ? 'bg-[#EEF7EF] text-[#2F6B3A]' : 'bg-[#FCEFEC] text-[#A32C2C]'}`}>
         {dispo ? 'Disponible : expédition possible sous 24/48 h' : `Rupture${piece.delai_reappro ? ` — réapprovisionnement sous ${piece.delai_reappro}` : ''}`}
       </div>
-      {simulation ? <div className="text-[10px] text-[#8A5A11]">Lecture simulée (démonstration) — non reliée au stock SAGE.</div> : null}
+      {simulation ? <div className="text-[10px] text-[#8A5A11]">Lecture simulée (démonstration) — non reliée au stock BLG.</div> : null}
     </div>
   )
 }

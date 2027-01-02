@@ -118,13 +118,13 @@ export const SOURCE_LABEL: Record<string, string> = {
   devis: 'Devis',
   facture: 'Facture',
   cadre_contribution: 'Cadre de contribution',
-  sage: 'SAGE',
+  sage: 'BLG',
 }
 
 export const ORIGINE_LABEL: Record<ChampOrigine, string> = {
   saisie: 'Saisie à l’ouverture',
   piece: 'Lu sur les pièces',
-  sage: 'SAGE',
+  sage: 'BLG',
   statut: 'Date d’effet du statut',
   calcul: 'Calculé',
 }

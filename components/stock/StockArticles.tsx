@@ -900,7 +900,7 @@ function StockDesktop() {
         <div>
           <div style={styles.kicker}>Stocks &amp; logistique</div>
           <h1 style={styles.title}>Stock articles</h1>
-          <div style={styles.lead}>Du stock Sage d'aujourd'hui aux échéances : commandes clients à livrer (livrables / en retard), commandes fournisseurs à recevoir, stock projeté et quantités disponibles pour de nouvelles commandes. Clique sur une référence pour ouvrir sa fiche détaillée.</div>
+          <div style={styles.lead}>Du stock BLG d'aujourd'hui aux échéances : commandes clients à livrer (livrables / en retard), commandes fournisseurs à recevoir, stock projeté et quantités disponibles pour de nouvelles commandes. Clique sur une référence pour ouvrir sa fiche détaillée.</div>
         </div>
       </div>
 
@@ -946,11 +946,11 @@ function StockDesktop() {
             </select>
           </label>
           <label style={styles.field}>
-            <span style={styles.fieldLabel}>Stock Sage − PL</span>
+            <span style={styles.fieldLabel}>Stock BLG − PL</span>
             <select value={dispoFiltre} onChange={(e) => setDispoFiltre(e.target.value as 'tous' | 'oui' | 'non')} style={styles.select}>
               <option value="tous">Tous</option>
-              <option value="oui">Stock Sage − PL &gt; 0</option>
-              <option value="non">Stock Sage − PL ≤ 0</option>
+              <option value="oui">Stock BLG − PL &gt; 0</option>
+              <option value="non">Stock BLG − PL ≤ 0</option>
             </select>
           </label>
           <label style={styles.field}>
@@ -1017,7 +1017,7 @@ function StockDesktop() {
                 <tr>
                   <th style={{ ...styles.th, minWidth: 230 }}>Référence</th>
                   <th style={{ ...styles.th, minWidth: 150 }}>Ligne</th>
-                  <th style={{ ...styles.th, textAlign: 'right', minWidth: 130 }}>Stock Sage − PL</th>
+                  <th style={{ ...styles.th, textAlign: 'right', minWidth: 130 }}>Stock BLG − PL</th>
                   {Array.from({ length: nbPeriodes }, (_, k) => (
                     <th key={k} style={{ ...styles.th, textAlign: 'right', minWidth: 104 }}>{libellePeriode(bornes, k)}</th>
                   ))}
@@ -1119,11 +1119,11 @@ function StockDesktop() {
 
         {lignes.length > 0 && (
           <div style={styles.footnote}>
-            « Stock Sage − PL » = stock tous dépôts moins les préparations de livraison, avant les CDC en portefeuille (comptées dans les colonnes suivantes) : ce n'est pas une quantité promissible.
+            « Stock BLG − PL » = stock tous dépôts moins les préparations de livraison, avant les CDC en portefeuille (comptées dans les colonnes suivantes) : ce n'est pas une quantité promissible.
             « Dispo immédiate nouvelle CDC » = ce qu'on peut promettre aujourd'hui sans repousser une CDC déjà prise. « Livraison client dès » = prochaine date où du stock redevient promissible + {DELAI_SECURITE_JOURS} j de sécurité ; sans réception attendue, aujourd'hui + délai d'appro (article, sinon fournisseur) + {DELAI_SECURITE_JOURS} j. Article en blocage / arrêt appro sans réception attendue : « NOUVELLE VENTE IMPOSSIBLE ».
             « CDC à livrer » à la date de livraison demandée ; « en retard » = part non servie à cette date avec le stock et les réceptions connus (service dans l'ordre des dates de livraison).
             « CDF à recevoir » à la date de réception retenue (* = CDF en retard ou sans date, supposée reçue demain).
-            « Stock projeté » = Stock Sage − PL + reçu − livré en cumul. « Dispo nouvelles CDC » = plus bas niveau du stock projeté à partir de l'échéance.
+            « Stock projeté » = Stock BLG − PL + reçu − livré en cumul. « Dispo nouvelles CDC » = plus bas niveau du stock projeté à partir de l'échéance.
           </div>
         )}
       </div>
@@ -1460,7 +1460,7 @@ export function ArticleDetail({
           variante={loading || dispoImmediate > 0 ? 'dispo' : 'rupture'}
         />
         <Kpi
-          label="Stock Sage − PL · tous dépôts"
+          label="Stock BLG − PL · tous dépôts"
           value={loading ? '…' : formatNumber(stock0)}
           color={couleurStock(stock0)}
           sub="physique − préparations, avant les CDC en portefeuille"
@@ -1470,7 +1470,7 @@ export function ArticleDetail({
         <Kpi label="Préparé (PL)" value={loading || !totalDepot ? '…' : formatNumber(totalDepot.stock_prepare)} color={totalDepot && totalDepot.stock_prepare > 0 ? 'var(--cg-warn)' : undefined} sub="en préparation de livraison" />
         <Kpi label="Réservé" value={loading || !totalDepot ? '…' : formatNumber(totalDepot.stock_reserve)} color={totalDepot && totalDepot.stock_reserve > 0 ? 'var(--cg-warn)' : undefined} sub="CDC pas encore préparées" />
         <Kpi
-          label="À terme (SAGE)"
+          label="À terme (BLG)"
           value={loading || !totalDepot ? '…' : formatNumber(totalDepot.stock_a_terme)}
           color={totalDepot && totalDepot.stock_a_terme < 0 ? C_ROUGE : undefined}
           sub={totalDepot ? `réel ${formatNumber(totalDepot.stock_reel)} − préparé ${formatNumber(totalDepot.stock_prepare)} − réservé ${formatNumber(totalDepot.stock_reserve)} + commandé ${formatNumber(totalDepot.stock_commande_fournisseur)}` : undefined}
@@ -1484,9 +1484,9 @@ export function ArticleDetail({
       <div style={styles.card}>
         <div style={styles.cardHeaderRow}>
           <div>
-            <div style={styles.cardTitle}>Projection du stock Sage − PL sur documents réels</div>
+            <div style={styles.cardTitle}>Projection du stock BLG − PL sur documents réels</div>
             <div style={styles.muted}>
-              Stock Sage − PL aujourd'hui, moins les commandes clients à leur date de livraison ferme (à défaut, leur date estimée), plus les commandes fournisseurs à leur date de réception. Les CDF en retard ou sans date sont supposées reçues demain (pointillés). Le point le plus bas de la courbe à partir d'une date donne la quantité promissible à cette date.
+              Stock BLG − PL aujourd'hui, moins les commandes clients à leur date de livraison ferme (à défaut, leur date estimée), plus les commandes fournisseurs à leur date de réception. Les CDF en retard ou sans date sont supposées reçues demain (pointillés). Le point le plus bas de la courbe à partir d'une date donne la quantité promissible à cette date.
             </div>
           </div>
           <div style={styles.segment}>
@@ -1549,7 +1549,7 @@ export function ArticleDetail({
             <div style={{ ...styles.tdSub, marginTop: 6 }}>Montant HT concerné : {formatMoney(nonCompletes.reduce((s, r) => s + r.montant_ht, 0))}</div>
           )}
           <div style={styles.expected}>
-            <strong>Ce qui est attendu :</strong> chercher une substitution (autre référence), voir si une autre commande client peut être dépriorisée, puis contacter le client pour valider la solution et recaler la date de livraison dans SAGE / BLG.
+            <strong>Ce qui est attendu :</strong> chercher une substitution (autre référence), voir si une autre commande client peut être dépriorisée, puis contacter le client pour valider la solution et recaler la date de livraison dans BLG.
           </div>
         </div>
 
@@ -1594,7 +1594,7 @@ export function ArticleDetail({
                   <tbody>
                     <tr>
                       <td style={{ ...styles.td, whiteSpace: 'nowrap' }}>{formatDateCourte(todayIso())}</td>
-                      <td style={styles.td}><span style={{ ...styles.badge, borderColor: 'var(--cg-sauge)', color: 'var(--cg-sauge-ink)' }}>Stock Sage − PL</span></td>
+                      <td style={styles.td}><span style={{ ...styles.badge, borderColor: 'var(--cg-sauge)', color: 'var(--cg-sauge-ink)' }}>Stock BLG − PL</span></td>
                       <td style={styles.td}><span style={styles.tdSub}>tous dépôts, avant CDC</span></td>
                       <td style={{ ...styles.td, textAlign: 'right' }}></td>
                       <td style={{ ...styles.td, textAlign: 'right', fontFamily: 'var(--font-mono)', fontWeight: 700, color: couleurStock(stock0) }}>{formatNumber(stock0)}</td>
@@ -1612,7 +1612,7 @@ export function ArticleDetail({
                 </table>
               </div>
               {receptionsSansDate > 0 && <div style={{ ...styles.tdSub, marginTop: 6 }}>{receptionsSansDate} ligne(s) de commande fournisseur sans date de réception dans BLG : non comptées dans cette projection.</div>}
-              {receptionsAvecHypothese > 0 && <div style={{ ...styles.tdSub, marginTop: 6 }}>* CDF en retard ou sans date SAGE : réception supposée demain (hypothèse).</div>}
+              {receptionsAvecHypothese > 0 && <div style={{ ...styles.tdSub, marginTop: 6 }}>* CDF en retard ou sans date BLG : réception supposée demain (hypothèse).</div>}
             </div>
           )}
         </div>
@@ -1621,7 +1621,7 @@ export function ArticleDetail({
       <div style={styles.twoCols}>
         {/* ── Stock par dépôt ── */}
         <div style={styles.card}>
-          <div style={{ ...styles.cardTitle, marginBottom: 4 }}>Stock Sage − PL au départ du dépôt</div>
+          <div style={{ ...styles.cardTitle, marginBottom: 4 }}>Stock BLG − PL au départ du dépôt</div>
           <div style={{ ...styles.muted, marginBottom: 10 }}>
             Stock physique du dépôt moins ses préparations de livraison. Les commandes clients ne sont pas rattachées à un dépôt : la dispo pour nouvelle CDC ne se calcule que tous dépôts confondus.
           </div>
@@ -1643,13 +1643,13 @@ export function ArticleDetail({
 
         {/* ── Réceptions fournisseurs ── */}
         <div style={styles.card}>
-          <div style={styles.cardTitle}>Commandes fournisseurs en cours (SAGE) <span style={styles.countTag}>{receptions.length}</span></div>
+          <div style={styles.cardTitle}>Commandes fournisseurs en cours (BLG) <span style={styles.countTag}>{receptions.length}</span></div>
           {loading ? <div style={styles.skeleton} /> : receptions.length === 0 ? (
             <div style={styles.muted}>Aucune commande fournisseur non réceptionnée pour cette référence.</div>
           ) : (
             <div style={styles.tableWrap}>
               <table className="stkTable" style={styles.table}>
-                <thead><tr>{['Réception retenue', 'Date SAGE', 'N° CDF', 'Fournisseur', 'Dépôt', 'Qté'].map((h) => <th key={h} style={styles.th}>{h}</th>)}</tr></thead>
+                <thead><tr>{['Réception retenue', 'Date BLG', 'N° CDF', 'Fournisseur', 'Dépôt', 'Qté'].map((h) => <th key={h} style={styles.th}>{h}</th>)}</tr></thead>
                 <tbody>
                   {receptions.map((r) => (
                     <tr key={r.ligne_cdf_id}>
@@ -1791,7 +1791,7 @@ function ProjectionChart({ stock0, events, debut, fin }: { stock0: number; event
             {p.event?.hypothese && <circle cx={x(p.date)} cy={y(p.stock)} r={7} fill="none" style={{ stroke: C_ORANGE }} strokeDasharray="2 2" />}
           </g>
         ))}
-        <text x={padding.left} y={padding.top - 5} fontSize={10} style={{ fill: 'rgba(var(--cg-ink-rgb), 0.55)' }}>aujourd'hui · stock Sage − PL</text>
+        <text x={padding.left} y={padding.top - 5} fontSize={10} style={{ fill: 'rgba(var(--cg-ink-rgb), 0.55)' }}>aujourd'hui · stock BLG − PL</text>
         {hp && (
           <line x1={hpX} y1={padding.top} x2={hpX} y2={padding.top + innerH} style={{ stroke: 'rgba(var(--cg-ink-rgb), 0.35)' }} strokeWidth={1} />
         )}
@@ -1805,7 +1805,7 @@ function ProjectionChart({ stock0, events, debut, fin }: { stock0: number; event
               {hp.event.detail ? <div style={styles.tdSub}>{hp.event.detail}</div> : null}
               {hp.event.hypothese ? <div style={styles.tdSub}>hypothèse : CDF en retard / sans date → demain</div> : null}
             </div>
-          ) : <div style={{ color: 'var(--cg-sauge-ink)' }}>Stock Sage − PL aujourd'hui (avant CDC)</div>}
+          ) : <div style={{ color: 'var(--cg-sauge-ink)' }}>Stock BLG − PL aujourd'hui (avant CDC)</div>}
           <div style={{ marginTop: 3 }}>Stock projeté : <strong style={{ color: couleurStock(hp.stock) }}>{formatNumber(hp.stock)}</strong></div>
         </div>
       )}

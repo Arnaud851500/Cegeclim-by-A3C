@@ -718,7 +718,7 @@ function AllocationAirH2O() {
     { h: 'Taille', v: (a) => String(a.taille).replace('.', ','), w: 7 }, { h: 'Alim.', v: (a) => a.alim, w: 11 },
     { h: 'Mois', v: (a) => libMoisAnnee(a.mois), w: 10 },
     { h: 'Qté attendue', v: (a) => n0(a.q), right: true, cls: (a) => (a.mois <= (d?.fin_annee || '').slice(0, 7) ? 'font-bold' : 'text-[#8A8474]'), w: 10 },
-    { h: 'CDF SAGE', v: (a) => a.cdf, w: 46 },
+    { h: 'CDF BLG', v: (a) => a.cdf, w: 46 },
   ]
   const sommeQ = (rows: { q: number }[]) => rows.reduce((s, x) => s + n0(x.q), 0)
   const lm1 = d ? libMois(d.mois_m1) : 'M-1'
@@ -832,7 +832,7 @@ function AllocationAirH2O() {
               {lecture
                 ? <>Allocation {annee} de votre agence · contrôle : « BL et PL depuis {debutLib} » + « CDC Liv {annee} » ≤ allocation (sinon en rouge)</>
                 : <>A attribuer = Dispo (Phy-PL) + Arrivage {annee} + BL et PL depuis le {debutLib} (vision figée au {debutLib}) · Attribué = somme des colonnes jaunes « Allocation {annee} »</>}
-              {d?.import_sage_le && <> · données SAGE du {fmtDateHeure(d.import_sage_le)}</>}
+              {d?.import_sage_le && <> · données BLG du {fmtDateHeure(d.import_sage_le)}</>}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -919,7 +919,7 @@ function AllocationAirH2O() {
             rowCls={(l) => (estBl(l.nature) && (l.anciennesDues ?? 0) > 0 ? 'bg-[#FDE2DF]' : '')} />
         )}
         {d && onglet === 'arrivages' && !lecture && (
-          <ListeDetail titre="Arrivages fournisseurs attendus" sousTitre={`CDF SAGE ouvertes ; en gras : arrivages d’ici le 31/12 (comptés dans « Arrivage ${annee} »)`}
+          <ListeDetail titre="Arrivages fournisseurs attendus" sousTitre={`CDF BLG ouvertes ; en gras : arrivages d’ici le 31/12 (comptés dans « Arrivage ${annee} »)`}
             cols={colsArr} rows={listeArrivages} cle={(a, i) => `${a.ref}-${a.mois}-${i}`} totalQte={sommeQ(listeArrivages)} />
         )}
 
@@ -1069,7 +1069,7 @@ function AllocationAirH2O() {
             <span className="flex items-center gap-1.5"><span className="inline-block h-3.5 w-6" style={{ border: CADRE }} />CDC à livrer de janvier à mars, à ne pas dépasser</span>
             <span className="flex items-center gap-1.5"><span className="inline-block h-3.5 w-6 rounded bg-[#F4B6B0] ring-2 ring-inset ring-red-600" />allocation dépassée : CDC janv. + févr. + mars &gt; Allocation {libT1}</span>
             <span className="w-full text-[10.5px] text-[#8A8474]">
-              {!lecture && <>Reste {annee} non attribué = A attribuer {annee} − Attribué {annee} (onglet Allocation {annee}). Arrivages = CDF SAGE ouvertes par mois de réception prévue (survol : CDF). A attribuer {libT1} = reste {annee} + arrivages de janvier à mars. </>}
+              {!lecture && <>Reste {annee} non attribué = A attribuer {annee} − Attribué {annee} (onglet Allocation {annee}). Arrivages = CDF BLG ouvertes par mois de réception prévue (survol : CDF). A attribuer {libT1} = reste {annee} + arrivages de janvier à mars. </>}
               CDC Liv = CDC ouvertes avec une date de livraison dans le mois ; un clic ouvre le détail. Les CDC sans date ou datées de {annee} restent dans l’allocation {annee}.
             </span>
           </section>
@@ -1209,7 +1209,7 @@ function AllocationAirH2O() {
             <span className="flex items-center gap-1.5"><span className="inline-block h-3.5 w-6" style={{ border: CADRE }} />colonnes encadrées : BL et PL depuis le {debutLib} + CDC Liv {annee}, à ne pas dépasser</span>
             <span className="flex items-center gap-1.5"><span className="inline-block h-3.5 w-6 rounded bg-[#F4B6B0] ring-2 ring-inset ring-red-600" />allocation dépassée : BL et PL depuis le {debutLib} + CDC Liv {annee} &gt; Allocation {annee}</span>
             <span className="w-full text-[10.5px] text-[#8A8474]">
-               {!lecture && <>Dispo (Phy-PL) = stock réel tous dépôts − PL. A attribuer ajoute les BL et PL faits depuis le {debutLib}, déjà sortis du Dispo. Arrivage = CDF SAGE attendues jusqu’au 31/12 (survol : détail par mois, au-delà compris). </>}CDC Liv = CDC à livrer d’ici le 31/12, retards compris.
+               {!lecture && <>Dispo (Phy-PL) = stock réel tous dépôts − PL. A attribuer ajoute les BL et PL faits depuis le {debutLib}, déjà sortis du Dispo. Arrivage = CDF BLG attendues jusqu’au 31/12 (survol : détail par mois, au-delà compris). </>}CDC Liv = CDC à livrer d’ici le 31/12, retards compris.
               BL = livraisons (facturées ou non, hors retours) : {lm1}, {lm} jusqu’au {veilleLib}, puis « BL et PL depuis le {debutLib} » avec les PL créées depuis cette date (PL encours = PL créées avant). Agence = agence du représentant de la fiche client (client NON AFFECTE : collaborateur de la pièce) ;
               Un clic sur un chiffre ouvre le détail des lignes.
             </span>

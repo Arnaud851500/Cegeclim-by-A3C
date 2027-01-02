@@ -196,7 +196,7 @@ function StockEditor({ block, onChange }: { block: StockBlock; onChange: (b: Par
         ))}
       </div>
       <span style={styles.hint}>
-        {nbRefs} référence{nbRefs > 1 ? 's' : ''} · Dispo, stock et arrivages lus dans SAGE à chaque lecture (Dispo = stock − CDC − PL).
+        {nbRefs} référence{nbRefs > 1 ? 's' : ''} · Dispo, stock et arrivages lus dans BLG à chaque lecture (Dispo = stock − CDC − PL).
         {groupe ? ` À la publication, le groupe « ${groupe} » est créé dans l’écran Stock et le titre y renvoie.` : ' Donnez un titre : il devient le nom du groupe d’articles.'}
       </span>
     </div>
@@ -468,7 +468,7 @@ function BlockEditor({
           {onConvertStock ? (
             <div style={{ ...styles.inlineTools, marginTop: 6 }}>
               <button type="button" style={styles.miniBtn} onClick={onConvertStock}>→ Tableau stock en direct</button>
-              <span style={styles.hint}>Remplace ce tableau (et l’intertitre qui le précède) par un tableau aux chiffres SAGE à jour, avec lien vers le groupe dans Stock.</span>
+              <span style={styles.hint}>Remplace ce tableau (et l’intertitre qui le précède) par un tableau aux chiffres BLG à jour, avec lien vers le groupe dans Stock.</span>
             </div>
           ) : null}
         </>

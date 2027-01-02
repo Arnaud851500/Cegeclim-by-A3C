@@ -173,7 +173,7 @@ const ALERTE: Record<CodeAlerte, { label: string; cls: string; title: string; at
   SANS_AR: { label: 'Sans AR', cls: 'bg-red-50 text-red-700', title: 'CDF à destination de FMS sans statut « AR OK » après N jours', attendu: 'Relancer le fournisseur pour obtenir l’AR, puis passer la CDF en « AR OK » dans SAGE.' },
   CDC_A_CONFIRMER: { label: 'CDC attendent', cls: 'bg-sky-50 text-sky-800', title: 'Des commandes clients attendent cette CDF, due bientôt', attendu: 'Faire confirmer la date au fournisseur ; si elle glisse, recaler la CDF et prévenir les clients.' },
   DATE_DEPASSEE: { label: 'Date dépassée', cls: 'bg-red-50 text-red-700', title: 'Date de livraison passée, CDF toujours ouverte', attendu: 'Réceptionner, recaler la date ou solder la CDF.' },
-  SANS_DATE: { label: 'Sans date', cls: 'bg-violet-100 text-violet-900', title: 'Aucune date de livraison sur la CDF', attendu: 'Saisir la date de livraison prévue dans SAGE.' },
+  SANS_DATE: { label: 'Sans date', cls: 'bg-violet-100 text-violet-900', title: 'Aucune date de livraison sur la CDF', attendu: 'Saisir la date de livraison prévue dans BLG.' },
 }
 const ORDRE_ALERTES: CodeAlerte[] = ['CONT_SANS_CONTAINER', 'CONT_MARGE', 'SANS_AR', 'DATE_DEPASSEE', 'CDC_A_CONFIRMER', 'CONT_SANS_SUIVI', 'CONT_SUIVI_ANCIEN',
   'CONT_CONTAINER_INVALIDE', 'CONT_CONTAINER_ECART', 'CONT_PLUSIEURS_CONTAINERS', 'SANS_DATE']
@@ -303,11 +303,11 @@ function controleRdv(rdvDate: string | null, rdvHeure: string | null, r: Ligne, 
     else if (e > RDV_DELAI_MAX_APRES_ETA) motifs.push({ niveau: 'orange', texte: `RDV ${e} j après l’arrivée au port : risque de frais de stationnement` })
   }
   if (r.date_livraison && ecartJours(rdvDate, r.date_livraison) > 0) {
-    motifs.push({ niveau: 'rouge', texte: `RDV après la date de livraison de la CDF dans SAGE (${fmtDate(r.date_livraison)}) : recaler la CDF, les commandes clients s’appuient sur cette date` })
+    motifs.push({ niveau: 'rouge', texte: `RDV après la date de livraison de la CDF dans BLG (${fmtDate(r.date_livraison)}) : recaler la CDF, les commandes clients s’appuient sur cette date` })
   }
   const passe = ecartJours(auj, rdvDate)
-  if (passe > 1) motifs.push({ niveau: 'rouge', texte: `RDV passé depuis ${passe} j et CDF toujours ouverte : réceptionner dans SAGE ou reprendre un RDV` })
-  else if (passe === 1) motifs.push({ niveau: 'orange', texte: 'RDV d’hier : réception pas encore vue dans SAGE (synchro de la nuit)' })
+  if (passe > 1) motifs.push({ niveau: 'rouge', texte: `RDV passé depuis ${passe} j et CDF toujours ouverte : réceptionner dans BLG ou reprendre un RDV` })
+  else if (passe === 1) motifs.push({ niveau: 'orange', texte: 'RDV d’hier : réception pas encore vue dans BLG (synchro de la nuit)' })
   if (rdvHeure) {
     const h = Number(rdvHeure.slice(0, 2))
     if (h < 6 || h >= 18) motifs.push({ niveau: 'orange', texte: `Heure inhabituelle (${rdvHeure.slice(0, 5)})` })
@@ -764,7 +764,7 @@ function CdfModal({ ligne, armateurs, parametres, onClose, onSaved, onRdv, posit
                   <li key={a} className="flex gap-2"><Badge cls={ALERTE[a].cls}>{ALERTE[a].label}</Badge><span>{ALERTE[a].attendu}</span></li>
                 ))}
               </ul>
-              <p className="mt-1.5 text-[11px] text-[#8A8474]">Les corrections faites dans SAGE suppriment l’alerte à la prochaine synchronisation.</p>
+              <p className="mt-1.5 text-[11px] text-[#8A8474]">Les corrections faites dans BLG suppriment l’alerte à la prochaine synchronisation.</p>
             </section>
           )}
 
@@ -1335,8 +1335,8 @@ function PortefeuilleCdf() {
             <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#B4761A]">CEGECLIM — Stocks & logistique</p>
             <h1 className="text-[20px] font-bold leading-tight tracking-tight">Portefeuille commandes fournisseurs</h1>
             <p className="text-[11.5px] text-[#8A8474]">
-              CDF SAGE ouvertes · relances, AR, suivi des containers et nettoyage
-              {rep?.import_sage_le && <> · données SAGE du {fmtDateHeure(rep.import_sage_le)}</>}
+              CDF BLG ouvertes · relances, AR, suivi des containers et nettoyage
+              {rep?.import_sage_le && <> · données BLG du {fmtDateHeure(rep.import_sage_le)}</>}
               {majFond && <span className="ml-1 text-[#1D5C86]"> · mise à jour en arrière-plan…</span>}
             </p>
           </div>

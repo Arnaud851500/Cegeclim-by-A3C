@@ -413,7 +413,7 @@ async function exporterExcel(d: Donnees, comp: { lignes: LigneComp[]; absents: A
     ['Proposition', p?.libelle || p?.fichier_nom || ''],
     ['Fichier', p?.fichier_nom || ''],
     ['Date d’effet', p?.date_effet ? fmtDate(p.date_effet) : ''],
-    ['Volume retenu', base === 'ventes' ? `Ventes facturées SAGE ${fmtDate(d.periode_volumes.du)} → ${fmtDate(d.periode_volumes.au)}` : `Achats reçus BLG 12 mois`],
+    ['Volume retenu', base === 'ventes' ? `Ventes facturées ${fmtDate(d.periode_volumes.du)} → ${fmtDate(d.periode_volumes.au)}` : `Achats reçus BLG 12 mois`],
     ['Périmètre des volumes', PERIMS.find((x) => x[0] === perim)?.[2] || ''],
     ['Quantité de comparaison', qref === 'unitaire' ? 'Unitaire (1er palier)' : 'Quantité habituelle par ligne de commande fournisseur'],
     ['Lignes du fichier', s.nbLignes],
@@ -1113,7 +1113,7 @@ function TarifsFournisseurs() {
   }, [liste, rechFrs, triFrs])
   const fournisseurCourant = liste.find((x) => x.fournisseur === frsUrl)
   const p = donnees?.proposition || null
-  const libelleBase = (base === 'ventes' ? 'ventes facturées SAGE 12 mois' : 'achats reçus 12 mois (CDF BLG)') + (perim === 'fms' ? ' · FMS' : perim === 'agences' ? ' · agences' : '')
+  const libelleBase = (base === 'ventes' ? 'ventes facturées 12 mois' : 'achats reçus 12 mois (CDF BLG)') + (perim === 'fms' ? ' · FMS' : perim === 'agences' ? ' · agences' : '')
 
   // ─────────────────────────────────────────────────────────────────────
   return (
@@ -1231,7 +1231,7 @@ function TarifsFournisseurs() {
               <div className="flex flex-wrap items-center gap-2 text-[12px]">
                 <span className="text-[#8A8474]">Volume annuel :</span>
                 <select value={base} onChange={(e) => setBase(e.target.value as Base)} className={ctl}>
-                  <option value="ventes">Ventes facturées 12 mois (SAGE)</option>
+                  <option value="ventes">Ventes facturées 12 mois</option>
                   <option value="achats">Achats reçus 12 mois (CDF BLG)</option>
                 </select>
                 <span className="inline-flex overflow-hidden rounded-lg border border-[#D9D4C7]">

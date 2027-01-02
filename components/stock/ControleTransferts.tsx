@@ -492,7 +492,7 @@ function ControleTransferts() {
       entete?.date ? `du ${entete.date}` : '',
       `Agence : ${resultat.depot}`,
       `Horizon : ${resultat.horizon_jours} j`,
-      resultat.reintegrer ? 'Transfert déjà saisi dans SAGE (quantité réintégrée au stock FMS)' : 'Transfert non saisi dans SAGE',
+      resultat.reintegrer ? 'Transfert déjà saisi dans BLG (quantité réintégrée au stock FMS)' : 'Transfert non saisi dans BLG',
       `Calcul : ${fmtDateTime(resultat.date_calcul)}`,
     ])
     const cols: [string, (l: Ligne) => unknown][] = [
@@ -570,7 +570,7 @@ function ControleTransferts() {
           <div style={s.fresh}>
             Calcul : {fmtDateTime(resultat.date_calcul)}
             <br />
-            Stock SAGE : {fmtDateTime(resultat.stock_maj)}
+            Stock BLG : {fmtDateTime(resultat.stock_maj)}
           </div>
         )}
       </div>
@@ -1006,18 +1006,18 @@ function ControleTransferts() {
               <div style={s.note}>
                 <strong>Dispo FMS</strong> : stock FMS − préparations (PL)
                 {resultat.reintegrer
-                  ? ' + quantité « réservée » par le transfert (déjà saisi dans SAGE, la demande a sorti le stock de FMS vers le transit de l’agence : potentiellement dispo pour couvrir le transfert, dans la limite du stock transit)'
+                  ? ' + quantité « réservée » par le transfert (déjà saisi dans BLG, la demande a sorti le stock de FMS vers le transit de l’agence : potentiellement dispo pour couvrir le transfert, dans la limite du stock transit)'
                   : ''}, projeté avec les commandes clients à livrer depuis FMS (à leur date de
                 livraison, échues = aujourd’hui) et les commandes fournisseurs à recevoir à FMS (à leur date de réception, en retard ou sans date = demain). La quantité
                 dispo à une date est le point bas du stock projeté à partir de cette date : « Immédiate » si elle couvre la demande aujourd’hui sans retarder une commande
-                FMS ni compter sur une réception, sinon date de première dispo. <strong>À livrer</strong> : lignes de commandes clients SAGE encore à livrer (hors PL et
+                FMS ni compter sur une réception, sinon date de première dispo. <strong>À livrer</strong> : lignes de commandes clients BLG encore à livrer (hors PL et
                 BL), dont le dépôt est FMS ou le dépôt de l’agence, créées depuis moins de 180 jours ; « {resultat.horizon_jours} j » = livraison prévue dans les{' '}
                 {resultat.horizon_jours} prochains jours, retards compris. <strong>Besoin cdes</strong> : commandes de l’agence à l’horizon non couvertes par son stock
                 dispo (stock − PL, transit non compté) ; entre parenthèses, commandes de l’agence livrées au départ de FMS (agence du représentant du client),
                 pour information : elles ne passent pas par le transfert. <strong>Décision proposée</strong> : À servir = dispo immédiate, toute la demande ; sinon
                 (référence en allocation) seul le besoin des commandes de l’agence est servi, dans la limite de la dispo du jour — Servir partiellement = une
                 partie transférée maintenant, le réassort n’est pas servi ; À arbitrer = pas de dispo FMS alors que l’agence a des commandes à servir ; À reporter =
-                réassort sans dispo immédiate. Les commandes clients SAGE
+                réassort sans dispo immédiate. Les commandes clients BLG
                 sans dépôt renseigné ne sont pas comptées.
               </div>
             </>

@@ -269,10 +269,10 @@ function StockTable({ block }: { block: StockBlock }) {
         {enDirect ? (
           <span style={styles.stockLive}>
             <span style={styles.stockLiveDot} aria-hidden="true" />
-            Chiffres SAGE en direct{maj ? ` · synchro du ${fmtMaj(maj)}` : ''}
+            Chiffres BLG en direct{maj ? ` · synchro du ${fmtMaj(maj)}` : ''}
           </span>
         ) : rows === null ? (
-          <span>Chargement des chiffres SAGE…</span>
+          <span>Chargement des chiffres BLG…</span>
         ) : (
           <span style={{ color: 'var(--cg-danger)' }}>
             {indisponible ? 'Chiffres en direct pas encore disponibles.' : `Chiffres indisponibles : ${erreur}`}
