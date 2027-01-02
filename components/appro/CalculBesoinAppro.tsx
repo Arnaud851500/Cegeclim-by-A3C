@@ -667,10 +667,10 @@ type AggPyramide = {
   refsActives: number; mystock: number; mystockStockFms: number; stockAgence: number
   cdf: number; cdfFms: number; cdfHorsFms: number; montantHt: number
   delaiOui: number; delaiNon: number
-  minMaxSage: number; minMaxBlg: number; minRetenu: number
+  minMaxBlg: number; minRetenu: number
   fournAvecMinMax: number; fournSansCdf: number
 }
-const aggVide = (): AggPyramide => ({ nbFourn: 0, nbPv: 0, refsActives: 0, mystock: 0, mystockStockFms: 0, stockAgence: 0, cdf: 0, cdfFms: 0, cdfHorsFms: 0, montantHt: 0, delaiOui: 0, delaiNon: 0, minMaxSage: 0, minMaxBlg: 0, minRetenu: 0, fournAvecMinMax: 0, fournSansCdf: 0 })
+const aggVide = (): AggPyramide => ({ nbFourn: 0, nbPv: 0, refsActives: 0, mystock: 0, mystockStockFms: 0, stockAgence: 0, cdf: 0, cdfFms: 0, cdfHorsFms: 0, montantHt: 0, delaiOui: 0, delaiNon: 0, minMaxBlg: 0, minRetenu: 0, fournAvecMinMax: 0, fournSansCdf: 0 })
 function ajouterAgg(a: AggPyramide, r: FournRow) {
   a.nbFourn += 1
   if (r.sage_frs_pv) a.nbPv += 1
@@ -680,8 +680,8 @@ function ajouterAgg(a: AggPyramide, r: FournRow) {
   a.stockAgence += n0(r.sage_nb_refs_stock_agence)
   a.cdf += n0(r.nb_cdf_ytd); a.cdfFms += n0(r.nb_cdf_ytd_fms); a.cdfHorsFms += n0(r.nb_cdf_ytd_hors_fms); a.montantHt += n0(r.montant_ht_cdf_ytd)
   if (r.delai_appro_present) a.delaiOui += 1; else a.delaiNon += 1
-  a.minMaxSage += n0(r.sage_nb_refs_min_max); a.minMaxBlg += n0(r.blg_nb_refs_min_max); a.minRetenu += n0(r.nb_refs_min_retenu)
-  if (n0(r.sage_nb_refs_min_max) > 0 || n0(r.blg_nb_refs_min_max) > 0) a.fournAvecMinMax += 1
+  a.minMaxBlg += n0(r.blg_nb_refs_min_max); a.minRetenu += n0(r.nb_refs_min_retenu)
+  if (n0(r.blg_nb_refs_min_max) > 0) a.fournAvecMinMax += 1
   if (n0(r.nb_cdf_ytd) === 0) a.fournSansCdf += 1
 }
 
@@ -732,8 +732,6 @@ function detecterIncoherences(rows: FournRow[], toutes: FournRow[]): Incoherence
     (r) => !!r.qualite_classeur && safeText(r.sage_qualite).toUpperCase() !== safeText(r.qualite_classeur).toUpperCase())
   push('lt_fil_sans_delai', 'orange', 'en_cours', 'Long terme / fil de l\'eau sans délai d\'appro (SAGE, BLG ou paramètre) : le délai par défaut du calcul s\'applique — saisie SAGE en cours', rows,
     (r) => (r.strategie_principale === 'Long terme' || r.strategie_principale === "Au fil de l'eau") && !r.delai_appro_present)
-  push('min_max_non_alignes', 'orange', 'a_traiter', 'Long terme / fil de l\'eau : nombre de références avec stock min/max différent entre SAGE et BLG', rows,
-    (r) => (r.strategie_principale === 'Long terme' || r.strategie_principale === "Au fil de l'eau") && n0(r.sage_nb_refs_min_max) !== n0(r.blg_nb_refs_min_max))
   push('hors_classeur_actif', 'orange', 'a_qualifier', 'Fournisseur négoce hors classeur mais avec des commandes cette année (à ajouter au périmètre ?)', toutes,
     (r) => !r.perimetre_cbn && r.statut_appariement !== 'blg_seul' && negoce(r.sage_qualite) && !r.sage_en_sommeil && n0(r.nb_cdf_ytd) > 0)
   push('classeur_sans_activite_24m', 'orange', 'a_qualifier', 'Dans le classeur mais aucune activité (commande fournisseur ni sortie BL) depuis 24 mois — à sortir du périmètre ?', rows,
@@ -876,7 +874,7 @@ function PyramideClasseur({ rows, toutes, articles, loading, strategieActive, on
                   </div>
                   <div>
                     <div className="text-[10px] uppercase text-[#8A8474]">Stock MIN / MAX présent</div>
-                    <div className="text-[#111820]"><b>{fmtNum(a.fournAvecMinMax)}</b> fourn. · SAGE {fmtNum(a.minMaxSage)} refs · BLG {fmtNum(a.minMaxBlg)} refs{a.minRetenu ? ` · retenu ${fmtNum(a.minRetenu)}` : ''}</div>
+                    <div className="text-[#111820]"><b>{fmtNum(a.fournAvecMinMax)}</b> fourn. · {fmtNum(a.minMaxBlg)} refs{a.minRetenu ? ` · retenu ${fmtNum(a.minRetenu)}` : ''}</div>
                   </div>
                 </div>
               )}
@@ -1185,7 +1183,6 @@ function FicheFournisseurModal({ selected, strategies, articles, onRowChange, on
             <div>
               <DetailGroup title="Délai & stocks min / max">
                 <DetailRow label="Délai d'appro renseigné" value={selected.delai_appro_present ? <span className="font-semibold text-emerald-700">OUI — {fmtNum(selected.delai_appro_retenu)} j (paramètre {fmtNum(selected.param_delai_appro)} · SAGE {fmtNum(selected.sage_delai_appro)} · BLG {fmtNum(selected.blg_delai_appro)})</span> : <span className="font-semibold text-red-700">NON — délai par défaut du calcul</span>} />
-                <DetailRow label="Refs actives avec stock min/max SAGE (FMS)" value={fmtNum(selected.sage_nb_refs_min_max)} />
                 <DetailRow label="Refs actives avec stock min/max BLG (DPFMS)" value={fmtNum(selected.blg_nb_refs_min_max)} />
                 <DetailRow label="Refs avec stock min retenu (saisie appli)" value={fmtNum(selected.nb_refs_min_retenu)} />
               </DetailGroup>
@@ -1381,7 +1378,7 @@ function OngletFournisseurs({ rows, loading, error, strategies, onRowChange, art
         { h: 'Refs actives', f: (r) => n0(r.sage_nb_refs_actives), w: 11 },
         { h: 'Refs MYSTOCK', f: (r) => n0(r.sage_nb_refs_mystock), w: 12 }, { h: 'MYSTOCK en stock FMS', f: (r) => n0(r.sage_nb_refs_mystock_stock_fms), w: 14 }, { h: 'MYSTOCK avec conso', f: (r) => n0(r.sage_nb_refs_mystock_conso), w: 14 },
         { h: 'Refs non MYSTOCK', f: (r) => Math.max(0, n0(r.sage_nb_refs_actives) - n0(r.sage_nb_refs_mystock)), w: 14 }, { h: 'Non MYSTOCK en stock agence', f: (r) => n0(r.sage_nb_refs_stock_agence), w: 16 },
-        { h: 'Refs min/max SAGE', f: (r) => n0(r.sage_nb_refs_min_max), w: 14 }, { h: 'Refs min/max BLG', f: (r) => n0(r.blg_nb_refs_min_max), w: 14 }, { h: 'Refs stock min retenu', f: (r) => n0(r.nb_refs_min_retenu), w: 14 },
+        { h: 'Refs min/max BLG', f: (r) => n0(r.blg_nb_refs_min_max), w: 14 }, { h: 'Refs stock min retenu', f: (r) => n0(r.nb_refs_min_retenu), w: 14 },
         { h: `Cdes ${annee} FMS`, f: (r) => n0(r.nb_cdf_ytd_fms), w: 12 }, { h: `Cdes ${annee} agences`, f: (r) => n0(r.nb_cdf_ytd_hors_fms), w: 12 }, { h: `Cdes ${annee} total`, f: (r) => n0(r.nb_cdf_ytd), w: 12 },
         { h: `Montant HT cdes ${annee}`, f: (r) => n0(r.montant_ht_cdf_ytd), w: 16 }, { h: `Montant HT cdes ${annee} FMS`, f: (r) => n0(r.montant_ht_cdf_ytd_fms), w: 16 },
         { h: 'Délai appro renseigné', f: (r) => (r.delai_appro_present ? 'OUI' : 'NON'), w: 12 }, { h: 'Délai appro retenu (j)', f: (r) => r.delai_appro_retenu, w: 12 },
@@ -2934,7 +2931,7 @@ type CleColArt =
   | 'strategie' | 'methode' | 'couv_min' | 'couv_cible' | 'conso' | 'demande' | 'delai_appro' | 'delai_secu' | 'delai_l'
   | 'mu12' | 'mu3' | 'fut3' | 'sigma' | 'derniere_sortie'
   | 'dispo' | 'encours' | 'reserve' | 'projete' | 'couv'
-  | 'ss' | 'min_calc' | 'max_calc' | 'min_sage' | 'min_blg' | 'retenu'
+  | 'ss' | 'min_calc' | 'max_calc' | 'min_blg' | 'retenu'
   | 'action_depot'
   | 'proposition' | 'retenue' | 'date_liv' | 'montant' | 'prix_qte' | 'palier_suivant' | 'paliers_plus'
 type GroupeCol = 'Article' | 'Paramètres d’appro' | 'Conso' | 'Projection à réception' | 'Stocks min / max' | 'Commande' | 'Tarif'
@@ -3123,7 +3120,6 @@ const COLONNES_ARTICLES: { key: CleColArt; label: string; groupe: GroupeCol; tit
   { key: 'ss', label: 'SS', groupe: 'Stocks min / max', title: 'Stock de sécurité = z × σ × √(L/30) — en couleur quand recalculé sur la ligne', align: 'right', val: (a, c) => propDe(c, a)?.ss ?? null },
   { key: 'min_calc', label: 'Min', groupe: 'Stocks min / max', title: 'Stock min = μ × L/30 + SS (colisage), ou stock min retenu', align: 'right', val: (a, c) => propDe(c, a)?.minEff ?? null },
   { key: 'max_calc', label: 'Max', groupe: 'Stocks min / max', title: 'Stock max = min + μ × période de revue / 30', align: 'right', val: (a, c) => propDe(c, a)?.maxEff ?? null },
-  { key: 'min_sage', label: 'Min SAGE', groupe: 'Stocks min / max', align: 'right', val: (a) => a.sage_stock_min_fms },
   { key: 'min_blg', label: 'Min BLG', groupe: 'Stocks min / max', title: 'Stock min BLG (DPFMS) — rouge si différent du calculé', align: 'right', val: (a) => a.blg_stock_min_fms },
   { key: 'retenu', label: 'Min retenu', groupe: 'Stocks min / max', title: 'Stock min retenu, délais, arrêt appro / vente, remplaçante (✎). Filtre "!vide" = avec saisie', align: 'right', placeholder: '!vide', val: (a) => a.stock_min_retenu },
   { key: 'proposition', label: 'Proposition', groupe: 'Commande', title: 'Quantité proposée (arrondie au colisage). Survole pour le calcul détaillé. Filtre ">0" = à commander', align: 'right', placeholder: '>0', val: (a, c) => { const p = propDe(c, a); return p && p.declenche ? p.qteProposee : null } },
@@ -3134,7 +3130,7 @@ const COLONNES_ARTICLES: { key: CleColArt; label: string; groupe: GroupeCol; tit
   { key: 'palier_suivant', label: 'Palier suivant', groupe: 'Tarif', title: 'Quantité additionnelle pour le premier tarif inférieur, couverture ajoutée, prix et économie', align: 'right', placeholder: '>0', val: (a, c) => c.tarifs.get(a.reference_article)?.suivant?.qteAdd ?? null },
   { key: 'paliers_plus', label: 'Paliers +', groupe: 'Tarif', title: 'Tarifs encore plus avantageux au-delà du palier suivant', align: 'left', placeholder: '>0', val: (a, c) => c.tarifs.get(a.reference_article)?.autres.length || null },
 ]
-const COLONNES_MASQUEES_DEFAUT = ['min_sage', 'min_blg', 'sigma', 'paliers_plus', 'derniere_sortie']
+const COLONNES_MASQUEES_DEFAUT = ['min_blg', 'sigma', 'paliers_plus', 'derniere_sortie']
 const COULEUR_GROUPE: Record<GroupeCol, string> = {
   'Article': 'bg-[#EDEAE1] text-[#3A362E]',
   'Paramètres d’appro': 'bg-[#FFF4DC] text-[#8A5A08]',
@@ -3366,7 +3362,6 @@ const LigneArticle = React.memo(function LigneArticle({ a, p, t, f, incs, colonn
       {c('ss') && <td className={`px-2 py-1 text-right ${p.recalcule ? 'font-semibold text-[#8A5A08]' : 'text-[#8A8474]'}`} title={p.recalcule ? `Recalculé sur la ligne (dernier calcul : ${fmtNum(a.calc_stock_securite)})` : undefined}>{fmtNum(p.ss)}</td>}
       {c('min_calc') && <td className={`px-2 py-1 text-right font-bold ${p.recalcule ? 'text-[#8A5A08]' : ''}`} title={p.recalcule ? `Recalculé sur la ligne (dernier calcul : ${fmtNum(a.calc_stock_min)})` : undefined}>{fmtNum(p.minEff)}</td>}
       {c('max_calc') && <td className={`px-2 py-1 text-right ${p.recalcule ? 'font-semibold text-[#8A5A08]' : 'text-[#8A8474]'}`} title={p.recalcule ? `Recalculé sur la ligne (dernier calcul : ${fmtNum(a.calc_stock_max)})` : undefined}>{fmtNum(p.maxEff)}</td>}
-      {c('min_sage') && <td className="px-2 py-1 text-right text-[#8A8474]">{fmtNum(a.sage_stock_min_fms)}</td>}
       {c('min_blg') && <td className={`px-2 py-1 text-right ${ecart ? 'bg-red-50 font-semibold text-red-800' : 'text-[#8A8474]'}`}>{fmtNum(a.blg_stock_min_fms)}</td>}
       {c('retenu') && (
         <td className="px-2 py-1 text-right">
@@ -3914,7 +3909,7 @@ function OngletCalculBesoin({ articles, fournisseurs, paramsFourn, profils, prof
         { h: 'Stock à réception', f: (a) => P(a)?.stockReception }, { h: 'Couverture à réception (mois)', f: (a) => P(a)?.couvReception },
         { h: 'Stock sécurité', f: (a) => P(a)?.ss }, { h: 'Stock min', f: (a) => P(a)?.minEff }, { h: 'Stock max', f: (a) => P(a)?.maxEff }, { h: 'SS/min/max recalculés sur la ligne', f: (a) => (P(a)?.recalcule ? 'Oui' : 'Non') },
         { h: 'Seuil A', f: (a) => P(a)?.seuilA }, { h: 'Stock min retenu (saisie)', f: (a) => a.stock_min_retenu },
-        { h: 'Stock min SAGE', f: (a) => a.sage_stock_min_fms }, { h: 'Stock min BLG (DPFMS)', f: (a) => a.blg_stock_min_fms },
+        { h: 'Stock min BLG (DPFMS)', f: (a) => a.blg_stock_min_fms },
         { h: 'Action dépôts', f: (a) => (actionsParRef.get(a.reference_article) || []).map((x) => `${ACTION_DEPOT_PAR_CODE[x.type].label} ${x.qte}`).join(' ; ') },
         { h: 'Transfert agence → FMS', f: (a) => (actionsParRef.get(a.reference_article) || []).find((x) => x.type === 'transfert_ag_fms')?.qte ?? null },
         { h: 'Transfert FMS → agences', f: (a) => (actionsParRef.get(a.reference_article) || []).find((x) => x.type === 'transfert_fms_ag')?.qte ?? null },
