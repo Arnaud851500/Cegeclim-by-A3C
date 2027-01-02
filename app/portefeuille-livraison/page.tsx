@@ -1,5 +1,6 @@
 'use client'
 
+import DateLivraisonNature, { libelleNatureDate, type NatureDateLivraison } from '@/components/DateLivraisonNature'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import * as XLSX from 'xlsx'
@@ -43,6 +44,10 @@ type LignePortefeuille = {
   date_creation_document: string | null
   date_livraison: string | null
   mois_livraison: string | null
+  // Date de livraison ferme / estimée (2027-01-02) : date_livraison = ferme, sinon estimée.
+  date_livraison_nature?: NatureDateLivraison
+  date_livraison_entete?: string | null
+  date_livraison_entete_nature?: NatureDateLivraison
   reference_article: string | null
   designation_article: string | null
   reference: string | null
@@ -235,6 +240,7 @@ type DocumentPortefeuille = {
   montant_ht: number
   date_creation_document: string | null
   date_livraison: string | null
+  date_livraison_nature: string
   mois_livraison: string
   client_en_sommeil: boolean
   familles_macro: string
@@ -403,6 +409,22 @@ type CouvertureFilterMode =
   | 'COUVERT_PAR_RECEPTION'
   | 'A_COUVRIR_PAR_APPRO'
   | 'COUVERT'
+
+/**
+ * Date de livraison du document : celle de l'en-tête (ferme BLG, sinon estimée à
+ * partir des dates initiales des lignes), sinon celle de la première ligne.
+ */
+function dateLivraisonDocument(ligne: LignePortefeuille) {
+  const date = ligne.date_livraison_entete ?? ligne.date_livraison
+  const avant2026 = (ligne.type_document === 'CDC' || ligne.type_document === 'PL') && Boolean(date) && String(date) < '2026-01-01'
+  return {
+    date_livraison: date,
+    date_livraison_nature: (ligne.date_livraison_entete ? ligne.date_livraison_entete_nature : ligne.date_livraison_nature) ?? '',
+    mois_livraison: ligne.date_livraison_entete
+      ? (avant2026 ? 'AVANT_2026' : String(date).slice(0, 7))
+      : ligne.mois_livraison || 'SANS_DATE_LIVRAISON',
+  }
+}
 
 const DEFAULT_TYPES = ['CDC', 'PL']
 const ALL_TYPES = ['CDC', 'PL', 'BL', 'BR']
@@ -1675,8 +1697,7 @@ export default function PortefeuilleLivraisonPage() {
           numero_tiers: safeText(ligne.numero_tiers, ''), nom_tiers: safeText(ligne.nom_tiers, ''),
           type_document: safeText(ligne.type_document, ''), numero_document: safeText(ligne.numero_document, ''),
           nb_lignes: 1, montant_ht: Number(ligne.montant_ht || 0),
-          date_creation_document: ligne.date_creation_document, date_livraison: ligne.date_livraison,
-          mois_livraison: ligne.mois_livraison || 'SANS_DATE_LIVRAISON', client_en_sommeil: Boolean(ligne.client_en_sommeil),
+          date_creation_document: ligne.date_creation_document, ...dateLivraisonDocument(ligne), client_en_sommeil: Boolean(ligne.client_en_sommeil),
           familles_macro: familleMacro, references_articles: referenceArticle, references: reference,
           reference_entete: safeText(controlByKey.get(key)?.reference_entete, ''),
           date_controle: controlByKey.get(key)?.date_controle ?? ligne.date_creation_document,
@@ -2127,17 +2148,17 @@ export default function PortefeuilleLivraisonPage() {
 
     const groupesExport = sortedGroupesFraisPort.map((group) => ({ 'Date BL': formatDate(group.date_controle), 'N° tiers': group.numero_tiers, Client: group.nom_tiers, 'Expédition': group.expedition, 'Lieu de livraison': group.lieu_livraison, Dépôts: group.depots, Agences: group.agences, 'Représentants': group.representants, 'N° BL': group.numeros_bl, 'Nb BL': group.nb_bl, 'BL avec port': group.nb_bl_avec_port, 'Port constaté groupe': group.frais_port_constate_groupe_ht, 'Port attendu groupe': group.frais_port_attendu_groupe_ht, 'Écart groupe': group.ecart_groupe_ht, 'BL à supprimer': group.nb_bl_a_supprimer, 'Montant à supprimer': group.montant_a_supprimer_ht, 'Montant à ajouter': group.montant_a_ajouter_ht, 'BL conseillé ajout': group.bl_conseille_ajout, 'BL conseillé conservation': group.bl_conseille_conservation, Statut: controlStatusLabel(group.statut_groupe) }))
 
-    const documentsExport = sortedDocuments.map((doc) => ({ Agence: doc.agence, 'Enlèvement agence': doc.enlevement_externe ? doc.agence_enlevement : '', Representant: doc.representant, 'N° tiers': doc.numero_tiers, Client: doc.nom_tiers, 'Type doc': doc.type_document, 'N° document': doc.numero_document, 'Date BL': formatDate(doc.date_controle), 'Référence entête': doc.reference_entete, 'Expédition': doc.expedition, 'Dépôt entête': doc.depot_entete, 'Lieu de livraison': doc.lieu_livraison, 'Nb BL groupe': doc.nb_bl_groupe, 'BL avec port groupe': doc.nb_bl_avec_port, 'Nb lignes': doc.nb_lignes, 'Montant HT portefeuille': Number(doc.montant_ht.toFixed(2)), 'Montant HT lignes contrôle': doc.montant_lignes_controle_ht, 'Montant HT entête': doc.montant_entete_ht, 'Port constaté BL': doc.frais_port_constate_ht, 'Port attendu groupe': doc.frais_port_attendu_groupe_ht, 'Port constaté groupe': doc.frais_port_constate_groupe_ht, 'Écart groupe': doc.ecart_groupe_ht, Action: actionLabel(doc.action_recommandee), 'Montant action': doc.montant_action_ht, 'Base calcul port': doc.base_calcul_frais_port, 'Statut contrôle': controlStatusLabel(doc.statut_controle), 'Date création document': formatDate(doc.date_creation_document), 'Date livraison': formatDate(doc.date_livraison), 'Mois livraison': monthLabel(doc.mois_livraison), [CDC_RETARD_LABEL]: isCdcEnRetard(doc) ? 'Oui' : 'Non', 'Couverture stock': doc.type_document === 'CDC' ? couvertureLabel(doc.couv_statut_doc) : '', 'Lignes non dispo. à date liv.': doc.couv_nb_non_servables, 'Montant non dispo. HT': Number(doc.couv_montant_non_servable_ht.toFixed(2)), 'Réf. non dispo.': doc.couv_references_non_servables, 'Lignes en arrêt appro (SAGE)': doc.couv_nb_arret_appro, 'Lignes à couvrir par appro': doc.couv_nb_a_couvrir_appro, 'Réf. en arrêt appro': doc.couv_references_arret_appro,'Couvert le (estimé)': formatDate(doc.couv_date_couverture_doc), 'Retard estimé max (j)': doc.couv_retard_max_jours ?? '', Référence: doc.references, 'Client en sommeil': doc.client_en_sommeil ? 'Oui' : 'Non', 'Familles macro': doc.familles_macro }))
+    const documentsExport = sortedDocuments.map((doc) => ({ Agence: doc.agence, 'Enlèvement agence': doc.enlevement_externe ? doc.agence_enlevement : '', Representant: doc.representant, 'N° tiers': doc.numero_tiers, Client: doc.nom_tiers, 'Type doc': doc.type_document, 'N° document': doc.numero_document, 'Date BL': formatDate(doc.date_controle), 'Référence entête': doc.reference_entete, 'Expédition': doc.expedition, 'Dépôt entête': doc.depot_entete, 'Lieu de livraison': doc.lieu_livraison, 'Nb BL groupe': doc.nb_bl_groupe, 'BL avec port groupe': doc.nb_bl_avec_port, 'Nb lignes': doc.nb_lignes, 'Montant HT portefeuille': Number(doc.montant_ht.toFixed(2)), 'Montant HT lignes contrôle': doc.montant_lignes_controle_ht, 'Montant HT entête': doc.montant_entete_ht, 'Port constaté BL': doc.frais_port_constate_ht, 'Port attendu groupe': doc.frais_port_attendu_groupe_ht, 'Port constaté groupe': doc.frais_port_constate_groupe_ht, 'Écart groupe': doc.ecart_groupe_ht, Action: actionLabel(doc.action_recommandee), 'Montant action': doc.montant_action_ht, 'Base calcul port': doc.base_calcul_frais_port, 'Statut contrôle': controlStatusLabel(doc.statut_controle), 'Date création document': formatDate(doc.date_creation_document), 'Date livraison': formatDate(doc.date_livraison), 'Nature date livraison': libelleNatureDate(doc.date_livraison_nature as NatureDateLivraison), 'Mois livraison': monthLabel(doc.mois_livraison), [CDC_RETARD_LABEL]: isCdcEnRetard(doc) ? 'Oui' : 'Non', 'Couverture stock': doc.type_document === 'CDC' ? couvertureLabel(doc.couv_statut_doc) : '', 'Lignes non dispo. à date liv.': doc.couv_nb_non_servables, 'Montant non dispo. HT': Number(doc.couv_montant_non_servable_ht.toFixed(2)), 'Réf. non dispo.': doc.couv_references_non_servables, 'Lignes en arrêt appro (SAGE)': doc.couv_nb_arret_appro, 'Lignes à couvrir par appro': doc.couv_nb_a_couvrir_appro, 'Réf. en arrêt appro': doc.couv_references_arret_appro,'Couvert le (estimé)': formatDate(doc.couv_date_couverture_doc), 'Retard estimé max (j)': doc.couv_retard_max_jours ?? '', Référence: doc.references, 'Client en sommeil': doc.client_en_sommeil ? 'Oui' : 'Non', 'Familles macro': doc.familles_macro }))
 
     const exportDocumentKeys = new Set(sortedDocuments.map((doc) => doc.key))
     const lignesDetailExport = lignes.filter((ligne) => exportDocumentKeys.has(docKey(ligne))).map(toLigneDetail)
-    const lignesExport = lignesDetailExport.map((ligne) => ({ Agence: safeText(ligne.agence, 'Sans agence'), Representant: safeText(ligne.representant, 'Sans représentant'), 'N° tiers': safeText(ligne.numero_tiers, ''), Client: safeText(ligne.nom_tiers, ''), 'Type doc': safeText(ligne.type_document, ''), 'N° document': safeText(ligne.numero_document, ''), 'Référence article': safeText(ligne.reference_article, ''), 'Désignation article': safeText(ligne.designation_article, ''), Référence: safeText(ligne.reference, ''), Famille: safeText(ligne.famille, ''), 'Famille macro': safeText(ligne.famille_macro, 'Sans famille macro'), 'Quantité': Number(ligne.quantite || 0), 'Montant HT': Number(ligne.montant_ht || 0), 'Date création document': formatDate(ligne.date_creation_document), 'Date livraison': formatDate(ligne.date_livraison), 'Mois livraison': monthLabel(ligne.mois_livraison || 'SANS_DATE_LIVRAISON'), [CDC_RETARD_LABEL]: isCdcEnRetard(ligne) ? 'Oui' : 'Non', 'Couverture stock': ligne.couv_statut ? couvertureLabel(ligne.couv_statut) : '', 'Stock dispo global': ligne.couv_stock_disponible ?? '', 'Besoin cumulé': ligne.couv_besoin_cumule ?? '', 'Réceptions avant livraison': ligne.couv_receptions_avant ?? '', 'Stock projeté à date': ligne.couv_stock_projete ?? '', 'Manque à date': ligne.couv_manque ?? '', 'Couvert le (estimé)': formatDate(ligne.couv_date_couverture), 'Retard estimé (j)': ligne.couv_retard_jours ?? '', 'Prochaine réception': ligne.couv_prochaine_reception, 'Hypothèse CDF en retard = demain': ligne.couv_hypothese ? 'Oui' : 'Non', 'Arrêt appro (SAGE)': ligne.couv_arret_appro ? 'Oui' : 'Non', 'Appro au plus tôt': formatDate(ligne.couv_date_appro), 'Client en sommeil': ligne.client_en_sommeil ? 'Oui' : 'Non' }))
+    const lignesExport = lignesDetailExport.map((ligne) => ({ Agence: safeText(ligne.agence, 'Sans agence'), Representant: safeText(ligne.representant, 'Sans représentant'), 'N° tiers': safeText(ligne.numero_tiers, ''), Client: safeText(ligne.nom_tiers, ''), 'Type doc': safeText(ligne.type_document, ''), 'N° document': safeText(ligne.numero_document, ''), 'Référence article': safeText(ligne.reference_article, ''), 'Désignation article': safeText(ligne.designation_article, ''), Référence: safeText(ligne.reference, ''), Famille: safeText(ligne.famille, ''), 'Famille macro': safeText(ligne.famille_macro, 'Sans famille macro'), 'Quantité': Number(ligne.quantite || 0), 'Montant HT': Number(ligne.montant_ht || 0), 'Date création document': formatDate(ligne.date_creation_document), 'Date livraison': formatDate(ligne.date_livraison), 'Nature date livraison': libelleNatureDate(ligne.date_livraison_nature), 'Mois livraison': monthLabel(ligne.mois_livraison || 'SANS_DATE_LIVRAISON'), [CDC_RETARD_LABEL]: isCdcEnRetard(ligne) ? 'Oui' : 'Non', 'Couverture stock': ligne.couv_statut ? couvertureLabel(ligne.couv_statut) : '', 'Stock dispo global': ligne.couv_stock_disponible ?? '', 'Besoin cumulé': ligne.couv_besoin_cumule ?? '', 'Réceptions avant livraison': ligne.couv_receptions_avant ?? '', 'Stock projeté à date': ligne.couv_stock_projete ?? '', 'Manque à date': ligne.couv_manque ?? '', 'Couvert le (estimé)': formatDate(ligne.couv_date_couverture), 'Retard estimé (j)': ligne.couv_retard_jours ?? '', 'Prochaine réception': ligne.couv_prochaine_reception, 'Hypothèse CDF en retard = demain': ligne.couv_hypothese ? 'Oui' : 'Non', 'Arrêt appro (SAGE)': ligne.couv_arret_appro ? 'Oui' : 'Non', 'Appro au plus tôt': formatDate(ligne.couv_date_appro), 'Client en sommeil': ligne.client_en_sommeil ? 'Oui' : 'Non' }))
 
     // Onglet dédié : uniquement les lignes non disponibles à la date de livraison des documents exportés.
     const couvertureExport = lignesDetailExport
       .filter((ligne) => isCouvertureNonServable(ligne.couv_statut))
       .sort((a, b) => sortValues(a.date_livraison, b.date_livraison) || sortValues(a.numero_document, b.numero_document))
-      .map((ligne) => ({ Agence: safeText(ligne.agence, 'Sans agence'), Representant: safeText(ligne.representant, 'Sans représentant'), 'N° tiers': safeText(ligne.numero_tiers, ''), Client: safeText(ligne.nom_tiers, ''), 'N° CDC': safeText(ligne.numero_document, ''), 'Date livraison': formatDate(ligne.date_livraison), 'Référence article': safeText(ligne.reference_article, ''), 'Désignation article': safeText(ligne.designation_article, ''), 'Quantité': Number(ligne.quantite || 0), 'Montant HT': Number(ligne.montant_ht || 0), Statut: couvertureLabel(ligne.couv_statut), 'Stock dispo global': ligne.couv_stock_disponible ?? '', 'Besoin cumulé': ligne.couv_besoin_cumule ?? '', 'Réceptions avant livraison': ligne.couv_receptions_avant ?? '', 'Stock projeté à date': ligne.couv_stock_projete ?? '', 'Manque à date': ligne.couv_manque ?? '', 'Couvert le (estimé)': formatDate(ligne.couv_date_couverture), 'Retard estimé (j)': ligne.couv_retard_jours ?? '', 'Prochaine réception': ligne.couv_prochaine_reception, 'Hypothèse CDF en retard = demain': ligne.couv_hypothese ? 'Oui' : 'Non', 'Arrêt appro (SAGE)': ligne.couv_arret_appro ? 'Oui' : 'Non' }))
+      .map((ligne) => ({ Agence: safeText(ligne.agence, 'Sans agence'), Representant: safeText(ligne.representant, 'Sans représentant'), 'N° tiers': safeText(ligne.numero_tiers, ''), Client: safeText(ligne.nom_tiers, ''), 'N° CDC': safeText(ligne.numero_document, ''), 'Date livraison': formatDate(ligne.date_livraison), 'Nature date livraison': libelleNatureDate(ligne.date_livraison_nature), 'Référence article': safeText(ligne.reference_article, ''), 'Désignation article': safeText(ligne.designation_article, ''), 'Quantité': Number(ligne.quantite || 0), 'Montant HT': Number(ligne.montant_ht || 0), Statut: couvertureLabel(ligne.couv_statut), 'Stock dispo global': ligne.couv_stock_disponible ?? '', 'Besoin cumulé': ligne.couv_besoin_cumule ?? '', 'Réceptions avant livraison': ligne.couv_receptions_avant ?? '', 'Stock projeté à date': ligne.couv_stock_projete ?? '', 'Manque à date': ligne.couv_manque ?? '', 'Couvert le (estimé)': formatDate(ligne.couv_date_couverture), 'Retard estimé (j)': ligne.couv_retard_jours ?? '', 'Prochaine réception': ligne.couv_prochaine_reception, 'Hypothèse CDF en retard = demain': ligne.couv_hypothese ? 'Oui' : 'Non', 'Arrêt appro (SAGE)': ligne.couv_arret_appro ? 'Oui' : 'Non' }))
 
     const workbook = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(syntheseExport), 'Synthese')
@@ -2838,7 +2859,7 @@ export default function PortefeuilleLivraisonPage() {
                       )}
                       {!isBlSelected && <td className={[td, 'whitespace-nowrap'].join(' ')}>{formatDate(doc.date_creation_document)}</td>}
                       <td className={[td, 'whitespace-nowrap', cdcRetard ? 'font-semibold text-red-700' : ''].join(' ')} title={cdcRetard ? `${CDC_RETARD_LABEL} : ${getCdcRetardDescription()}` : undefined}>
-                        {formatDate(doc.date_livraison)}{cdcRetard ? ' ⚠' : ''}
+                        {formatDate(doc.date_livraison)}<DateLivraisonNature nature={doc.date_livraison_nature as NatureDateLivraison} />{cdcRetard ? ' ⚠' : ''}
                       </td>
                       <td className={[td, 'whitespace-nowrap text-right'].join(' ')}>{formatMoney(doc.montant_ht)}</td>
                       <td className={[td, 'text-right'].join(' ')}>{doc.nb_lignes}</td>
@@ -2901,7 +2922,7 @@ export default function PortefeuilleLivraisonPage() {
                       <td className="border-b border-r border-slate-200 px-2 py-2 text-right">{Number(ligne.quantite || 0).toLocaleString('fr-FR')}</td>
                       <td className="border-b border-r border-slate-200 px-2 py-2 text-right">{formatMoney(ligne.montant_ht)}</td>
                       <td className="border-b border-r border-slate-200 px-2 py-2">{formatDate(ligne.date_creation_document)}</td>
-                      <td className={['border-b border-r border-slate-200 px-2 py-2', cdcRetard ? 'font-semibold text-red-700' : ''].join(' ')}>{formatDate(ligne.date_livraison)}</td>
+                      <td className={['border-b border-r border-slate-200 px-2 py-2', cdcRetard ? 'font-semibold text-red-700' : ''].join(' ')}>{formatDate(ligne.date_livraison)}<DateLivraisonNature nature={ligne.date_livraison_nature} /></td>
                       {isCdcSelected && (
                         <>
                           <td className="border-b border-r border-slate-200 px-2 py-2">
@@ -2975,7 +2996,7 @@ export default function PortefeuilleLivraisonPage() {
                     {modalDoc.references ? <> · Chantier / réf. : <b>{modalDoc.references}</b></> : null}
                   </div>
                   <div className="text-xs text-slate-600">
-                    Créée le {formatDate(modalDoc.date_creation_document) || '—'} · Livraison <b>{formatDate(modalDoc.date_livraison) || '—'}</b> · {modalDoc.nb_lignes} ligne(s) · <b>{formatMoney(modalDoc.montant_ht)}</b>
+                    Créée le {formatDate(modalDoc.date_creation_document) || '—'} · Livraison {modalDoc.date_livraison_nature === 'FERME' ? 'ferme ' : modalDoc.date_livraison_nature === 'ESTIMEE' ? 'estimée ' : ''}<b>{formatDate(modalDoc.date_livraison) || '—'}</b> · {modalDoc.nb_lignes} ligne(s) · <b>{formatMoney(modalDoc.montant_ht)}</b>
                     {modalDoc.couv_nb_non_servables > 0 && <> · <span className="font-semibold text-rose-700">{modalDoc.couv_nb_non_servables} ligne(s) non dispo. à date liv.{modalDoc.couv_date_couverture_doc ? ` — complète le ${formatDate(modalDoc.couv_date_couverture_doc)}` : ''}</span></>}
                   </div>
                   {(() => {
@@ -3099,7 +3120,7 @@ export default function PortefeuilleLivraisonPage() {
                           <td className="truncate border-b border-slate-100 px-1.5 py-0.5" title={safeText(ligne.designation_article, '')}>{safeText(ligne.designation_article, '')}</td>
                           <td className="border-b border-slate-100 px-1.5 py-0.5 text-right">{formatQty(ligne.quantite)}</td>
                           <td className="border-b border-slate-100 px-1.5 py-0.5 text-right">{formatMoney(ligne.montant_ht)}</td>
-                          <td className="border-b border-slate-100 px-1.5 py-0.5">{formatDate(ligne.date_livraison)}</td>
+                          <td className="border-b border-slate-100 px-1.5 py-0.5">{formatDate(ligne.date_livraison)}<DateLivraisonNature nature={ligne.date_livraison_nature} /></td>
                           {modalDoc.type_document === 'CDC' && (<>
                             <td className="border-b border-slate-100 px-1.5 py-0.5">
                               <div className="flex items-center gap-1 overflow-hidden">

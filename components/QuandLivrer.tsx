@@ -37,7 +37,7 @@
 //    délai d'un nouvel appro = délai article de « Calcul d'appro » s'il est saisi
 //    (migration 20261123_quand_livrer_blocage_blg.sql).
 //  - DATE DE LIVRAISON PRÉVUE : reprise du devis (date de livraison SAGE, si elle est
-//    postérieure à la date du devis — RPC get_quand_livrer_devis_date_livraison),
+//    postérieure à la date du devis — RPC get_quand_livrer_date_document : ferme, sinon estimée),
 //    lue sur la photo / capture de la commande, ou saisie. Le verdict dit si elle est
 //    tenable (livraison client au plus tôt ≤ date prévue), avec la marge ou le retard,
 //    et chaque ligne indique si elle tient cette date (dispo dépôt ≤ date prévue − 7 j).
@@ -185,8 +185,10 @@ type EtatSauve = {
   dateCibleSource?: SourceDate | null
 }
 
-type SourceDate = 'DEVIS' | 'PHOTO' | 'SAISIE'
+type SourceDate = 'DEVIS' | 'DEVIS_FERME' | 'DEVIS_ESTIMEE' | 'PHOTO' | 'SAISIE'
 const LIB_SOURCE_DATE: Record<SourceDate, string> = {
+  DEVIS_FERME: 'Date de livraison ferme, saisie dans BLG.',
+  DEVIS_ESTIMEE: 'Date estimée : reprise de la date initiale des lignes, aucune date saisie dans BLG.',
   DEVIS: 'date de livraison du devis',
   PHOTO: 'lue sur l’image',
   SAISIE: 'saisie',
@@ -556,8 +558,11 @@ export default function QuandLivrer({ compact = false, initialDevis, initialList
       setDateCible('')
       setDateCibleSource(null)
       onDevisChange?.(n)
-      void supabase.rpc('get_quand_livrer_devis_date_livraison', { p_numero: n }).then(({ data }) => {
-        if (typeof data === 'string' && data) { setDateCible(data.slice(0, 10)); setDateCibleSource('DEVIS') }
+      void supabase.rpc('get_quand_livrer_date_document', { p_numero: n }).then(({ data }) => {
+        const doc = data as { date?: string | null; nature?: 'FERME' | 'ESTIMEE' | null } | null
+        if (!doc?.date) return
+        setDateCible(doc.date.slice(0, 10))
+        setDateCibleSource(doc.nature === 'FERME' ? 'DEVIS_FERME' : doc.nature === 'ESTIMEE' ? 'DEVIS_ESTIMEE' : 'DEVIS')
       })
     } catch (e: any) {
       setErreur(e?.message || 'Erreur au chargement du devis.')
@@ -1515,7 +1520,7 @@ export default function QuandLivrer({ compact = false, initialDevis, initialList
 
           <p className="qlNote">
             Chaque ligne donne la date de <b>mise à disposition au dépôt</b> ; la <b>livraison client</b> ajoute {DELAI_LOGISTIQUE_JOURS} jours calendaires
-            de logistique (préparation + transport). Le calcul tient compte de toutes les commandes clients déjà en portefeuille à leur date de livraison :
+            de logistique (préparation + transport). Le calcul tient compte de toutes les commandes clients déjà en portefeuille à leur date de livraison ferme, sinon estimée :
             une commande mal datée peut retarder la date affichée. Sans stock ni commande fournisseur suffisants, la date est celle d’un nouvel appro :
             aujourd’hui + délai article saisi dans « Calcul d’appro » (sinon délai constaté, sinon délai fournisseur). Références bloquées achat dans BLG :
             non promettables.

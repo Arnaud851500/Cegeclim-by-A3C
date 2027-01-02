@@ -89,6 +89,7 @@
 // Sur mobile (< 768 px) on rend MobileStockArticles tel quel.
 // ============================================================================
 
+import DateLivraisonNature, { type NatureDateLivraison } from '@/components/DateLivraisonNature'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type React from 'react'
 import { useRouter } from 'next/navigation'
@@ -146,6 +147,8 @@ type CouvertureRow = {
   agence: string | null
   date_creation_document: string | null
   date_livraison: string | null
+  /** FERME = saisie dans BLG ; ESTIMEE = date initiale de la ligne (pas de date saisie). */
+  date_livraison_nature: NatureDateLivraison
   quantite: number
   montant_ht: number
   rang_service: number
@@ -387,7 +390,7 @@ function construireProjection(stock0: number, receptions: ReceptionRow[], besoin
       type: 'CDC',
       quantite: -toNumber(b.quantite),
       label: b.numero_document || 'CDC',
-      detail: [b.nom_tiers || b.numero_tiers, b.date_livraison && b.date_livraison < auj ? `livraison prévue le ${formatDateCourte(b.date_livraison)} (dépassée)` : null].filter(Boolean).join(' · '),
+      detail: [b.nom_tiers || b.numero_tiers, b.date_livraison && b.date_livraison < auj ? `livraison prévue le ${formatDateCourte(b.date_livraison)} (dépassée)` : null, b.date_livraison && b.date_livraison_nature === 'ESTIMEE' ? 'date estimée' : null].filter(Boolean).join(' · '),
       hypothese: false,
     })
   }
@@ -1320,7 +1323,7 @@ export function ArticleDetail({
           // RPC restreinte à la référence (la vue v_couverture_stock_besoins
           // calcule tout le portefeuille et part en timeout).
           fetchAll<any>((from, to) => supabase.rpc('get_couverture_stock_besoins', { p_references: [reference] })
-            .select('id,numero_document,numero_tiers,nom_tiers,representant,agence,date_creation_document,date_livraison,quantite,montant_ht,rang_service,stock_disponible,besoin_cumule,receptions_avant_livraison,stock_projete_a_date,manque_a_date,statut_couverture,date_couverture_estimee,retard_estime_jours,prochaine_reception_date,prochaine_reception_quantite,prochaine_reception_cdf,prochaine_reception_hypothese,visible')
+            .select('id,numero_document,numero_tiers,nom_tiers,representant,agence,date_creation_document,date_livraison,date_livraison_nature,quantite,montant_ht,rang_service,stock_disponible,besoin_cumule,receptions_avant_livraison,stock_projete_a_date,manque_a_date,statut_couverture,date_couverture_estimee,retard_estime_jours,prochaine_reception_date,prochaine_reception_quantite,prochaine_reception_cdf,prochaine_reception_hypothese,visible')
             .range(from, to)),
           supabase.from('v_stock_articles_latest').select('designation,stock_disponible,stock_reel,stock_a_terme').eq('reference_article', reference).maybeSingle(),
           designation ? Promise.resolve({ data: null }) : supabase.from('ref_articles').select('designation').eq('reference_article', reference).maybeSingle(),
@@ -1483,7 +1486,7 @@ export function ArticleDetail({
           <div>
             <div style={styles.cardTitle}>Projection du stock Sage − PL sur documents réels</div>
             <div style={styles.muted}>
-              Stock Sage − PL aujourd'hui, moins les commandes clients à leur date de livraison, plus les commandes fournisseurs à leur date de réception. Les CDF en retard ou sans date sont supposées reçues demain (pointillés). Le point le plus bas de la courbe à partir d'une date donne la quantité promissible à cette date.
+              Stock Sage − PL aujourd'hui, moins les commandes clients à leur date de livraison ferme (à défaut, leur date estimée), plus les commandes fournisseurs à leur date de réception. Les CDF en retard ou sans date sont supposées reçues demain (pointillés). Le point le plus bas de la courbe à partir d'une date donne la quantité promissible à cette date.
             </div>
           </div>
           <div style={styles.segment}>
@@ -1520,7 +1523,7 @@ export function ArticleDetail({
                         <div style={{ color: r.visible ? 'var(--cg-ink)' : 'rgba(var(--cg-ink-rgb), 0.55)', fontStyle: r.visible ? undefined : 'italic' }}>{r.nom_tiers || r.numero_tiers}</div>
                         <div style={styles.tdSub}>{[r.agence, r.representant].filter(Boolean).join(' · ')}</div>
                       </td>
-                      <td style={{ ...styles.td, whiteSpace: 'nowrap', color: r.date_livraison && r.date_livraison < todayIso() ? C_ROUGE : undefined }}>{formatDateFr(r.date_livraison)}</td>
+                      <td style={{ ...styles.td, whiteSpace: 'nowrap', color: r.date_livraison && r.date_livraison < todayIso() ? C_ROUGE : undefined }}>{formatDateFr(r.date_livraison)}<DateLivraisonNature nature={r.date_livraison_nature} /></td>
                       <td style={{ ...styles.td, textAlign: 'right', fontFamily: 'var(--font-mono)' }}>{formatNumber(r.quantite)}</td>
                       <td style={{ ...styles.td, textAlign: 'right', fontFamily: 'var(--font-mono)', color: C_ROUGE, fontWeight: 700 }}>{formatNumber(r.manque_a_date)}</td>
                       <td style={styles.td}><span style={{ ...styles.badge, borderColor: STATUT_COLOR[r.statut_couverture], color: STATUT_COLOR[r.statut_couverture] }}>{STATUT_LABEL[r.statut_couverture]}</span></td>
